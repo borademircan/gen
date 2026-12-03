@@ -23,6 +23,11 @@ const pollDelay = (attempt: number) => Math.min(1500 * 1.3 ** attempt, 15_000);
 const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** Node's fetch reports network problems as "fetch failed"; the real reason is in `cause`. */
+const withCause = (e: Error) => {
+  const cause = (e as Error & { cause?: unknown }).cause;
+  return cause ? `${e.message} (${msg(cause)})` : e.message;
+};
 
 async function load(id: string): Promise<{ gen: Generation; model: Model } | null> {
   const [row] = await db()
@@ -398,9 +403,9 @@ const worker = new Worker(
 
 worker.on("ready", () => console.info("[worker] ready"));
 worker.on("failed", async (job, err) => {
-  console.error(`[worker] job ${job?.id} error: ${err.message}`);
+  console.error(`[worker] job ${job?.id} error: ${withCause(err)}`);
   if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
-    await markFailed((job.data as SubmitJob).generationId, `${job.name} failed: ${err.message}`);
+    await markFailed((job.data as SubmitJob).generationId, `${job.name} failed: ${withCause(err)}`);
   }
 });
 
