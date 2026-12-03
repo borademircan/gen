@@ -28,10 +28,20 @@ export function PendingState({ status, kind }: { status: GenerationView["status"
   );
 }
 
+/**
+ * The asset's own shape (portrait, landscape, square) from its stored size, so nothing is cropped
+ * and the space is reserved before it loads. Unknown sizes fall back to the media's natural shape.
+ */
+function shapeOf(asset: AssetView): React.CSSProperties | undefined {
+  return asset.width && asset.height ? { aspectRatio: `${asset.width} / ${asset.height}` } : undefined;
+}
+
 export function AssetPreview({ asset, alt, controls = false }: { asset: AssetView; alt: string; controls?: boolean }) {
   if (asset.type === "audio") {
     return <audio src={asset.url} controls preload="none" className="w-full p-3" />;
   }
+  // On the detail page (controls) tall media is capped to the screen and shown whole.
+  const size = controls ? "max-h-[80vh]" : "";
   if (asset.type === "video") {
     return (
       <video
@@ -42,14 +52,15 @@ export function AssetPreview({ asset, alt, controls = false }: { asset: AssetVie
         loop={!controls}
         playsInline
         preload="metadata"
-        className="aspect-video w-full bg-black object-contain"
+        style={shapeOf(asset)}
+        className={`w-full bg-black object-contain ${asset.width && asset.height ? "" : "aspect-video"} ${size}`}
       />
     );
   }
   return (
     // Plain <img>: media is served by our own /media route or R2, not next/image.
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={asset.url} alt={alt} className="aspect-square w-full object-cover" />
+    <img src={asset.url} alt={alt} style={shapeOf(asset)} className={`h-auto w-full bg-black object-contain ${size}`} />
   );
 }
 
