@@ -70,7 +70,7 @@ Jobs still running show at their estimated cost. Finished jobs are recorded in `
 
 Install on a new server: `cp /opt/gen/infra/gen-backup.cron /etc/cron.d/gen-backup`. Run one now: `/opt/gen/infra/backup.sh`.
 
-These copies live on the same server: they cover mistakes and bad migrations, not a lost disk. Copy `/var/backups/gen` somewhere else as well, e.g. `rsync -a AgentBox:/var/backups/gen/ ~/gen-backups/` from your Mac.
+These copies live on the same server, so they're also pulled to your Mac every day: `infra/pull-backups.sh` mirrors `/var/backups/gen` to `~/gen-backups` (mode 700, since it includes `.env`) at 10:00, or on wake if the Mac was asleep. It's run by the launchd agent `~/Library/LaunchAgents/me.brainai.gen-backup-pull.plist` from a copy in `~/Library/Application Support/gen-backup/` (launchd can't run scripts from `~/Documents`); log in `~/Library/Logs/gen-backup-pull.log`. After editing the script, copy it there again. Run it now: `launchctl kickstart gui/$(id -u)/me.brainai.gen-backup-pull`.
 
 **Restore** (from `/opt/gen`, with `STAMP` set to the backup to use):
 
