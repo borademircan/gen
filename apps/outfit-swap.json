@@ -1,0 +1,19 @@
+{
+  "slug": "outfit-swap",
+  "name": "Outfit swap",
+  "description": "Dress a person in the clothes from another photo.",
+  "sortOrder": 40,
+  "inputs": [
+    { "id": "person", "type": "image", "label": "Person", "help": "Use a photo of someone who agreed to this." },
+    { "id": "outfit", "type": "image", "label": "Outfit", "help": "A photo of the clothing, on a person or laid flat." }
+  ],
+  "steps": [
+    {
+      "id": "dressed",
+      "type": "image",
+      "models": ["nano-banana", "mock-image-ref"],
+      "images": ["person", "outfit"],
+      "prompt": "Dress the person in the first image in the clothing shown in the second image. Keep their face, hair, body, pose and the background exactly the same."
+    }
+  ]
+}

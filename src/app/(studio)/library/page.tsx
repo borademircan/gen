@@ -1,0 +1,141 @@
+import Link from "next/link";
+import { asc } from "drizzle-orm";
+import { db, schema } from "@/db";
+import { requireUser } from "@/lib/auth";
+import { listFolders } from "@/lib/folders";
+import { listGenerations, type LibraryFilters } from "@/lib/generations";
+import { GenerationCard } from "../generation-card";
+import { RefreshWhenDone } from "../refresh-when-done";
+import { createFolderAction } from "./actions";
+
+const field = "rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white";
+const RANGES: Record<string, { label: string; days: number | null }> = {
+  all: { label: "Any time", days: null },
+  today: { label: "Today", days: 0 },
+  "7d": { label: "Last 7 days", days: 7 },
+  "30d": { label: "Last 30 days", days: 30 },
+};
+
+function one(v: string | string[] | undefined) {
+  return typeof v === "string" && v ? v : undefined;
+}
+
+export default async function LibraryPage({ searchParams }: PageProps<"/library">) {
+  await requireUser();
+  const sp = await searchParams;
+  const kind = one(sp.kind);
+  const model = one(sp.model);
+  const status = one(sp.status);
+  const folder = one(sp.folder);
+  const range = one(sp.range) ?? "all";
+  const error = one(sp.error);
+
+  const filters: LibraryFilters = { limit: 120 };
+  if (kind === "image" || kind === "video" || kind === "lipsync") filters.kind = kind;
+  if (model) filters.modelId = model;
+  if (status === "succeeded" || status === "failed") filters.status = status;
+  if (folder) filters.folderId = folder;
+  const days = RANGES[range]?.days;
+  if (days !== null && days !== undefined) {
+    const from = new Date();
+    from.setUTCHours(0, 0, 0, 0);
+    from.setUTCDate(from.getUTCDate() - days);
+    filters.from = from;
+  }
+
+  const [items, folders, models] = await Promise.all([
+    listGenerations(filters),
+    listFolders(),
+    db().select({ id: schema.models.id, name: schema.models.name }).from(schema.models).orderBy(asc(schema.models.sortOrder)),
+  ]);
+  const activeFolder = folders.find((f) => f.id === folder);
+
+  return (
+    <div className="grid gap-6 md:grid-cols-[13rem_1fr]">
+      <aside className="space-y-3">
+        <h2 className="text-sm font-medium text-white/70">Folders</h2>
+        <ul className="space-y-1 text-sm">
+          <li>
+            <Link href="/library" className={`block rounded px-2 py-1 ${!folder ? "bg-white/15" : "hover:bg-white/10"}`}>
+              Everything
+            </Link>
+          </li>
+          {folders.map((f) => (
+            <li key={f.id}>
+              <Link href={`/library?folder=${f.id}`} className={`flex justify-between rounded px-2 py-1 ${f.id === folder ? "bg-white/15" : "hover:bg-white/10"}`}>
+                <span className="truncate">{f.name}</span>
+                <span className="text-white/40">{f.items}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+        <form action={createFolderAction} className="flex gap-2">
+          <input name="name" required maxLength={80} placeholder="New folder" aria-label="New folder name" className={`${field} min-w-0 flex-1`} />
+          <button className="rounded-md border border-white/15 px-2 text-sm hover:bg-white/10">Add</button>
+        </form>
+        {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+      </aside>
+
+      <div className="space-y-4">
+        <form className="flex flex-wrap items-end gap-3" action="/library">
+          {folder && <input type="hidden" name="folder" value={folder} />}
+          <label className="flex flex-col gap-1 text-xs text-white/60">
+            Type
+            <select name="kind" defaultValue={kind ?? ""} className={field}>
+              <option value="">All</option>
+              <option value="image">Images</option>
+              <option value="video">Videos</option>
+              <option value="lipsync">Talking clips</option>
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-white/60">
+            Model
+            <select name="model" defaultValue={model ?? ""} className={field}>
+              <option value="">All</option>
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-white/60">
+            Status
+            <select name="status" defaultValue={status ?? ""} className={field}>
+              <option value="">Any</option>
+              <option value="succeeded">Succeeded</option>
+              <option value="failed">Failed</option>
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-white/60">
+            When
+            <select name="range" defaultValue={range} className={field}>
+              {Object.entries(RANGES).map(([k, r]) => (
+                <option key={k} value={k}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black">Filter</button>
+          <Link href={folder ? `/library?folder=${folder}` : "/library"} className="pb-1.5 text-sm text-white/60 hover:text-white">
+            Clear
+          </Link>
+        </form>
+
+        <h2 className="text-sm font-medium text-white/70">
+          {activeFolder ? `Folder: ${activeFolder.name}` : "Library"} · {items.length}
+          {items.length === 120 ? "+" : ""} {items.length === 1 ? "item" : "items"}
+          {items.length === 120 ? " (showing the newest 120)" : ""}
+        </h2>
+        {items.length === 0 && <p className="text-sm text-white/40">Nothing matches these filters.</p>}
+        <RefreshWhenDone ids={items.filter((g) => g.status !== "succeeded" && g.status !== "failed").map((g) => g.id)} />
+        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {items.map((g) => (
+            <GenerationCard key={g.id} g={g} />
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}

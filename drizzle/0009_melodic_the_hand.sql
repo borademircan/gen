@@ -1,0 +1,1 @@
+ALTER TABLE "agent_sessions" ADD COLUMN "cli_session_id" text;

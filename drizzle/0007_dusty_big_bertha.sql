@@ -1,0 +1,1 @@
+ALTER TABLE "users" DROP COLUMN "daily_cap_micros";

@@ -1,0 +1,116 @@
+import type { Model } from "@/db/schema";
+
+// Inputs are stored on the generation row as JSON and passed back to the provider.
+export type ImageInputs = {
+  prompt: string;
+  /** fal image_size preset (FLUX). */
+  imageSize?: string | null;
+  /** aspect_ratio (Nano Banana). */
+  aspectRatio?: string | null;
+  numImages: number;
+  /** Consistent character (reference photos are loaded by the worker). */
+  characterId?: string | null;
+  characterName?: string | null;
+  characterNote?: string | null;
+  /** One-click apps: library images to edit or combine. */
+  inputImageAssetIds?: string[] | null;
+  /** Trained LoRA (Phase 2b): fal-hosted weights URL and the word it was trained on. */
+  loraUrl?: string | null;
+  triggerWord?: string | null;
+};
+
+/** Text-to-speech. */
+export type TtsInputs = {
+  text: string;
+  voice: string;
+  speed?: number;
+  /** A short sample for the voice picker. */
+  preview?: boolean;
+};
+
+/** Talking clip: a face image + a voice track → a lip-synced video. */
+export type TalkInputs = {
+  imageAssetId: string;
+  /** Set once the voice track exists (uploaded, or when its speech job finishes). */
+  audioAssetId: string | null;
+  /** The speech job this clip waits for, when the voice is generated from a script. */
+  audioGenerationId?: string | null;
+  script?: string | null;
+  avatarId?: string | null;
+  avatarName?: string | null;
+};
+
+export type TrainingInputs = {
+  characterId: string;
+  characterName: string;
+  steps: number;
+  triggerWord: string;
+  photoCount: number;
+};
+
+/** The prompt actually sent when a character is used. */
+export function promptWithCharacter(i: ImageInputs): string {
+  if (!i.characterId) return i.prompt;
+  if (i.loraUrl && i.triggerWord) {
+    // The LoRA learned the person under the trigger word, so the prompt must contain it.
+    return `${i.triggerWord}, ${i.prompt}${i.characterNote ? ` (${i.characterNote})` : ""}`;
+  }
+  const note = i.characterNote ? ` (${i.characterNote})` : "";
+  return `${i.prompt}\n\nThe main person is the same person shown in the reference images${note}. Keep their face and identity the same.`;
+}
+
+export type VideoInputs = {
+  prompt: string;
+  resolution?: string | null;
+  /** null when the start image decides the aspect ratio. */
+  ratio?: string | null;
+  duration: number;
+  generateAudio: boolean;
+  /** Library asset used as the first frame (image-to-video). */
+  startAssetId?: string | null;
+  /** Seedance: BytePlus real-human asset ids sent as reference images (character videos). */
+  referenceAssetIds?: string[];
+  characterName?: string | null;
+};
+
+export type ProviderOutput = {
+  /** Remote URL to download from, or inline bytes. */
+  url?: string;
+  data?: Buffer;
+  contentType: string;
+  width?: number;
+  height?: number;
+  durationS?: number;
+};
+
+export type ProviderResult = {
+  outputs: ProviderOutput[];
+  /** Tokens the provider says it billed, when it reports them (BytePlus does). */
+  billedTokens?: number;
+};
+
+export type StartImage = { data: Buffer; contentType: string };
+
+export type SubmitOptions = {
+  webhookUrl?: string;
+  /** Hashed user id, for providers that ask for an end-user identifier. */
+  endUserId?: string;
+  /** First frame for image-to-video, already loaded from storage. */
+  startImage?: StartImage;
+  /** A character's reference photos, already loaded from storage. */
+  referenceImages?: StartImage[];
+  /** LoRA training: a zip of the character's photos. */
+  trainingArchive?: StartImage;
+  /** Talking clips: the voice track, already loaded from storage. */
+  audio?: StartImage;
+};
+
+export type CheckResult = { state: "pending" } | { state: "done" } | { state: "failed"; error: string };
+
+export interface ModelProvider {
+  name: string;
+  configured(): boolean;
+  submit(model: Model, inputs: Record<string, unknown>, opts: SubmitOptions): Promise<{ jobId: string }>;
+  check(model: Model, jobId: string, inputs: Record<string, unknown>): Promise<CheckResult>;
+  result(model: Model, jobId: string, inputs: Record<string, unknown>): Promise<ProviderResult>;
+}

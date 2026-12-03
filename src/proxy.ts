@@ -1,0 +1,19 @@
+import { NextResponse, type NextRequest } from "next/server";
+
+// Optimistic check only (cookie present). Real session validation happens in server code.
+const SESSION_COOKIE = "mf_session"; // keep in sync with src/lib/session.ts
+const PUBLIC_PREFIXES = ["/login", "/auth/", "/api/webhooks/"];
+
+export function proxy(req: NextRequest) {
+  const { pathname } = req.nextUrl;
+  if (PUBLIC_PREFIXES.some((p) => pathname.startsWith(p))) return NextResponse.next();
+  if (req.cookies.has(SESSION_COOKIE)) return NextResponse.next();
+  if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  return NextResponse.redirect(new URL("/login", req.url));
+}
+
+export const config = {
+  // /api/uploads and /api/characters are skipped: proxy buffers request bodies up to 10 MB and
+  // would cut larger uploads short. Those routes check the session themselves.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/uploads|api/characters).*)"],
+};

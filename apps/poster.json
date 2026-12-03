@@ -1,0 +1,30 @@
+{
+  "slug": "poster",
+  "name": "Poster",
+  "description": "A designed poster from a headline, in the style you pick.",
+  "sortOrder": 50,
+  "inputs": [
+    { "id": "title", "type": "text", "label": "Headline", "placeholder": "e.g. Summer Night Market", "maxLength": 60 },
+    { "id": "subtitle", "type": "text", "label": "Second line (optional)", "placeholder": "e.g. Fridays 6–11pm · Harbour Square", "maxLength": 80, "optional": true },
+    {
+      "id": "style",
+      "type": "choice",
+      "label": "Style",
+      "options": [
+        { "value": "minimal Swiss-style typographic", "label": "Minimal" },
+        { "value": "retro 1970s", "label": "Retro 70s" },
+        { "value": "bold neon", "label": "Neon" },
+        { "value": "soft watercolour", "label": "Watercolour" }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "id": "poster",
+      "type": "image",
+      "models": ["nano-banana", "mock-image-ref"],
+      "aspectRatio": "2:3",
+      "prompt": "A {{style}} poster. The headline reads \"{{title}}\" in large, clear, correctly spelled lettering. Smaller text underneath: \"{{subtitle}}\". Strong composition and a fitting illustration."
+    }
+  ]
+}

@@ -1,0 +1,340 @@
+import {
+  bigint,
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+// Money is stored as integer micro-dollars (1 USD = 1_000_000) to avoid float drift.
+
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  email: text("email").notNull().unique(),
+  name: text("name"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+});
+
+export const loginTokens = pgTable("login_tokens", {
+  tokenHash: text("token_hash").primaryKey(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+});
+
+export type ModelPricing = {
+  // "mtoken" = USD per million tokens (BytePlus video models); "step" = per training step;
+  // "kchar" = per 1,000 characters of text (text-to-speech).
+  unit: "megapixel" | "image" | "second" | "mtoken" | "step" | "kchar";
+  /** Default rate, used when no entry in `rates` matches. */
+  usd: number;
+  /** Rates that depend on resolution and/or audio. First match wins; an omitted field matches anything. */
+  rates?: { resolution?: string; audio?: boolean; usd: number }[];
+  // fal bills megapixels rounded up per image.
+  roundUp?: boolean;
+};
+
+export type ModelCapabilities = {
+  imageSizes?: string[];
+  aspectRatios?: string[]; // image models that take aspect_ratio instead of image_size
+  maxImages?: number;
+  supportsAudio?: boolean;
+  // Video models
+  resolutions?: string[];
+  ratios?: string[];
+  minDuration?: number;
+  maxDuration?: number;
+  /** Discrete allowed durations, when the model doesn't take any value in a range. */
+  durations?: number[];
+  /** Pixel-size table used for token estimates (BytePlus). */
+  sizeTable?: "seedance20" | "seedance25";
+  supportsStartImage?: boolean;
+  /** Separate provider endpoint used when a start image is given (fal). */
+  startImageEndpoint?: string;
+  /** With a start image, the output takes the image's aspect ratio (no ratio choice). */
+  startImageForcesRatio?: boolean;
+  /** Shown next to the start-image picker, e.g. provider restrictions. */
+  startImageNote?: string;
+  /** Accepts reference images for a consistent character (image models). */
+  supportsReferences?: boolean;
+  /** Separate provider endpoint used when reference images are sent (fal). */
+  referenceEndpoint?: string;
+  /** Most reference images we send in one request. */
+  maxReferences?: number;
+  /** Provider refuses start images showing real human faces, so character videos can't use it. */
+  rejectsFaces?: boolean;
+  /** Image model that applies a character's trained LoRA. */
+  supportsLora?: boolean;
+  /** Only usable with a character that has a trained LoRA (hidden otherwise). */
+  requiresLora?: boolean;
+  /** Training models: allowed step counts. */
+  trainingSteps?: number[];
+  /** Text-to-speech models: voices on offer. */
+  voices?: { id: string; label: string }[];
+  /** Most characters of text per request (text-to-speech). */
+  maxChars?: number;
+  /** Talking-video models: longest audio they accept, in seconds. */
+  maxSeconds?: number;
+};
+
+export const models = pgTable("models", {
+  id: text("id").primaryKey(), // our id, e.g. "flux-schnell"
+  provider: text("provider", { enum: ["fal", "byteplus", "mock"] }).notNull(),
+  endpoint: text("endpoint").notNull(), // provider endpoint id, e.g. "fal-ai/flux/schnell"
+  kind: text("kind", { enum: ["image", "video", "lipsync", "tts", "train", "llm"] }).notNull(),
+  name: text("name").notNull(),
+  description: text("description"),
+  tier: text("tier", { enum: ["budget", "premium"] }).notNull(),
+  pricing: jsonb("pricing").$type<ModelPricing>().notNull(),
+  capabilities: jsonb("capabilities").$type<ModelCapabilities>().notNull().default({}),
+  // Where the price came from and when it was checked.
+  priceSource: text("price_source"),
+  enabled: boolean("enabled").notNull().default(true),
+  sortOrder: integer("sort_order").notNull().default(0),
+});
+
+export const generations = pgTable(
+  "generations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    kind: text("kind", { enum: ["image", "video", "lipsync", "tts", "train"] }).notNull(),
+    modelId: text("model_id")
+      .notNull()
+      .references(() => models.id),
+    inputs: jsonb("inputs").$type<Record<string, unknown>>().notNull(),
+    status: text("status", {
+      enum: ["queued", "running", "finalizing", "succeeded", "failed"],
+    })
+      .notNull()
+      .default("queued"),
+    providerJobId: text("provider_job_id"),
+    estCostMicros: bigint("est_cost_micros", { mode: "number" }).notNull(),
+    costMicros: bigint("cost_micros", { mode: "number" }),
+    error: text("error"),
+    parentId: uuid("parent_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (t) => [index("generations_user_created_idx").on(t.userId, t.createdAt), index("generations_status_idx").on(t.status)],
+);
+
+export const assets = pgTable("assets", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  // Null for files a team member uploaded (e.g. a start frame).
+  generationId: uuid("generation_id").references(() => generations.id, { onDelete: "cascade" }),
+  uploadedBy: uuid("uploaded_by").references(() => users.id),
+  type: text("type", { enum: ["image", "video", "audio"] }).notNull(),
+  storageKey: text("storage_key").notNull(),
+  contentType: text("content_type").notNull(),
+  width: integer("width"),
+  height: integer("height"),
+  durationS: integer("duration_s"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// A person or character reused across generations. Phase 2a: reference images only;
+// "lora" mode (trained weights) arrives in Phase 2b.
+export const characters = pgTable("characters", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  /** Short appearance notes added to prompts, e.g. "woman in her 30s, short black hair". */
+  description: text("description"),
+  mode: text("mode", { enum: ["reference", "lora"] }).notNull().default("reference"),
+  createdBy: uuid("created_by")
+    .notNull()
+    .references(() => users.id),
+  /** When the creator confirmed they have permission from the person shown. */
+  consentConfirmedAt: timestamp("consent_confirmed_at", { withTimezone: true }).notNull(),
+  // Phase 2b: trained LoRA weights. loraUrl is fal's hosted copy (used for generation);
+  // loraStorageKey is our own copy, re-uploaded to fal if their URL stops working.
+  loraUrl: text("lora_url"),
+  loraStorageKey: text("lora_storage_key"),
+  triggerWord: text("trigger_word"),
+  loraTrainedAt: timestamp("lora_trained_at", { withTimezone: true }),
+  /**
+   * BytePlus ModelArk real-human asset ids (asset-…) for this person, added after their likeness
+   * was verified and authorized in the ModelArk console. Seedance only accepts real faces this way.
+   */
+  seedanceAssetIds: jsonb("seedance_asset_ids").$type<string[]>().notNull().default([]),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const characterImages = pgTable(
+  "character_images",
+  {
+    characterId: uuid("character_id")
+      .notNull()
+      .references(() => characters.id, { onDelete: "cascade" }),
+    assetId: uuid("asset_id")
+      .notNull()
+      .references(() => assets.id, { onDelete: "cascade" }),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.characterId, t.assetId] })],
+);
+
+// API keys entered on the Keys page. Encrypted with AES-256-GCM under KEYS_ENCRYPTION_KEY;
+// the plaintext never leaves the server.
+export const secrets = pgTable("secrets", {
+  name: text("name").primaryKey(), // e.g. "FAL_KEY"
+  ciphertext: text("ciphertext").notNull(), // base64(iv | tag | encrypted)
+  last4: text("last4").notNull(),
+  updatedBy: uuid("updated_by")
+    .notNull()
+    .references(() => users.id),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Who changed which key, and when. Never stores the value.
+export const secretEvents = pgTable("secret_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  action: text("action", { enum: ["set", "remove"] }).notNull(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// A presenter persona that turns ideas into talking clips: a face (portrait image), a voice,
+// and how they talk. Optionally linked to a character for new portraits.
+export const avatars = pgTable("avatars", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  portraitAssetId: uuid("portrait_asset_id")
+    .notNull()
+    .references(() => assets.id),
+  characterId: uuid("character_id").references(() => characters.id, { onDelete: "set null" }),
+  voiceModelId: text("voice_model_id")
+    .notNull()
+    .references(() => models.id),
+  voice: text("voice").notNull(),
+  bio: text("bio"),
+  tone: text("tone"),
+  style: text("style"),
+  createdBy: uuid("created_by")
+    .notNull()
+    .references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// One-click apps (Phase 4). The recipe JSON comes from apps/*.json and is validated by
+// src/lib/apps.ts before it's stored; adding an app needs no code change.
+export const apps = pgTable("apps", {
+  slug: text("slug").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").notNull(),
+  recipe: jsonb("recipe").$type<Record<string, unknown>>().notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  sortOrder: integer("sort_order").notNull().default(0),
+});
+
+// AI assistant (Phase 5). Messages keep Claude's content blocks exactly as returned, because
+// the conversation is replayed to the API unchanged (thinking blocks must not be edited).
+export const agentSessions = pgTable("agent_sessions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  title: text("title").notNull().default("New chat"),
+  /** The Claude Code session this chat resumes (the conversation itself lives with Claude Code). */
+  cliSessionId: text("cli_session_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const agentMessages = pgTable(
+  "agent_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: "cascade" }),
+    role: text("role", { enum: ["user", "assistant"] }).notNull(),
+    content: jsonb("content").$type<unknown[]>().notNull(),
+    costMicros: bigint("cost_micros", { mode: "number" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("agent_messages_session_idx").on(t.sessionId, t.createdAt)],
+);
+
+// A paid action the assistant proposed. It runs only through run_quote, after the person has
+// sent a message (their approval) since the quote was made, and only once.
+export const agentQuotes = pgTable("agent_quotes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  sessionId: uuid("session_id")
+    .notNull()
+    .references(() => agentSessions.id, { onDelete: "cascade" }),
+  tool: text("tool").notNull(),
+  args: jsonb("args").$type<Record<string, unknown>>().notNull(),
+  estMicros: bigint("est_micros", { mode: "number" }).notNull(),
+  summary: text("summary").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  generationIds: jsonb("generation_ids").$type<string[]>(),
+});
+
+// Shared team folders in the library.
+export const folders = pgTable("folders", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  createdBy: uuid("created_by")
+    .notNull()
+    .references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const folderGenerations = pgTable(
+  "folder_generations",
+  {
+    folderId: uuid("folder_id")
+      .notNull()
+      .references(() => folders.id, { onDelete: "cascade" }),
+    generationId: uuid("generation_id")
+      .notNull()
+      .references(() => generations.id, { onDelete: "cascade" }),
+    addedBy: uuid("added_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.folderId, t.generationId] })],
+);
+
+// The source of truth for spend tracking. One row per finished paid call.
+export const spendLedger = pgTable(
+  "spend_ledger",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    generationId: uuid("generation_id").references(() => generations.id),
+    amountMicros: bigint("amount_micros", { mode: "number" }).notNull(),
+    // "list-price" = computed from the provider's published price, "simulated" = mock provider.
+    basis: text("basis", { enum: ["list-price", "simulated"] }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("spend_user_created_idx").on(t.userId, t.createdAt), index("spend_created_idx").on(t.createdAt)],
+);
+
+export type User = typeof users.$inferSelect;
+export type Model = typeof models.$inferSelect;
+export type Generation = typeof generations.$inferSelect;
+export type Asset = typeof assets.$inferSelect;
+export type Folder = typeof folders.$inferSelect;
+export type Character = typeof characters.$inferSelect;
+export type Avatar = typeof avatars.$inferSelect;

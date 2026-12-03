@@ -1,0 +1,32 @@
+# syntax=docker/dockerfile:1
+FROM node:22-alpine AS base
+RUN corepack enable
+WORKDIR /app
+
+FROM base AS deps
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+
+FROM deps AS build
+COPY . .
+RUN pnpm build
+
+# Web app: the Next.js standalone server.
+FROM node:22-alpine AS app
+WORKDIR /app
+ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
+COPY --from=build --chown=node:node /app/public ./public
+COPY --from=build --chown=node:node /app/.next/standalone ./
+COPY --from=build --chown=node:node /app/.next/static ./.next/static
+RUN mkdir -p /data/media && chown node:node /data/media
+USER node
+EXPOSE 3000
+CMD ["node", "server.js"]
+
+# Worker and migrations: full dependencies, TypeScript run with tsx.
+FROM deps AS worker
+ENV NODE_ENV=production
+COPY . .
+RUN mkdir -p /data/media && chown -R node:node /data/media /app
+USER node
+CMD ["node_modules/.bin/tsx", "src/worker/index.ts"]

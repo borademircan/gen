@@ -1,0 +1,109 @@
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { query, type McpSdkServerConfigWithInstance, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { InputError } from "@/lib/generations";
+
+// Claude runs through Claude Code (the Agent SDK starts the unmodified `claude` binary), signed in
+// with your own Claude plan: no API key and no per-token charges. This is a single-person app, so
+// every request is your own ordinary use. Sign-in happens in Claude Code itself (`claude` → /login,
+// or CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token` on a server); this app never sees it.
+//
+// Claude Code is locked down here: no built-in tools (files, shell, web), none of your Claude Code
+// settings, hooks, plugins, skills or MCP servers. It can only use the tools this app passes in.
+
+export const CLAUDE_MODEL = "claude-opus-5-5";
+
+/** Claude Code keeps its sessions per working folder; resuming needs the same folder. */
+const WORK_DIR = path.join(homedir(), ".gen", "claude");
+
+function cliEnv(): Record<string, string | undefined> {
+  // Without an API key in its environment, Claude Code uses your plan's sign-in.
+  const env: Record<string, string | undefined> = { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: "gen/1.0" };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.ANTHROPIC_AUTH_TOKEN;
+  return env;
+}
+
+const ERRORS: Partial<Record<string, string>> = {
+  authentication_failed: "Claude Code isn't signed in on this machine. Run `claude` in a terminal and sign in (/login), then try again.",
+  oauth_org_not_allowed: "This Claude account can't be used with Claude Code. Check your plan.",
+  account_on_hold: "Your Claude account is on hold.",
+  billing_error: "Your Claude plan can't be used right now (billing). Check your account.",
+  rate_limit: "You've reached your Claude plan's usage limit for now. Try again later.",
+  overloaded: "Claude is overloaded right now. Try again in a minute.",
+  model_not_found: `Your Claude plan doesn't include ${CLAUDE_MODEL}.`,
+};
+
+export type ClaudeRun = {
+  prompt: string;
+  systemPrompt: string;
+  /** Tools this app provides (an in-process MCP server); its tools are the only ones allowed. */
+  server?: { name: string; config: McpSdkServerConfigWithInstance; toolNames: string[] };
+  /** Continue an earlier Claude Code session. */
+  resume?: string | null;
+  maxTurns: number;
+  effort: "low" | "medium" | "high";
+  /** Each top-level assistant message and tool-result message, in order. */
+  onMessage?: (m: SDKMessage) => Promise<void>;
+  /** Text as Claude writes it (turns on partial-message streaming). */
+  onTextDelta?: (text: string) => void;
+  /** Claude has started a call to one of the app's tools (name without the mcp__ prefix). */
+  onToolStart?: (name: string) => void;
+};
+
+export async function runClaude(run: ClaudeRun): Promise<{ text: string; sessionId: string | null; stoppedEarly: boolean }> {
+  mkdirSync(WORK_DIR, { recursive: true });
+  const allowed = run.server ? run.server.toolNames.map((t) => `mcp__${run.server!.name}__${t}`) : [];
+  let sessionId: string | null = null;
+  let text = "";
+  let stoppedEarly = false;
+  let failure: string | null = null;
+
+  try {
+    for await (const m of query({
+      prompt: run.prompt,
+      options: {
+        model: CLAUDE_MODEL,
+        systemPrompt: run.systemPrompt,
+        effort: run.effort,
+        maxTurns: run.maxTurns,
+        cwd: WORK_DIR,
+        env: cliEnv(),
+        tools: [], // no built-in tools
+        allowedTools: allowed,
+        permissionMode: "dontAsk", // anything not allowed above is denied, never prompted
+        settingSources: [], // ignore ~/.claude settings, CLAUDE.md, hooks
+        strictMcpConfig: true, // ignore your own MCP servers
+        skills: [],
+        plugins: [],
+        mcpServers: run.server ? { [run.server.name]: run.server.config } : {},
+        includePartialMessages: Boolean(run.onTextDelta || run.onToolStart),
+        ...(run.resume ? { resume: run.resume } : {}),
+      },
+    })) {
+      if ("session_id" in m && typeof m.session_id === "string") sessionId = m.session_id;
+      if (m.type === "assistant" && m.error && ERRORS[m.error]) failure = ERRORS[m.error]!;
+      if (m.type === "stream_event" && !m.parent_tool_use_id) {
+        const ev = m.event;
+        if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") run.onTextDelta?.(ev.delta.text);
+        if (ev.type === "content_block_start" && ev.content_block.type === "tool_use") {
+          run.onToolStart?.(ev.content_block.name.replace(/^mcp__[^_]+__/, ""));
+        }
+      }
+      if ((m.type === "assistant" || m.type === "user") && !m.parent_tool_use_id) await run.onMessage?.(m);
+      if (m.type === "result") {
+        if (m.subtype === "success") text = m.result;
+        else if (m.subtype === "error_max_turns") stoppedEarly = true;
+        else failure ??= `Claude Code stopped: ${m.errors?.join("; ") || m.subtype}`;
+      }
+    }
+  } catch (e) {
+    if (failure) throw new InputError(failure);
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/ENOENT|spawn/i.test(msg)) throw new InputError("Claude Code couldn't be started on this machine.");
+    throw e;
+  }
+  if (failure) throw new InputError(failure);
+  return { text: text.trim(), sessionId, stoppedEarly };
+}

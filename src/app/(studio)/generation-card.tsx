@@ -1,0 +1,93 @@
+import Link from "next/link";
+import type { AssetView, GenerationView } from "@/lib/generations";
+import { formatUsd } from "@/lib/pricing";
+
+// Plain component (no hooks), used by both server pages and client screens.
+
+export function Spinner({ className = "h-6 w-6" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={`animate-spin ${className}`} fill="none">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.2" strokeWidth="3" />
+      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** What to show while there's no output yet. */
+export function PendingState({ status, kind }: { status: GenerationView["status"]; kind: GenerationView["kind"] }) {
+  if (status === "failed") return <span>Failed</span>;
+  const what = kind === "lipsync" ? "talking clip" : kind === "tts" ? "voice" : kind === "train" ? "likeness" : kind;
+  // A talking clip stays queued while its voice track is made first.
+  const label =
+    status === "queued" ? (kind === "lipsync" ? "Making the voice…" : "Queued…") : status === "finalizing" ? "Saving…" : `Generating ${what}…`;
+  return (
+    <span role="status" className="flex flex-col items-center gap-3">
+      <Spinner />
+      {label}
+    </span>
+  );
+}
+
+export function AssetPreview({ asset, alt, controls = false }: { asset: AssetView; alt: string; controls?: boolean }) {
+  if (asset.type === "audio") {
+    return <audio src={asset.url} controls preload="none" className="w-full p-3" />;
+  }
+  if (asset.type === "video") {
+    return (
+      <video
+        // "#t=0.1" makes browsers paint a first frame as the thumbnail instead of black.
+        src={controls ? asset.url : `${asset.url}#t=0.1`}
+        controls={controls}
+        muted={!controls}
+        loop={!controls}
+        playsInline
+        preload="metadata"
+        className="aspect-video w-full bg-black object-contain"
+      />
+    );
+  }
+  return (
+    // Plain <img>: media is served by our own /media route or R2, not next/image.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={asset.url} alt={alt} className="aspect-square w-full object-cover" />
+  );
+}
+
+export function StatusText({ g }: { g: GenerationView }) {
+  return (
+    <p
+      data-status={g.status}
+      className={g.status === "failed" ? "text-red-400" : g.status === "succeeded" ? "text-emerald-400" : "text-amber-300"}
+    >
+      {g.status}
+      {g.error ? `: ${g.error}` : ""}
+    </p>
+  );
+}
+
+export function GenerationCard({ g }: { g: GenerationView }) {
+  return (
+    <li className="overflow-hidden rounded-xl border border-white/10 bg-white/5">
+      <Link href={`/library/${g.id}`} className="block">
+        {g.assets.length > 0 ? (
+          <div className={g.assets.length > 1 ? "grid grid-cols-2 gap-px" : ""}>
+            {g.assets.map((a) => (
+              <AssetPreview key={a.id} asset={a} alt={g.prompt} />
+            ))}
+          </div>
+        ) : (
+          <div className={`flex items-center justify-center text-sm text-white/50 ${g.kind === "video" ? "aspect-video" : "aspect-square"}`}>
+            <PendingState status={g.status} kind={g.kind} />
+          </div>
+        )}
+      </Link>
+      <div className="space-y-1 p-3 text-xs">
+        <p className="line-clamp-2 text-sm text-white/90">{g.prompt}</p>
+        <p className="text-white/50">
+          {g.modelName} · {g.costMicros != null ? formatUsd(g.costMicros) : `≈ ${formatUsd(g.estCostMicros)}`}
+        </p>
+        <StatusText g={g} />
+      </div>
+    </li>
+  );
+}

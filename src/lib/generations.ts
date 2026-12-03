@@ -1,0 +1,612 @@
+import { and, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { estimateSpeechSeconds } from "@/lib/audio";
+import { z } from "zod";
+import { db, schema } from "@/db";
+import type { Generation, Model, User } from "@/db/schema";
+import { isDryRun, reserveAndCreateGeneration } from "@/lib/budget";
+import { characterSnapshot, getCharacter } from "@/lib/characters";
+import { refreshSecrets } from "@/lib/secrets";
+import { estimateImageMicros, estimateVideoMicros, IMAGE_SIZES, MICROS, type ImageSize } from "@/lib/pricing";
+import { getProvider } from "@/lib/providers";
+import { enqueueSubmit } from "@/lib/queue";
+import { publicUrl } from "@/lib/storage";
+
+const { generations, models, assets, users, folderGenerations } = schema;
+
+/** Bad request input; the message is shown to the user. */
+export class InputError extends Error {}
+
+export const TERMINAL_STATUSES = ["succeeded", "failed"] as const;
+
+/** Formats every video provider here accepts as a first frame. */
+export const START_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
+
+const prompt = z.string().trim().min(1, "Write a prompt").max(2000, "Prompt is too long (2000 characters max)");
+
+// ---------- Models ----------
+
+/** Enabled models of a kind whose provider is configured on this server. */
+export async function listModels(kind: Model["kind"]): Promise<Model[]> {
+  await refreshSecrets(); // a provider counts as set up once its key is saved
+  const rows = await db()
+    .select()
+    .from(models)
+    .where(and(eq(models.kind, kind), eq(models.enabled, true)))
+    .orderBy(models.sortOrder);
+  return rows.filter((m) => getProvider(m.provider).configured());
+}
+
+async function loadModel(id: string, kind: Model["kind"]): Promise<Model> {
+  await refreshSecrets();
+  const [model] = await db()
+    .select()
+    .from(models)
+    .where(and(eq(models.id, id), eq(models.enabled, true), eq(models.kind, kind)));
+  if (!model) throw new InputError("Unknown model");
+  if (!getProvider(model.provider).configured()) {
+    throw new InputError(`${model.name} isn't set up on this server (missing API key).`);
+  }
+  return model;
+}
+
+export async function enqueueOrRelease(gen: Generation) {
+  if (isDryRun()) return; // a quote: nothing was created
+  try {
+    await enqueueSubmit(gen.id);
+  } catch (err) {
+    // Release the reservation if the job never made it to the queue.
+    await db()
+      .update(generations)
+      .set({ status: "failed", error: "Could not queue the job", completedAt: new Date() })
+      .where(eq(generations.id, gen.id));
+    throw err;
+  }
+}
+
+// ---------- Images ----------
+
+const imageInput = z.object({
+  modelId: z.string().min(1),
+  prompt,
+  imageSize: z.enum(Object.keys(IMAGE_SIZES) as [ImageSize, ...ImageSize[]]).nullish(),
+  aspectRatio: z.string().nullish(),
+  numImages: z.number().int().min(1).max(4),
+  characterId: z.string().uuid().nullish(),
+  /** Images to edit or combine (one-click apps); sent to the model's edit endpoint. */
+  inputImageAssetIds: z.array(z.string().uuid()).max(4).nullish(),
+});
+
+/** Extra fields stored on a generation (e.g. which app run made it). */
+type Meta = Record<string, string | number | null>;
+
+export async function createImageGeneration(
+  user: User,
+  raw: unknown,
+  opts: { parentId?: string; enqueue?: boolean; meta?: Meta } = {},
+) {
+  const parsed = imageInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const { modelId, prompt, imageSize, aspectRatio, numImages, characterId } = parsed.data;
+  const inputImageAssetIds = parsed.data.inputImageAssetIds ?? [];
+  const model = await loadModel(modelId, "image");
+  const caps = model.capabilities;
+  if (inputImageAssetIds.length) {
+    if (!caps.supportsReferences) throw new InputError(`${model.name} can't edit images`);
+    if (characterId) throw new InputError("Use either a character or input images, not both");
+    const found = await db().select().from(assets).where(inArray(assets.id, inputImageAssetIds));
+    if (found.length !== new Set(inputImageAssetIds).size || found.some((a) => a.type !== "image" || !START_IMAGE_TYPES.includes(a.contentType))) {
+      throw new InputError("Input images must be PNG, JPEG or WebP images from the library");
+    }
+  }
+  // "auto" (keep the input's shape) is only valid on edit endpoints, i.e. with input images.
+  const autoAspect = aspectRatio === "auto" && inputImageAssetIds.length > 0;
+  if (caps.requiresLora && !characterId) throw new InputError(`${model.name} needs a character with a trained LoRA`);
+  if (characterId && !caps.supportsReferences && !caps.supportsLora) {
+    throw new InputError(`${model.name} can't use a character. Pick a model that takes reference photos (Nano Banana).`);
+  }
+  let character: Record<string, unknown> = characterId ? await characterSnapshot(characterId) : {};
+  if (characterId && caps.supportsLora) {
+    const c = await getCharacter(characterId);
+    if (!c?.loraUrl || !c.triggerWord) {
+      throw new InputError(`${c?.name ?? "This character"} has no trained LoRA yet. Train one on the character page, or use Nano Banana.`);
+    }
+    character = { ...character, loraUrl: c.loraUrl, triggerWord: c.triggerWord };
+  }
+
+  // Each model takes either a size preset (FLUX) or an aspect ratio (Nano Banana).
+  let inputs: Record<string, unknown>;
+  if (caps.aspectRatios) {
+    if (!aspectRatio || (!autoAspect && !caps.aspectRatios.includes(aspectRatio))) {
+      throw new InputError("Pick an aspect ratio this model supports");
+    }
+    inputs = { prompt, aspectRatio, numImages };
+  } else {
+    if (!imageSize || (caps.imageSizes && !caps.imageSizes.includes(imageSize))) {
+      throw new InputError("That size isn't supported by this model");
+    }
+    inputs = { prompt, imageSize, numImages };
+  }
+  if (numImages > (caps.maxImages ?? 4)) throw new InputError(`This model makes at most ${caps.maxImages} images at once`);
+  inputs = { ...inputs, ...character, ...(inputImageAssetIds.length ? { inputImageAssetIds } : {}), ...opts.meta };
+
+  const gen = await reserveAndCreateGeneration({
+    userId: user.id,
+    model,
+    kind: "image",
+    inputs,
+    estCostMicros: estimateImageMicros(model.pricing, (inputs.imageSize as ImageSize) ?? null, numImages),
+    parentId: opts.parentId,
+  });
+  if (opts.enqueue !== false) await enqueueOrRelease(gen);
+  return gen;
+}
+
+/**
+ * The image model used to draw a character's keyframe for character videos: the LoRA model
+ * when the character has trained weights, otherwise the cheapest reference-photo model.
+ */
+export async function keyframeModel(opts: { hasLora?: boolean } = {}): Promise<Model | null> {
+  const models = await listModels("image");
+  if (opts.hasLora) {
+    const lora = models.find((m) => m.capabilities.supportsLora);
+    if (lora) return lora;
+  }
+  const ref = models.filter((m) => m.capabilities.supportsReferences && m.capabilities.aspectRatios);
+  return ref.find((m) => m.tier === "budget") ?? ref[0] ?? null;
+}
+
+// Video aspect ratio → FLUX image_size preset, for LoRA keyframes.
+const RATIO_TO_IMAGE_SIZE: Record<string, ImageSize> = {
+  "16:9": "landscape_16_9",
+  "21:9": "landscape_16_9",
+  "4:3": "landscape_4_3",
+  "1:1": "square_hd",
+  "3:4": "portrait_4_3",
+  "9:16": "portrait_16_9",
+};
+
+// ---------- Video ----------
+
+const videoInput = z.object({
+  modelId: z.string().min(1),
+  prompt,
+  resolution: z.string().nullish(),
+  ratio: z.string().nullish(),
+  duration: z.number().int(),
+  generateAudio: z.boolean().default(false),
+  startAssetId: z.string().uuid().nullish(),
+  characterId: z.string().uuid().nullish(),
+});
+
+export async function createVideoGeneration(
+  user: User,
+  raw: unknown,
+  /** waitFor: an image job whose output becomes the first frame (one-click apps). */
+  opts: { parentId?: string; enqueue?: boolean; meta?: Meta; waitFor?: string } = {},
+) {
+  const parsed = videoInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const { modelId, prompt, duration, generateAudio, startAssetId, characterId } = parsed.data;
+  if (opts.waitFor && (startAssetId || characterId)) throw new InputError("A chained video step can't also have a start frame");
+  const model = await loadModel(modelId, "video");
+  const caps = model.capabilities;
+  // Seedance refuses uploaded photos of real people, so a character video there sends the
+  // character's authorized BytePlus asset ids as reference images instead of a keyframe.
+  let seedanceAssets: string[] | null = null;
+  if (characterId) {
+    if (startAssetId) throw new InputError("Use either a character or a start frame, not both");
+    if (caps.rejectsFaces) {
+      const ch = await getCharacter(characterId);
+      if (!ch) throw new InputError("Character not found");
+      if (!ch.seedanceAssetIds.length) {
+        throw new InputError(
+          `${model.name} only accepts real people as authorized BytePlus assets. Add ${ch.name}'s asset ids on the character page, or pick Kling, Veo or Wan.`,
+        );
+      }
+      seedanceAssets = ch.seedanceAssetIds;
+    } else if (!caps.supportsStartImage) {
+      throw new InputError(`${model.name} can't start from an image, so it can't use a character`);
+    }
+  }
+  // A character video (or a chained app step) starts from an image, so it follows the start-image rules.
+  const fromImage = Boolean(startAssetId || (characterId && !seedanceAssets) || opts.waitFor);
+  if (opts.waitFor && !caps.supportsStartImage) throw new InputError(`${model.name} can't start from an image`);
+
+  const resolution = caps.resolutions ? parsed.data.resolution : null;
+  if (caps.resolutions && (!resolution || !caps.resolutions.includes(resolution))) {
+    throw new InputError("That resolution isn't supported by this model");
+  }
+
+  if (startAssetId) {
+    if (!caps.supportsStartImage) throw new InputError("This model can't start from an image");
+    const [asset] = await db().select().from(assets).where(eq(assets.id, startAssetId));
+    if (!asset || asset.type !== "image") throw new InputError("Start image not found");
+    if (!START_IMAGE_TYPES.includes(asset.contentType)) throw new InputError("Start images must be PNG, JPEG or WebP");
+  }
+  // With a start image, some models take the image's aspect ratio instead of a chosen one.
+  // For a character video the chosen ratio still sets the keyframe's shape.
+  const chosenRatio = parsed.data.ratio ?? null;
+  const ratioIgnored = fromImage && caps.startImageForcesRatio;
+  if ((characterId || !ratioIgnored) && (chosenRatio === null || !(caps.ratios ?? []).includes(chosenRatio))) {
+    throw new InputError("Pick an aspect ratio this model supports");
+  }
+  const ratio = ratioIgnored ? null : chosenRatio;
+
+  if (caps.durations) {
+    if (!caps.durations.includes(duration)) throw new InputError(`Duration must be one of ${caps.durations.join(", ")} seconds`);
+  } else if (duration < (caps.minDuration ?? 1) || duration > (caps.maxDuration ?? 10)) {
+    throw new InputError(`Duration must be ${caps.minDuration}–${caps.maxDuration} seconds`);
+  }
+  if (generateAudio && !caps.supportsAudio) throw new InputError("This model can't generate audio");
+
+  const estCostMicros = estimateVideoMicros(model.pricing, caps, { resolution, ratio, duration, audio: generateAudio });
+
+  if (seedanceAssets) {
+    const gen = await reserveAndCreateGeneration({
+      userId: user.id,
+      model,
+      kind: "video",
+      inputs: {
+        prompt,
+        resolution,
+        ratio,
+        duration,
+        generateAudio,
+        startAssetId: null,
+        referenceAssetIds: seedanceAssets,
+        ...(await characterSnapshot(characterId!)),
+        ...opts.meta,
+      },
+      estCostMicros,
+      parentId: opts.parentId,
+    });
+    if (opts.enqueue !== false) await enqueueOrRelease(gen);
+    return gen;
+  }
+
+  if (!characterId) {
+    const inputs = {
+      prompt,
+      resolution,
+      ratio,
+      duration,
+      generateAudio,
+      startAssetId: startAssetId ?? null,
+      ...(opts.waitFor ? { keyframeGenerationId: opts.waitFor } : {}),
+      ...opts.meta,
+    };
+    const gen = await reserveAndCreateGeneration({ userId: user.id, model, kind: "video", inputs, estCostMicros, parentId: opts.parentId });
+    // A chained step is started by the worker once the step it waits for is done.
+    if (opts.enqueue !== false && !opts.waitFor) await enqueueOrRelease(gen);
+    return gen;
+  }
+
+  // Character video: first a keyframe image of the character, then image-to-video from it.
+  // Both are reserved against the caps now; the video waits (queued) until the keyframe is done.
+  const ch = await getCharacter(characterId);
+  const kfModel = await keyframeModel({ hasLora: Boolean(ch?.loraUrl) });
+  if (!kfModel) throw new InputError("No image model that takes reference photos is set up, so character videos aren't available");
+  const shape = kfModel.capabilities.aspectRatios
+    ? { aspectRatio: chosenRatio }
+    : { imageSize: RATIO_TO_IMAGE_SIZE[chosenRatio!] ?? "landscape_16_9" };
+  const keyframe = await createImageGeneration(
+    user,
+    { modelId: kfModel.id, prompt: `Opening frame of a video: ${prompt}`, numImages: 1, characterId, ...shape },
+    { enqueue: false },
+  );
+  let gen: Generation;
+  try {
+    gen = await reserveAndCreateGeneration({
+      userId: user.id,
+      model,
+      kind: "video",
+      inputs: {
+        prompt,
+        resolution,
+        ratio,
+        duration,
+        generateAudio,
+        startAssetId: null,
+        keyframeGenerationId: keyframe.id,
+        ...(await characterSnapshot(characterId)),
+      },
+      estCostMicros,
+      parentId: opts.parentId,
+    });
+  } catch (e) {
+    await db()
+      .update(generations)
+      .set({ status: "failed", error: "Cancelled: the video part couldn't be started", completedAt: new Date() })
+      .where(eq(generations.id, keyframe.id));
+    throw e;
+  }
+  await enqueueOrRelease(keyframe);
+  return gen;
+}
+
+// ---------- Talking clips (Phase 3) ----------
+
+/** Our own ceiling on clip length; the talking-video models don't state one. */
+export const MAX_TALK_SECONDS = 60;
+/** Generated speech can run a little longer than the estimate, so the reservation has headroom. */
+const TALK_ESTIMATE_MARGIN = 1.15;
+
+const talkInput = z.object({
+  talkModelId: z.string().min(1),
+  imageAssetId: z.string().uuid({ message: "Pick a face image" }),
+  script: z.string().trim().max(5000, "The script is too long").nullish(),
+  voiceModelId: z.string().nullish(),
+  voice: z.string().nullish(),
+  speed: z.number().min(0.7).max(1.2).nullish(),
+  audioAssetId: z.string().uuid().nullish(),
+  avatarId: z.string().uuid().nullish(),
+});
+
+function ttsCostMicros(model: Model, text: string) {
+  return Math.round((text.length / 1000) * model.pricing.usd * MICROS);
+}
+function talkCostMicros(model: Model, seconds: number) {
+  return Math.round(Math.ceil(seconds) * model.pricing.usd * MICROS);
+}
+
+/**
+ * A talking clip: a face image + a voice track → lip-synced video. The voice is either an
+ * uploaded track, or generated from a script (a speech job the clip then waits for).
+ */
+export async function createTalkGeneration(user: User, raw: unknown, opts: { parentId?: string } = {}) {
+  const parsed = talkInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const p = parsed.data;
+  const talkModel = await loadModel(p.talkModelId, "lipsync");
+  const maxSeconds = Math.min(talkModel.capabilities.maxSeconds ?? MAX_TALK_SECONDS, MAX_TALK_SECONDS);
+
+  const [face] = await db().select().from(assets).where(eq(assets.id, p.imageAssetId));
+  if (!face || face.type !== "image") throw new InputError("Face image not found");
+  if (!START_IMAGE_TYPES.includes(face.contentType)) throw new InputError("The face image must be PNG, JPEG or WebP");
+
+  let avatar: { avatarId: string; avatarName: string } | Record<string, never> = {};
+  if (p.avatarId) {
+    const [a] = await db().select().from(schema.avatars).where(eq(schema.avatars.id, p.avatarId));
+    if (!a) throw new InputError("Avatar not found");
+    avatar = { avatarId: a.id, avatarName: a.name };
+  }
+
+  // Voice from an uploaded track.
+  if (p.audioAssetId) {
+    const [track] = await db().select().from(assets).where(eq(assets.id, p.audioAssetId));
+    if (!track || track.type !== "audio" || !track.durationS) throw new InputError("Voice track not found");
+    if (track.durationS > maxSeconds) throw new InputError(`Clips can be at most ${maxSeconds} seconds; this track is ${track.durationS}`);
+    const gen = await reserveAndCreateGeneration({
+      userId: user.id,
+      model: talkModel,
+      kind: "lipsync",
+      inputs: { imageAssetId: face.id, audioAssetId: track.id, script: p.script ?? null, ...avatar },
+      estCostMicros: talkCostMicros(talkModel, track.durationS),
+      parentId: opts.parentId,
+    });
+    await enqueueOrRelease(gen);
+    return gen;
+  }
+
+  // Voice generated from a script.
+  const script = p.script?.trim();
+  if (!script) throw new InputError("Write a script, or upload a voice track");
+  if (!p.voiceModelId || !p.voice) throw new InputError("Pick a voice");
+  const voiceModel = await loadModel(p.voiceModelId, "tts");
+  const voices = voiceModel.capabilities.voices ?? [];
+  if (voices.length && !voices.some((v) => v.id === p.voice)) throw new InputError("That voice isn't offered by this model");
+  if (script.length > (voiceModel.capabilities.maxChars ?? 3000)) {
+    throw new InputError(`That script is too long for ${voiceModel.name} (${voiceModel.capabilities.maxChars} characters max)`);
+  }
+  const seconds = estimateSpeechSeconds(script, p.speed ?? 1);
+  if (seconds > maxSeconds) throw new InputError(`That script runs about ${seconds} s; clips can be at most ${maxSeconds} s`);
+
+  const speech = await reserveAndCreateGeneration({
+    userId: user.id,
+    model: voiceModel,
+    kind: "tts",
+    inputs: { text: script, voice: p.voice, speed: p.speed ?? 1 },
+    estCostMicros: ttsCostMicros(voiceModel, script),
+  });
+  let gen: Generation;
+  try {
+    gen = await reserveAndCreateGeneration({
+      userId: user.id,
+      model: talkModel,
+      kind: "lipsync",
+      inputs: { imageAssetId: face.id, audioAssetId: null, audioGenerationId: speech.id, script, ...avatar },
+      estCostMicros: talkCostMicros(talkModel, seconds * TALK_ESTIMATE_MARGIN),
+      parentId: opts.parentId,
+    });
+  } catch (e) {
+    await db()
+      .update(generations)
+      .set({ status: "failed", error: "Cancelled: the clip couldn't be started", completedAt: new Date() })
+      .where(eq(generations.id, speech.id));
+    throw e;
+  }
+  await enqueueOrRelease(speech);
+  return gen;
+}
+
+const PREVIEW_TEXT = "Hi! This is how I sound. I can read any script you write for me.";
+
+/** A short sample of a voice, made once and then reused by the whole team. */
+export async function voicePreview(user: User, voiceModelId: string, voice: string) {
+  const model = await loadModel(voiceModelId, "tts");
+  const voices = model.capabilities.voices ?? [];
+  if (voices.length && !voices.some((v) => v.id === voice)) throw new InputError("That voice isn't offered by this model");
+  const [existing] = await db()
+    .select()
+    .from(generations)
+    .where(
+      and(
+        eq(generations.modelId, model.id),
+        inArray(generations.status, ["queued", "running", "finalizing", "succeeded"]),
+        sql`${generations.inputs}->>'preview' = 'true'`,
+        sql`${generations.inputs}->>'voice' = ${voice}`,
+      ),
+    )
+    .orderBy(desc(generations.createdAt))
+    .limit(1);
+  if (existing) return existing;
+  const gen = await reserveAndCreateGeneration({
+    userId: user.id,
+    model,
+    kind: "tts",
+    inputs: { text: PREVIEW_TEXT, voice, speed: 1, preview: true },
+    estCostMicros: ttsCostMicros(model, PREVIEW_TEXT),
+  });
+  await enqueueOrRelease(gen);
+  return gen;
+}
+
+/** Runs a generation again with the same model and settings (goes through the budget guard again). */
+export async function rerunGeneration(user: User, id: string) {
+  const [gen] = await db().select().from(generations).where(eq(generations.id, id));
+  if (!gen) throw new InputError("Generation not found");
+  const raw = { ...gen.inputs, modelId: gen.modelId };
+  if (gen.kind === "image") return createImageGeneration(user, raw, { parentId: gen.id });
+  if (gen.kind === "video") return createVideoGeneration(user, raw, { parentId: gen.id });
+  if (gen.kind === "lipsync") {
+    // Re-uses the same voice track; no new speech is generated.
+    const t = gen.inputs as { imageAssetId: string; audioAssetId: string | null; script?: string; avatarId?: string };
+    if (!t.audioAssetId) throw new InputError("This clip never got its voice track, so it can't be re-run");
+    return createTalkGeneration(
+      user,
+      { talkModelId: gen.modelId, imageAssetId: t.imageAssetId, audioAssetId: t.audioAssetId, script: t.script, avatarId: t.avatarId },
+      { parentId: gen.id },
+    );
+  }
+  throw new InputError("This kind of generation can't be re-run yet");
+}
+
+// ---------- Views ----------
+
+export type AssetView = {
+  id: string;
+  url: string;
+  type: string;
+  contentType: string;
+  width: number | null;
+  height: number | null;
+  durationS: number | null;
+};
+
+export type GenerationView = {
+  id: string;
+  kind: Generation["kind"];
+  status: Generation["status"];
+  modelId: string;
+  modelName: string;
+  prompt: string;
+  inputs: Record<string, unknown>;
+  estCostMicros: number;
+  costMicros: number | null;
+  error: string | null;
+  createdAt: string;
+  completedAt: string | null;
+  parentId: string | null;
+  userEmail: string;
+  assets: AssetView[];
+};
+
+export function assetView(a: typeof assets.$inferSelect): AssetView {
+  return {
+    id: a.id,
+    url: publicUrl(a.storageKey),
+    type: a.type,
+    contentType: a.contentType,
+    width: a.width,
+    height: a.height,
+    durationS: a.durationS,
+  };
+}
+
+export type LibraryFilters = {
+  kind?: "image" | "video" | "lipsync" | "tts";
+  avatarId?: string;
+  appSlug?: string;
+  modelId?: string;
+  userId?: string;
+  status?: Generation["status"];
+  folderId?: string;
+  from?: Date;
+  to?: Date; // exclusive
+  ids?: string[];
+  limit?: number;
+};
+
+/** The team library is shared: any signed-in member can see every generation. */
+export async function listGenerations(f: LibraryFilters = {}): Promise<GenerationView[]> {
+  const where: SQL[] = [];
+  if (f.kind) where.push(eq(generations.kind, f.kind));
+  // Training runs and bare speech tracks aren't library items; they're shown where they're used.
+  else if (!f.ids) where.push(inArray(generations.kind, ["image", "video", "lipsync"]));
+  if (f.modelId) where.push(eq(generations.modelId, f.modelId));
+  if (f.avatarId) where.push(sql`${generations.inputs}->>'avatarId' = ${f.avatarId}`);
+  if (f.appSlug) where.push(sql`${generations.inputs}->>'appSlug' = ${f.appSlug}`);
+  if (f.userId) where.push(eq(generations.userId, f.userId));
+  if (f.status) where.push(eq(generations.status, f.status));
+  if (f.from) where.push(gte(generations.createdAt, f.from));
+  if (f.to) where.push(lt(generations.createdAt, f.to));
+  if (f.ids) where.push(inArray(generations.id, f.ids));
+  if (f.folderId) {
+    const inFolder = db()
+      .select({ id: folderGenerations.generationId })
+      .from(folderGenerations)
+      .where(eq(folderGenerations.folderId, f.folderId));
+    where.push(inArray(generations.id, inFolder));
+  }
+
+  const rows = await db()
+    .select({ gen: generations, modelName: models.name, userEmail: users.email })
+    .from(generations)
+    .innerJoin(models, eq(models.id, generations.modelId))
+    .innerJoin(users, eq(users.id, generations.userId))
+    .where(where.length ? and(...where) : undefined)
+    .orderBy(desc(generations.createdAt))
+    .limit(Math.min(f.limit ?? 60, 200));
+  if (rows.length === 0) return [];
+
+  const assetRows = await db()
+    .select()
+    .from(assets)
+    .where(inArray(assets.generationId, rows.map((r) => r.gen.id)))
+    .orderBy(assets.storageKey);
+
+  return rows.map(({ gen, modelName, userEmail }) => ({
+    id: gen.id,
+    kind: gen.kind,
+    status: gen.status,
+    modelId: gen.modelId,
+    modelName,
+    prompt: String(gen.inputs.prompt ?? ""),
+    inputs: gen.inputs,
+    estCostMicros: gen.estCostMicros,
+    costMicros: gen.costMicros,
+    error: gen.error,
+    createdAt: gen.createdAt.toISOString(),
+    completedAt: gen.completedAt?.toISOString() ?? null,
+    parentId: gen.parentId,
+    userEmail,
+    assets: assetRows.filter((a) => a.generationId === gen.id).map(assetView),
+  }));
+}
+
+export async function recentGenerations(limit = 24, kind?: "image" | "video") {
+  return listGenerations({ limit, kind });
+}
+
+export async function getGenerationView(id: string): Promise<GenerationView | null> {
+  if (!z.string().uuid().safeParse(id).success) return null;
+  const [view] = await listGenerations({ ids: [id], limit: 1 });
+  return view ?? null;
+}
+
+/** An image the user can pick as a start frame: any generated or uploaded image. */
+export async function getImageAsset(id: string): Promise<AssetView | null> {
+  if (!z.string().uuid().safeParse(id).success) return null;
+  const [a] = await db().select().from(assets).where(and(eq(assets.id, id), eq(assets.type, "image")));
+  return a ? assetView(a) : null;
+}

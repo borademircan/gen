@@ -1,0 +1,39 @@
+{
+  "slug": "promo-video",
+  "name": "Product promo video",
+  "description": "A product photo becomes a clean packshot, then a short moving promo.",
+  "sortOrder": 70,
+  "inputs": [
+    { "id": "product", "type": "image", "label": "Product photo" },
+    {
+      "id": "vibe",
+      "type": "choice",
+      "label": "Feel",
+      "options": [
+        { "value": "slow, elegant orbit around the product with soft light", "label": "Elegant" },
+        { "value": "energetic push-in with a quick light sweep", "label": "Energetic" },
+        { "value": "calm, gentle drift with floating particles", "label": "Calm" }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "id": "packshot",
+      "type": "image",
+      "models": ["nano-banana", "mock-image-ref"],
+      "images": ["product"],
+      "aspectRatio": "16:9",
+      "prompt": "A premium advertising shot of this exact product on a clean studio set. Keep its shape, colours, labels and text exactly as they are."
+    },
+    {
+      "id": "promo",
+      "type": "video",
+      "models": ["veo-3-1-lite", "kling-3-standard", "mock-video"],
+      "from": "packshot",
+      "duration": 4,
+      "resolution": "720p",
+      "ratio": "16:9",
+      "prompt": "Cinematic product commercial: {{vibe}}. The product stays sharp and unchanged."
+    }
+  ]
+}

@@ -1,0 +1,203 @@
+# Gen — build plan
+
+A Higgsfield-style AI image and video studio, built only around the features you picked. It copies how Higgsfield works (it routes requests to third-party models and wraps them in tools), not Higgsfield's branding or UI assets.
+
+## Decisions (your answers)
+
+> **Changed 2026-12-01 (your call):** Gen is now a **single-person app**: no team, invites or roles (only `OWNER_EMAIL` can sign in), and spend shows today / this month / per model. **Claude runs through Claude Code on your own Claude plan** instead of the Anthropic API, which Anthropic's terms allow only because you are the plan's owner and the only user. Older notes below that mention the team, owners or an Anthropic key are history.
+>
+> **Added 2026-12-01:** Seedance character videos. Seedance refuses uploaded photos of real people, so a character can hold BytePlus real-human asset ids (verified and authorized in the ModelArk console, pasted on the character page, up to 9). Seedance then gets them as `asset://` reference images instead of a keyframe; other models keep the keyframe route. Checked against a local capture server only; no real Seedance run with an asset yet.
+
+| Question | Your answer | What it changes in the plan |
+|---|---|---|
+| Who uses it | You + a small team | Magic-link sign-in and a spending cap per person. No billing or credits |
+| Hosting | Your own server / VPS | Docker Compose: app + worker + Postgres + Redis + Caddy. BullMQ instead of Inngest |
+| Characters | Both, reference images first | Phase 2a ships reference-image characters. Phase 2b adds LoRA training |
+| API budget | Under $50 a month | Cheapest working models by default. Premium models only when someone opts in. A hard monthly cap for the whole team |
+
+## Features in v1 (your picks)
+
+| # | Feature | What it means here |
+|---|---------|--------------------|
+| 1 | Text → image | Prompt to image through several models (FLUX, Nano Banana, GPT Image, Seedream class) |
+| 2 | Text / image → video | Prompt or start frame to a clip (Kling, Veo, Seedance, WAN class) |
+| 3 | Native audio in video | A sound on/off toggle, shown only for models that generate audio |
+| 4 | Consistent character | Reuse a person or character across images and videos (reference images first, LoRA later) |
+| 5 | Lipsync / talking avatar | Image + script (TTS) or audio becomes a talking clip |
+| 6 | AI avatars | A persona: a character, a voice, a style and a bio, used to make repeatable content |
+| 7 | One-click apps | Saved recipes (inputs + prompt template + model + steps) you run with one click |
+| 8 | Relight / angles | The first two apps: change lighting or camera viewpoint on an image |
+| 9 | Asset library / history | Every generation saved with its settings, so you can re-run, remix, put it in a folder or download it |
+| 10 | AI assistant agent | A chat agent that writes prompts, picks models and runs multi-step jobs using features 1–9 |
+
+**Not in v1** (you left these out): credits and Stripe, community feed, camera-motion preset library, storyboard, face swap, inpaint and upscale. Sign-in is back, in its minimal team form, because of your "small team" answer.
+
+## Stack
+
+| Layer | Choice | Why |
+|-------|--------|-----|
+| App | Next.js (App Router, `output: standalone`) + TypeScript + Tailwind + shadcn/ui | One codebase for the UI and the API routes. Standalone output runs well in Docker |
+| Auth | Auth.js (or Better Auth) with email magic links via Resend or SMTP | No passwords to manage. Only invited emails can sign in |
+| Database | Postgres 16 (in Docker) + Drizzle ORM | Generations, characters, avatars, apps and chat history are all relational |
+| File storage | Cloudflare R2 | Videos are big, and R2 has no egress fees, which keeps the VPS disk and bandwidth small. MinIO on the VPS is the fallback |
+| Jobs | BullMQ + Redis, run by a separate `worker` container | A video can take 1–5 minutes. Jobs need retries, polling and webhooks. Runs on your own server |
+| Reverse proxy | Caddy | Automatic HTTPS. Gives a public URL for provider webhooks |
+| Model gateway | fal.ai first, Replicate as fallback, behind our own `ModelProvider` interface | Many image, video, lipsync and LoRA-training models through one API |
+| Direct providers | BytePlus for Seedance video (added 2026-11-28) | fal charged about 2× BytePlus for Seedance 2.0. Other models cost the same on fal or only slightly more. BytePlus asks for a >$30 balance before enabling Seedance 2.x |
+| TTS | Whatever TTS the gateway offers, or ElevenLabs if it fits the budget | Voices for avatars and lipsync |
+| Agent | Claude API with tool use (`claude-haiku-5-5` for routine turns, `claude-sonnet-5-5` for multi-step planning) | Cheaper models by default, to fit the budget. The agent calls our own API as tools |
+| Realtime | Server-sent events (SSE) for job status | Progress shows in the UI without polling from the client |
+
+Model IDs, prices and which models output audio change often. Phase 0 checks the current gateway catalog and prices before anything is hard-coded.
+
+## Deployment (VPS)
+
+```
+VPS (Docker Compose)
+├── caddy     :443 → app:3000   (TLS; /api/webhooks/* reachable by fal/replicate)
+├── app       Next.js standalone
+├── worker    BullMQ consumers (submit, poll, copy outputs to R2, update status)
+├── postgres  volume-backed, nightly pg_dump → R2
+└── redis     job queue
+```
+
+- Deploy with `git pull && docker compose up -d --build`, or a GitHub Action over SSH. Pick one in Phase 0
+- Backups: a nightly `pg_dump` uploaded to R2. Media files already live in R2
+- A small VPS (2 vCPU / 4 GB) should be enough, because all generation runs at the providers. This is an estimate; check it under real load
+
+## Architecture
+
+```
+UI (Next.js) ──► API routes ──► Generation service ──► BullMQ (Redis) ──► worker ──► ModelProvider adapters (fal / replicate / TTS)
+     ▲                │              │                                     │                    │
+     │                ▼              ▼                                     ▼                    ▼
+     └── SSE ◄── Postgres  ◄── Budget guard (per-user daily + team monthly cap)  ◄── webhook/poll ──► R2
+                      ▲
+Agent chat ──► Claude tool-use loop ──► same Generation service (one API, two callers)
+```
+
+Three rules matter most here:
+1. **Everything is a `Generation`.** Images, videos, lipsync clips, app runs and agent steps all go through one table and one pipeline. Asset history, re-run and the agent's tools all build on this.
+2. **Models are data, not code.** A `models` registry (id, provider, kind, input schema, supports_audio, cost estimate, tier) drives the UI forms. Adding a model means adding a row.
+3. **Every paid call passes the budget guard.** That includes Claude agent turns. The guard checks the estimated cost against the user's daily cap and the team's monthly cap before submitting, and records the actual cost afterwards.
+
+## Data model (core tables)
+
+- `users`: email, name, role (owner | member), daily_cap_usd, invited_by
+- `models`: registry entry (provider, endpoint, kind: image | video | lipsync | tts | train | llm, params JSON schema, capabilities, tier: budget | premium, est_cost)
+- `generations`: id, user_id, kind, model_id, inputs JSON, status, provider_job_id, est_cost_usd, cost_usd, error, parent_id (for remix/re-run), app_run_id, agent_message_id, created_at
+- `assets`: id, generation_id, type, r2_key, width/height/duration, thumbnail
+- `folders`, `folder_assets` (owned by a user)
+- `characters`: user_id, name, mode (reference | lora), reference images, trigger word, LoRA weights URL, status
+- `avatars`: character_id, voice_id, persona (bio, tone, style prompt), default settings
+- `apps`: slug, name, input schema, recipe steps JSON, preview asset
+- `app_runs`: user_id, app_id, inputs, generation ids
+- `agent_sessions`, `agent_messages` (with tool calls, results and token cost)
+- `spend_ledger`: user_id, generation_id or agent_message_id, amount_usd, at. The source of truth for the caps
+
+The library is **shared by default** across the team, with a "Mine" filter. This is my assumption; making it private per user is a small change.
+
+## Budget plan (under $50 a month)
+
+> **Changed 2026-12-01 (your call):** both spending caps were removed: the per-person daily cap and the team monthly cap. Nothing blocks spending now; spend is still tracked per person, per model and for the team (sidebar, Spend page, ledger). The table below is the original plan.
+
+| Control | Default | Notes |
+|---|---|---|
+| Team monthly hard cap | $45 | Leaves ~$5 slack below $50. When it's hit, paid jobs are refused until the 1st |
+| Per-user daily cap | $1.50 | The owner can change it per person |
+| Default models | The cheapest working model of each kind | Picked in Phase 0 from the live price list |
+| Premium models | Opt-in, with a "this costs ~$X" confirmation | Veo/Kling class with audio will usually be premium |
+| Video defaults | Shortest duration, lowest resolution | The user can raise them, and sees the estimate update |
+| Agent | Haiku by default, Sonnet only for planning | Shows the plan and a cost estimate before spending money |
+| LoRA training | The owner approves each run | Training is the single largest per-action cost |
+
+At this budget, video volume is the real limit. The library's re-run and "use as start frame" features help the team iterate on cheap images before paying for video.
+
+## Phases
+
+### Phase 0: Foundation and deployment (about 4–5 days) ✅ built 2026-11-28
+
+Changes from the plan below, made while building:
+- **Auth:** a small custom email-link sign-in (iron-session cookie and one-time hashed tokens) instead of Auth.js. That's fewer moving parts for an invite-only team. The link opens a "Continue" page that confirms with a POST, so email scanners can't use up the token.
+- **Storage:** a `local` driver (files on the server's Docker volume) is the default. R2 (`STORAGE_DRIVER=s3`) is supported but not yet tested against a real bucket.
+- **Webhooks:** fal webhooks only trigger a status re-check; their payload isn't trusted. Signature verification is still to do.
+- **Mock provider:** a free fake image model for development and tests.
+- **Not done:** live fal calls (no API key yet), real email sending, deploying to the actual VPS, scheduled backups.
+- Scaffold Next.js, Drizzle, Postgres, Redis, BullMQ worker, R2. Write a Docker Compose file with Caddy
+- Magic-link sign-in with an invite-only email list. Roles: owner and member
+- `ModelProvider` interface with a fal adapter: submit, webhook or poll, fetch outputs, copy them to R2
+- Seed the `models` registry from the gateway's current catalog and prices, and mark the budget defaults
+- Budget guard and `spend_ledger`
+- Generation pipeline end to end with one image model, deployed to the VPS
+- Done when a signed-in team member enters a prompt on the live server and gets an image that is stored, recorded, costed and shown, and the cap blocks the job once it's exceeded
+
+### Phase 1: Image, video, audio and library (features 1, 2, 3, 9) (about 1 week) ✅ built 2026-12-01
+
+Built: Image (FLUX schnell, Nano Banana, FLUX dev), Video (Veo 3.1 Lite/Fast, Kling 3.0, Wan 2.6 on fal; Seedance 2.0 Mini/Fast/2.0 and 2.5/2.5 Flash direct), image-to-video for all of them, uploads, Library (filters, detail, re-run, folders, download), Spend page. Tested with mock models and a fake BytePlus server only. No real fal or BytePlus call has been made yet. Start frames are limited to PNG, JPEG and WebP, because the providers don't accept SVG.
+- Create Image screen: model picker (budget models first), form built from the model's schema, aspect ratio, batch count, live cost estimate
+- Create Video screen: text to video and image to video (start frame from upload or library), duration, an audio toggle shown only when the model `supports_audio`, and a premium confirmation
+- Live job status over SSE; failure messages; actual cost recorded
+- Library: shared grid with a "Mine" filter, plus filters for type, model, date and user. Detail view with full settings, re-run, "use as start frame", folders and download
+- A spend view: your spend today, the team's spend this month, and the remaining cap
+- Seedance (direct BytePlus) extras, from BytePlus docs checked 2026-12-01:
+  - **1080p** for Seedance 2.0 at its separate rate ($7.7/M tokens vs $7.0/M at 480/720p). Fast and Mini don't support 1080p
+  - **Seedance 2.5** ($10.70/M at 480/720p, $11.7/M at 1080p, 4–30 s) and **2.5 Flash** ($7.0/M, 480/720p only). The 2.5 series uses different 480p pixel sizes
+  - **Image-to-video (first frame)** for Seedance, sent as a base64 `data:` URI. On 2.5 the aspect ratio is forced to the image's ratio. Seedance 2.x rejects start images that contain real human faces
+  - 4K is left out: its token counts are very large for this budget
+- Done when the team can make images and videos across 3+ models each, all browsable, and spending is visible
+
+### Phase 2a: Consistent character with reference images (feature 4) (about 4–5 days) ✅ built 2026-12-01
+
+Built: a Characters page (3–10 photos, checked for format, size ≥ 512 px and duplicates; consent confirmation stored; delete removes the photos), "use character" in Create Image (Nano Banana edit, $0.0398/image, sends up to 4 photos), and character videos (a keyframe from Nano Banana, then image-to-video on Kling, Veo or Wan; Seedance is excluded because BytePlus rejects faces). Tested with mock models and request-body checks only. **Not done:** automatic face detection, and the "recognisable across 10 prompts" test, which needs a real fal key and real photos.
+- Character wizard: upload 3–10 reference photos, quality checks (face present, variety)
+- "Use character" in Create Image sends the references to models that accept identity references
+- For video: generate a keyframe with the character, then run image to video
+- Done when one character appears recognisably across 10 different prompts on budget models
+
+### Phase 2b: LoRA training (feature 4, stronger identity) (about 3 days) ✅ built 2026-12-01
+
+Built: characters take up to 20 photos (add more later); owners start training from the character page (fal `flux-lora-fast-training`, $2 at 1000 steps / $1 at 500, charged to the team's monthly cap, not the personal daily cap); weights are stored (our copy plus fal's link, re-uploaded if fal's link dies) and used automatically: Image picks "FLUX + character LoRA" ($0.035/MP), and character videos draw their keyframe with it. Retraining keeps the trigger word and replaces the weights; deleting the character deletes them. Tested with a mock trainer and request-body checks only. **Not done:** a real training run, and the "LoRA beats references on the same 10 prompts" comparison, which needs real photos and about $2.40 (one training run plus 10 images).
+- Upload 10–20 photos, the owner approves the training cost, the job trains, the weights are stored
+- The same "use character" control picks the LoRA when one exists
+- Done when the LoRA version clearly beats the reference version on the same 10 prompts
+
+### Phase 3: Lipsync, talking avatars and AI avatars (features 5, 6) (about 1 week) ✅ built 2026-12-01
+
+Built: Talk page (face + script → voice → talking clip, or an uploaded MP3/WAV), voice previews (made once per voice, shared), Avatars (portrait + voice + bio/tone/style; "New post": a one-line idea → Claude Opus 5.5 writes the script → clip). Models: Kokoro US/UK ($0.02/1k chars) and ElevenLabs Turbo ($0.05/1k) for voices; HeyGen Avatar 6 Turbo ($0.05/s) and Kling AI Avatar ($0.0562/s) for clips, billed by the voice track's measured length. A 20 s clip ≈ $1.02, inside the $1.50 daily cap; a 30 s clip ≈ $1.52 goes just over it. Tested with mock models and request-body checks only. **Not done:** a real clip or script (needs an Anthropic key on the Keys page), editing an existing avatar, and video-to-video lipsync (LatentSync / Kling lipsync), which is left for later.
+- Lipsync: image or video + (script → TTS) or uploaded audio → lipsync model → clip
+- Voice picker with previews
+- Avatar Studio: create a persona from a character + voice + bio/tone/style. Its page shows all of that avatar's content
+- "New post" for an avatar: a script (written by hand or by the agent) becomes a talking clip in the avatar's look and voice
+- Done when an avatar can make a 15–30 second talking clip from a one-line idea, within the daily cap
+
+### Phase 4: One-click apps engine, Relight and Angles (features 7, 8) (about 1 week) ✅ built 2026-12-01
+
+Built: recipe engine (apps/*.json, validated on seed: inputs image/choice/text; image steps that edit or combine inputs; video steps from an input or an earlier step; models listed by preference), Apps gallery with cost per run, run screen, results in the library. 8 apps: Relight, Angles (3 views), Product packshot, Outfit swap, Poster, Headshot, Product promo video (packshot → Veo 3.1 Lite), 3D figurine — each ≈ $0.04 except Angles ≈ $0.12 and promo ≈ $0.16. Tested with a mock recipe and request-body checks; the 8 real recipes were planned, not run. Adding an app = new JSON file + `pnpm db:seed`.
+- App recipe format: an input schema (image, text, choice) and ordered steps (model call, prompt template with `{{inputs}}`, chaining outputs). Each app shows its total estimated cost
+- App gallery and run screen. Runs go to the library
+- First apps: **Relight**, **Angles**, then about 6 more, such as product packshot, outfit swap, poster, headshot, image → short promo video and avatar intro
+- Done when a new app is added as a JSON recipe with no code change
+
+### Phase 5: AI assistant agent (feature 10) (about 1–1.5 weeks)
+- Chat panel available on every screen; sessions are saved per user
+- Claude tool use over the same internal API: `list_models`, `estimate_cost`, `generate_image`, `generate_video`, `run_app`, `create_lipsync`, `list_characters`, `list_avatars`, `search_library`, `get_generation_status`
+- Multi-step plans with a cost estimate shown before any money is spent. The agent's own token cost goes to the ledger
+- Generations the agent makes link back to the chat message that made them
+- Done when one chat request yields a finished multi-asset result, visible in both the chat and the library, with its total cost shown
+
+Built: an Assistant button on every screen opens a chat drawer (chats are saved). Claude Opus 5.5 runs through Claude Code on your Claude plan (Agent SDK; no built-in tools, none of your Claude Code settings, plugins or MCP servers) with this app's tools: list_models, list_characters, list_avatars, list_apps, search_library, get_generation, quote_image, quote_video, quote_talking_clip, quote_app, run_quote. Paid work is only *quoted*: a quote is a dry run of the real create function (same checks, nothing created), shown as a card with an Approve button. run_quote works only for a quote from the same chat, under an hour old, not yet used, and only if you sent a message after it (tool results don't count). Each chat continues its own Claude Code session. Claude's usage is on your plan, so it isn't in the spend ledger. Tested without Claude calls: tools, quotes and the approval rules against mock models. **Not done:** a real chat through Claude Code; replies arrive whole, not streamed.
+
+**Total: about 6–8 weeks** of focused work for one developer. This is an estimate for planning, not a measurement. Sign-in and VPS deployment added about a week to the earlier 5–7.
+
+## Cross-cutting
+
+- **Safety:** the gateway's content filters stay on. Characters and avatars should only use people who have consented (team members, or people who agreed)
+- **Secrets:** API keys live in a server-side `.env` on the VPS only and are never sent to the browser or committed to git
+- **Server hygiene:** a firewall that only allows 80, 443 and SSH; SSH key login only; automatic security updates
+- **Tests:** unit tests for the budget guard, recipe and prompt templating and the adapters (against recorded responses); one end-to-end smoke test per phase
+
+## Open questions
+
+None blocking. Two small ones are settled by default unless you change them:
+1. The library is shared across the team (with a "Mine" filter) rather than private per user.
+2. The caps are $45 a month for the team and $1.50 a day per user.

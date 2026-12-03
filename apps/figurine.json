@@ -1,0 +1,20 @@
+{
+  "slug": "figurine",
+  "name": "3D figurine",
+  "description": "Turn a photo into a collectible 3D figurine on a desk.",
+  "sortOrder": 80,
+  "inputs": [
+    { "id": "photo", "type": "image", "label": "Photo", "help": "A person, pet or object." },
+    { "id": "extra", "type": "text", "label": "Anything else (optional)", "placeholder": "e.g. in a clear display box", "optional": true }
+  ],
+  "steps": [
+    {
+      "id": "figurine",
+      "type": "image",
+      "models": ["nano-banana", "mock-image-ref"],
+      "images": ["photo"],
+      "aspectRatio": "1:1",
+      "prompt": "Turn the subject of this photo into a detailed, painted 3D collectible figurine standing on a round base on a tidy desk, with soft studio lighting. Keep their recognisable features and colours. {{extra}}"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+# DOMAIN comes from .env (e.g. studio.example.com). Caddy gets the HTTPS certificate automatically.
+{$DOMAIN:localhost} {
+	encode zstd gzip
+	reverse_proxy app:3000 {
+		# Stream server-sent events (job progress) without buffering.
+		flush_interval -1
+	}
+}

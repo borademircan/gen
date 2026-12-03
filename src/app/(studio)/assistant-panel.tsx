@@ -1,0 +1,354 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import type { AgentEvent, AgentMessageView, AgentQuoteView, AgentSessionView } from "@/lib/agent";
+import { formatUsd } from "@/lib/pricing";
+import { ChatMarkdown } from "./chat-markdown";
+
+type SessionItem = { id: string; title: string; updatedAt: string };
+type AnyBlock = { type: string; text?: string; name?: string; input?: unknown; content?: unknown; is_error?: boolean; tool_use_id?: string };
+
+const TOOL_LABELS: Record<string, string> = {
+  list_models: "Checked the models",
+  list_characters: "Looked up characters",
+  list_avatars: "Looked up avatars",
+  list_apps: "Looked up apps",
+  search_library: "Searched the library",
+  get_generation: "Checked a generation",
+  quote_image: "Priced an image job",
+  quote_video: "Priced a video job",
+  quote_talking_clip: "Priced a talking clip",
+  quote_app: "Priced an app run",
+  run_quote: "Started a job",
+};
+
+/** Shown while a tool is running. */
+const ACTIVE_LABELS: Record<string, string> = {
+  list_models: "Checking the models",
+  list_characters: "Looking up characters",
+  list_avatars: "Looking up avatars",
+  list_apps: "Looking up apps",
+  search_library: "Searching the library",
+  get_generation: "Checking a generation",
+  quote_image: "Pricing an image job",
+  quote_video: "Pricing a video job",
+  quote_talking_clip: "Pricing a talking clip",
+  quote_app: "Pricing an app run",
+  run_quote: "Starting the job",
+};
+
+function resultText(b: AnyBlock): string {
+  if (typeof b.content === "string") return b.content;
+  if (Array.isArray(b.content)) return (b.content as AnyBlock[]).map((c) => c.text ?? "").join("");
+  return "";
+}
+
+function parse(text: string): Record<string, unknown> | null {
+  try {
+    const v = JSON.parse(text);
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function QuoteCard({ q, onApprove, busy }: { q: AgentQuoteView; onApprove: (q: AgentQuoteView) => void; busy: boolean }) {
+  return (
+    <div className="space-y-2 rounded-lg border border-amber-300/30 bg-amber-300/5 p-3 text-sm">
+      <p className="text-white/90">{q.summary}</p>
+      <p className="text-xs text-white/60">Estimated {formatUsd(q.estMicros)}</p>
+      {q.usedAt ? (
+        <div className="space-y-1 text-xs text-emerald-300">
+          <p>Started</p>
+          {q.generationIds?.map((id) => (
+            <Link key={id} href={`/library/${id}`} className="block underline hover:text-emerald-200">
+              Open in library
+            </Link>
+          ))}
+        </div>
+      ) : q.expired ? (
+        <p className="text-xs text-white/50">Expired. Ask for a new quote.</p>
+      ) : (
+        <button
+          onClick={() => onApprove(q)}
+          disabled={busy}
+          className="rounded-md bg-white px-3 py-1 text-xs font-medium text-black disabled:opacity-50"
+        >
+          Approve and run ({formatUsd(q.estMicros)})
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Message({ blocks, role, quotes, onApprove, busy }: {
+  blocks: AnyBlock[];
+  role: "user" | "assistant";
+  quotes: Map<string, AgentQuoteView>;
+  onApprove: (q: AgentQuoteView) => void;
+  busy: boolean;
+}) {
+  const out: React.ReactNode[] = [];
+  blocks.forEach((b, i) => {
+    if (b.type === "text" && b.text) {
+      out.push(
+        role === "user" ? (
+          <p key={i} className="ml-8 whitespace-pre-wrap rounded-lg bg-white/10 px-3 py-2 text-sm">
+            {b.text}
+          </p>
+        ) : (
+          <ChatMarkdown key={i} text={b.text} />
+        ),
+      );
+    } else if (b.type === "tool_use" && b.name) {
+      out.push(
+        <p key={i} className="text-xs text-white/40">
+          {TOOL_LABELS[b.name] ?? b.name}
+        </p>,
+      );
+    } else if (b.type === "tool_result") {
+      const text = resultText(b);
+      if (b.is_error) {
+        out.push(
+          <p key={i} className="text-xs text-red-300/80">
+            {text}
+          </p>,
+        );
+        return;
+      }
+      const data = parse(text);
+      const q = typeof data?.quote_id === "string" ? quotes.get(data.quote_id) : undefined;
+      if (q) out.push(<QuoteCard key={i} q={q} onApprove={onApprove} busy={busy} />);
+    }
+  });
+  return <>{out}</>;
+}
+
+export function AssistantPanel() {
+  const [open, setOpen] = useState(false);
+  const [sessions, setSessions] = useState<SessionItem[]>([]);
+  const [session, setSession] = useState<AgentSessionView | null>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  /** Reply text arriving now (shown until its finished message is saved), and the tool in use. */
+  const [live, setLive] = useState("");
+  const [activity, setActivity] = useState<string | null>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+
+  async function loadSessions() {
+    const res = await fetch("/api/agent/sessions");
+    if (res.ok) setSessions(((await res.json()) as { sessions: SessionItem[] }).sessions);
+  }
+
+  async function openSession(id: string) {
+    setError(null);
+    const res = await fetch(`/api/agent/sessions/${id}`);
+    if (res.ok) setSession(((await res.json()) as { session: AgentSessionView }).session);
+  }
+
+  useEffect(() => {
+    if (!open || sessions.length) return;
+    let cancelled = false;
+    fetch("/api/agent/sessions")
+      .then((r) => (r.ok ? r.json() : { sessions: [] }))
+      .then((d: { sessions: SessionItem[] }) => {
+        if (!cancelled) setSessions(d.sessions);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, sessions.length]);
+
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ block: "end" });
+  }, [session, busy, live]);
+
+  async function send(message: string) {
+    const trimmed = message.trim();
+    if (!trimmed || busy) return;
+    setError(null);
+    setBusy(true);
+    let id = session?.id;
+    if (!id) {
+      const res = await fetch("/api/agent/sessions", { method: "POST" });
+      if (!res.ok) {
+        setBusy(false);
+        setError("Couldn't start a chat");
+        return;
+      }
+      id = ((await res.json()) as { session: { id: string } }).session.id;
+    }
+    // Show the message right away while the assistant works.
+    setSession((s) => ({
+      id: id!,
+      title: s?.title ?? "New chat",
+      quotes: s?.quotes ?? [],
+      messages: [...(s?.messages ?? []), { id: "pending", role: "user", content: [{ type: "text", text: trimmed }], createdAt: new Date().toISOString() }],
+    }));
+    setText("");
+    setLive("");
+    setActivity(null);
+    try {
+      await streamTurn(id, trimmed);
+    } catch {
+      setError("The connection dropped. The reply may still finish; reopen this chat in a moment.");
+    }
+    setLive("");
+    setActivity(null);
+    setBusy(false);
+    loadSessions();
+  }
+
+  function addMessage(m: AgentMessageView) {
+    setSession((s) =>
+      s && {
+        ...s,
+        // The saved copy of your own message replaces the one shown while sending.
+        messages: [...s.messages.filter((x) => !(x.id === "pending" && m.role === "user")), m],
+      },
+    );
+  }
+
+  /** Reads the turn's server-sent events and updates the chat as they arrive. */
+  async function streamTurn(id: string, message: string) {
+    const res = await fetch(`/api/agent/sessions/${id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: message }),
+    });
+    if (!res.ok || !res.body) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setError(data.error ?? "Something went wrong");
+      return;
+    }
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      let cut: number;
+      while ((cut = buffer.indexOf("\n\n")) >= 0) {
+        const frame = buffer.slice(0, cut);
+        buffer = buffer.slice(cut + 2);
+        const event = /^event: (.*)$/m.exec(frame)?.[1];
+        const data = /^data: (.*)$/m.exec(frame)?.[1];
+        if (!event || !data) continue;
+        const payload = JSON.parse(data) as AgentEvent & { session?: AgentSessionView | null; error?: string };
+        if (event === "delta" && payload.type === "delta") {
+          setActivity(null);
+          setLive((t) => t + payload.text);
+        } else if (event === "tool" && payload.type === "tool") {
+          setActivity(ACTIVE_LABELS[payload.name] ?? payload.name);
+        } else if (event === "message" && payload.type === "message") {
+          addMessage(payload.message);
+          // A finished text block is now in the saved messages, so the live copy goes.
+          if (payload.message.role === "assistant" && (payload.message.content as AnyBlock[]).some((b) => b.type === "text")) setLive("");
+        } else if (event === "done" || event === "error") {
+          if (payload.session) setSession(payload.session);
+          if (event === "error") setError(payload.error ?? "Something went wrong");
+        }
+      }
+    }
+  }
+
+  const quotes = new Map((session?.quotes ?? []).map((q) => [q.id, q]));
+
+  return (
+    <>
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="fixed right-5 bottom-5 z-40 rounded-full bg-white px-4 py-2 text-sm font-medium text-black shadow-lg hover:bg-white/90"
+        aria-expanded={open}
+      >
+        {open ? "Close assistant" : "Assistant"}
+      </button>
+
+      {open && (
+        <aside className="fixed top-0 right-0 bottom-0 z-30 flex w-full max-w-md flex-col border-l border-white/10 bg-neutral-950 shadow-2xl" aria-label="Assistant">
+          <header className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
+            <select
+              value={session?.id ?? ""}
+              onChange={(e) => (e.target.value ? openSession(e.target.value) : setSession(null))}
+              className="min-w-0 flex-1 truncate rounded-md border border-white/15 bg-black px-2 py-1 text-sm"
+              aria-label="Chat"
+            >
+              <option value="">New chat</option>
+              {sessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.title}
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={() => {
+                setSession(null);
+                setError(null);
+              }}
+              className="rounded-md border border-white/15 px-2 py-1 text-sm text-white/70 hover:bg-white/10"
+            >
+              New
+            </button>
+          </header>
+
+          <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4 pb-20">
+            {!session?.messages.length && (
+              <div className="space-y-2 text-sm text-white/60">
+                <p>Ask for an image, a video or a talking clip, or ask about past work.</p>
+                <p className="text-xs text-white/40">
+                  Anything that costs money is priced first and only runs when you approve it.
+                </p>
+              </div>
+            )}
+            {session?.messages.map((m) => (
+              <Message
+                key={m.id}
+                role={m.role}
+                blocks={m.content as AnyBlock[]}
+                quotes={quotes}
+                busy={busy}
+                onApprove={(q) => send(`Yes, run quote ${q.id}.`)}
+              />
+            ))}
+            {live && <ChatMarkdown text={live} />}
+            {busy && !live && <p className="animate-pulse text-xs text-white/50">{activity ? `${activity}…` : "Thinking…"}</p>}
+            {error && (
+              <p role="alert" className="text-xs text-red-400">
+                {error}
+              </p>
+            )}
+            <div ref={bottom} />
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              send(text);
+            }}
+            className="flex gap-2 border-t border-white/10 p-3 pr-36"
+          >
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  send(text);
+                }
+              }}
+              rows={2}
+              maxLength={4000}
+              placeholder="Message the assistant"
+              className="min-w-0 flex-1 resize-none rounded-md border border-white/15 bg-black px-2 py-1 text-sm"
+            />
+            <button disabled={busy || !text.trim()} className="self-end rounded-md bg-white px-3 py-1 text-sm font-medium text-black disabled:opacity-50">
+              Send
+            </button>
+          </form>
+        </aside>
+      )}
+    </>
+  );
+}

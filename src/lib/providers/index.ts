@@ -1,0 +1,19 @@
+import type { Model } from "@/db/schema";
+import { byteplusProvider } from "./byteplus";
+import { falProvider } from "./fal";
+import { mockProvider } from "./mock";
+import type { ModelProvider } from "./types";
+
+const providers: Record<Model["provider"], ModelProvider> = {
+  fal: falProvider,
+  byteplus: byteplusProvider,
+  mock: mockProvider,
+};
+
+export function getProvider(name: Model["provider"]): ModelProvider {
+  const p = providers[name];
+  if (!p) throw new Error(`Unknown provider: ${name}`);
+  return p;
+}
+
+export type { ModelProvider, ProviderOutput, ProviderResult } from "./types";

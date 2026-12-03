@@ -1,0 +1,274 @@
+import { createFalClient, type FalClient } from "@fal-ai/client";
+import type { Model } from "@/db/schema";
+import { secret } from "@/lib/secrets";
+import {
+  promptWithCharacter,
+  type ImageInputs,
+  type ModelProvider,
+  type ProviderResult,
+  type StartImage,
+  type TrainingInputs,
+  type TtsInputs,
+  type VideoInputs,
+} from "./types";
+
+// fal.ai queue API adapter. Input field names come from each endpoint's OpenAPI schema
+// (fetched 2026-12-01); they differ per model family, hence the mappers below.
+
+let client: FalClient | undefined;
+let clientKey: string | undefined;
+function fal(): FalClient {
+  // Rebuild the client when the key is changed on the Keys page.
+  const key = secret("FAL_KEY");
+  if (!client || clientKey !== key) {
+    client = createFalClient({ credentials: key });
+    clientKey = key;
+  }
+  return client;
+}
+
+/**
+ * fal uses separate endpoints for image-to-video and for reference images (edit);
+ * status/result calls must use the same endpoint as the submit.
+ */
+export function falEndpoint(model: Model, inputs: Record<string, unknown>): string {
+  const img = inputs as ImageInputs;
+  if (model.kind === "image" && (img.characterId || img.inputImageAssetIds?.length) && model.capabilities.supportsReferences) {
+    if (!model.capabilities.referenceEndpoint) throw new Error(`${model.name} has no reference-image endpoint`);
+    return model.capabilities.referenceEndpoint;
+  }
+  const hasStart = Boolean((inputs as VideoInputs).startAssetId);
+  if (hasStart) {
+    if (!model.capabilities.startImageEndpoint) throw new Error(`${model.name} has no image-to-video endpoint`);
+    return model.capabilities.startImageEndpoint;
+  }
+  return model.endpoint;
+}
+
+type Family =
+  | "lora-train"
+  | "flux-lora"
+  | "flux"
+  | "nano-banana"
+  | "kling"
+  | "veo"
+  | "wan"
+  | "kokoro"
+  | "elevenlabs"
+  | "heygen-avatar"
+  | "kling-avatar";
+
+function family(model: Model): Family {
+  const e = model.endpoint;
+  if (e.startsWith("fal-ai/kokoro/")) return "kokoro";
+  if (e.startsWith("fal-ai/elevenlabs/tts/")) return "elevenlabs";
+  if (e.startsWith("heygen/avatar-6")) return "heygen-avatar";
+  if (e.includes("ai-avatar")) return "kling-avatar"; // before the general Kling check below
+  // Order matters: both of these also start with "fal-ai/flux".
+  if (e === "fal-ai/flux-lora-fast-training") return "lora-train";
+  if (e === "fal-ai/flux-lora") return "flux-lora";
+  if (e.startsWith("fal-ai/flux")) return "flux";
+  if (e.startsWith("fal-ai/nano-banana")) return "nano-banana";
+  if (e.startsWith("fal-ai/kling-video")) return "kling";
+  if (e.startsWith("fal-ai/veo")) return "veo";
+  if (e.startsWith("wan/")) return "wan";
+  throw new Error(`No fal input mapping for ${e}`);
+}
+
+/** Builds the request body for this model. Exported for tests. */
+export function toFalInput(
+  model: Model,
+  inputs: Record<string, unknown>,
+  startImageUrl?: string,
+  referenceUrls?: string[],
+  archiveUrl?: string,
+  audioUrl?: string,
+) {
+  const f = family(model);
+  if (f === "kokoro" || f === "elevenlabs") {
+    const t = inputs as TtsInputs;
+    // Kokoro calls the text "prompt"; ElevenLabs calls it "text".
+    return f === "kokoro"
+      ? { prompt: t.text, voice: t.voice, speed: t.speed ?? 1 }
+      : { text: t.text, voice: t.voice, ...(t.speed ? { speed: t.speed } : {}) };
+  }
+  if (f === "heygen-avatar" || f === "kling-avatar") {
+    if (!startImageUrl || !audioUrl) throw new Error("A talking clip needs a face image and a voice track");
+    return f === "heygen-avatar"
+      ? { image_url: startImageUrl, audio_url: audioUrl, resolution: "1080p" }
+      : { image_url: startImageUrl, audio_url: audioUrl };
+  }
+  if (f === "lora-train") {
+    const t = inputs as TrainingInputs;
+    if (!archiveUrl) throw new Error("Training needs the photo archive");
+    // create_masks: fal weights the training loss with a face mask for people.
+    return { images_data_url: archiveUrl, trigger_word: t.triggerWord, steps: t.steps, create_masks: true };
+  }
+  if (f === "flux-lora") {
+    const i = inputs as ImageInputs;
+    if (!i.loraUrl) throw new Error("No LoRA weights for this character");
+    return {
+      prompt: promptWithCharacter(i),
+      image_size: i.imageSize,
+      num_images: i.numImages,
+      loras: [{ path: i.loraUrl, scale: 1 }],
+      enable_safety_checker: true,
+    };
+  }
+  if (f === "flux" || f === "nano-banana") {
+    const i = inputs as ImageInputs;
+    if (f === "flux") return { prompt: i.prompt, image_size: i.imageSize, num_images: i.numImages, enable_safety_checker: true };
+    return {
+      prompt: promptWithCharacter(i),
+      aspect_ratio: i.aspectRatio,
+      num_images: i.numImages,
+      ...(referenceUrls?.length ? { image_urls: referenceUrls } : {}),
+    };
+  }
+
+  const v = inputs as VideoInputs;
+  const i2v = Boolean(startImageUrl);
+  switch (f) {
+    case "kling": // duration "3".."15"; start_image_url; no aspect_ratio on image-to-video; no resolution
+      return {
+        prompt: v.prompt,
+        duration: String(v.duration),
+        generate_audio: v.generateAudio,
+        ...(i2v ? { start_image_url: startImageUrl } : { aspect_ratio: v.ratio }),
+      };
+    case "veo": // duration "4s" | "6s" | "8s"; image_url; aspect_ratio "auto" with a start image
+      return {
+        prompt: v.prompt,
+        duration: `${v.duration}s`,
+        resolution: v.resolution,
+        generate_audio: v.generateAudio,
+        aspect_ratio: i2v ? "auto" : v.ratio,
+        ...(i2v ? { image_url: startImageUrl } : {}),
+      };
+    case "wan": // duration "5" | "10" | "15"; no audio toggle; no aspect_ratio on image-to-video
+      return {
+        prompt: v.prompt,
+        duration: String(v.duration),
+        resolution: v.resolution,
+        ...(i2v ? { image_url: startImageUrl } : { aspect_ratio: v.ratio }),
+      };
+  }
+}
+
+/** Uploads bytes to fal's storage and returns a URL fal's models can read. */
+export async function uploadToFal(file: StartImage): Promise<string> {
+  return uploadStartImage(file);
+}
+
+async function uploadStartImage(img: StartImage): Promise<string> {
+  // fal's own storage gives the model a URL it can fetch, without exposing our server.
+  return fal().storage.upload(new Blob([new Uint8Array(img.data)], { type: img.contentType }));
+}
+
+/**
+ * Turns fal's error into a readable message. fal's ApiError carries the reason in
+ * body.detail[] (e.g. type "no_media_generated"); the bare message is just "Unprocessable Entity".
+ */
+export function falErrorMessage(e: unknown): string {
+  const err = e as { status?: number; message?: string; body?: { detail?: unknown } };
+  const detail = err?.body?.detail;
+  const first = Array.isArray(detail) ? (detail[0] as { msg?: string; type?: string }) : null;
+  if (first?.type === "no_media_generated") {
+    return "The model returned no image for this prompt. Try a more descriptive prompt; very short ones like \"test\" often do this.";
+  }
+  if (first?.msg) return `${first.msg}${first.type ? ` (${first.type})` : ""}`;
+  if (typeof detail === "string") return detail;
+  if (err?.status === 401 || err?.status === 403) return "fal rejected the API key. Check it on the Keys page.";
+  return err?.message ?? String(e);
+}
+
+/** Runs a fal call and rethrows with fal's readable reason. */
+async function withFalErrors<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    throw new Error(falErrorMessage(e));
+  }
+}
+
+type FalImage = { url: string; width?: number; height?: number; content_type?: string };
+type FalVideo = { url: string; content_type?: string; width?: number; height?: number; duration?: number };
+
+export const falProvider: ModelProvider = {
+  name: "fal",
+  configured: () => Boolean(secret("FAL_KEY")),
+
+  async submit(model, inputs, { webhookUrl, startImage, referenceImages, trainingArchive, audio }) {
+    const startUrl = startImage ? await uploadStartImage(startImage) : undefined;
+    const refUrls = referenceImages ? await Promise.all(referenceImages.map(uploadStartImage)) : undefined;
+    const archiveUrl = trainingArchive ? await uploadStartImage(trainingArchive) : undefined;
+    const audioUrl = audio ? await uploadStartImage(audio) : undefined;
+    const res = await withFalErrors(() =>
+      fal().queue.submit(falEndpoint(model, inputs), {
+        input: toFalInput(model, inputs, startUrl, refUrls, archiveUrl, audioUrl),
+        webhookUrl,
+      }),
+    );
+    return { jobId: res.request_id };
+  },
+
+  async check(model, jobId, inputs) {
+    const s = await withFalErrors(() => fal().queue.status(falEndpoint(model, inputs), { requestId: jobId, logs: false }));
+    // COMPLETED covers both success and failure; result() throws on failure.
+    return s.status === "COMPLETED" ? { state: "done" } : { state: "pending" };
+  },
+
+  async result(model, jobId, inputs): Promise<ProviderResult> {
+    const res = await withFalErrors(() => fal().queue.result(falEndpoint(model, inputs), { requestId: jobId }));
+    const data = res.data as {
+      images?: FalImage[];
+      video?: FalVideo;
+      audio?: { url: string; content_type?: string };
+      duration?: number;
+      diffusers_lora_file?: { url: string };
+    };
+
+    if (model.kind === "tts") {
+      if (!data?.audio?.url) throw new Error("fal returned no audio");
+      return { outputs: [{ url: data.audio.url, contentType: data.audio.content_type ?? "audio/mpeg" }] };
+    }
+    if (model.kind === "lipsync") {
+      if (!data?.video?.url) throw new Error("fal returned no video");
+      const v = data.video;
+      // Kling reports the length; HeyGen doesn't (it follows the voice track, measured by the worker).
+      return { outputs: [{ url: v.url, contentType: v.content_type ?? "video/mp4", durationS: data.duration ? Math.round(data.duration) : undefined }] };
+    }
+
+    if (model.kind === "train") {
+      if (!data?.diffusers_lora_file?.url) throw new Error("fal returned no LoRA weights");
+      return { outputs: [{ url: data.diffusers_lora_file.url, contentType: "application/octet-stream" }] };
+    }
+
+    if (model.kind === "video") {
+      if (!data?.video?.url) throw new Error("fal returned no video");
+      const v = data.video;
+      return {
+        outputs: [
+          {
+            url: v.url,
+            contentType: v.content_type ?? "video/mp4",
+            width: v.width,
+            height: v.height,
+            durationS: v.duration ? Math.round(v.duration) : (inputs as VideoInputs).duration,
+          },
+        ],
+      };
+    }
+
+    const images = data?.images ?? [];
+    if (images.length === 0) throw new Error("fal returned no images");
+    return {
+      outputs: images.map((img) => ({
+        url: img.url,
+        contentType: img.content_type ?? "image/jpeg",
+        width: img.width,
+        height: img.height,
+      })),
+    };
+  },
+};

@@ -1,0 +1,95 @@
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { env } from "@/lib/env";
+
+// Two drivers: "local" (files on the VPS volume, served by /media/*) and "s3" (R2/MinIO).
+
+// File extension ↔ content type.
+const EXT_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  svg: "image/svg+xml",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+};
+
+export function extForContentType(ct: string): string {
+  const found = Object.entries(EXT_TYPES).find(([, t]) => t === ct.split(";")[0].trim());
+  return found ? found[0] : "bin";
+}
+
+let s3: S3Client | undefined;
+function s3Client(): S3Client {
+  const e = env();
+  if (!s3) {
+    if (!e.S3_ENDPOINT || !e.S3_BUCKET || !e.S3_ACCESS_KEY_ID || !e.S3_SECRET_ACCESS_KEY || !e.S3_PUBLIC_URL) {
+      throw new Error("STORAGE_DRIVER=s3 needs S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_PUBLIC_URL");
+    }
+    s3 = new S3Client({
+      region: e.S3_REGION,
+      endpoint: e.S3_ENDPOINT,
+      credentials: { accessKeyId: e.S3_ACCESS_KEY_ID, secretAccessKey: e.S3_SECRET_ACCESS_KEY },
+      forcePathStyle: true,
+    });
+  }
+  return s3;
+}
+
+function localPath(key: string): string {
+  const root = path.resolve(env().LOCAL_STORAGE_DIR);
+  const full = path.resolve(root, key);
+  if (!full.startsWith(root + path.sep)) throw new Error("Invalid storage key");
+  return full;
+}
+
+export async function putObject(key: string, data: Buffer, contentType: string): Promise<void> {
+  if (env().STORAGE_DRIVER === "s3") {
+    await s3Client().send(
+      new PutObjectCommand({ Bucket: env().S3_BUCKET, Key: key, Body: data, ContentType: contentType }),
+    );
+    return;
+  }
+  const file = localPath(key);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, data);
+}
+
+export function publicUrl(key: string): string {
+  if (env().STORAGE_DRIVER === "s3") return `${env().S3_PUBLIC_URL!.replace(/\/$/, "")}/${key}`;
+  return `/media/${key}`;
+}
+
+/** Permanently removes a stored file. Missing files are ignored. */
+export async function deleteObject(key: string): Promise<void> {
+  if (env().STORAGE_DRIVER === "s3") {
+    await s3Client().send(new DeleteObjectCommand({ Bucket: env().S3_BUCKET, Key: key }));
+    return;
+  }
+  await rm(localPath(key), { force: true });
+}
+
+/** Reads a stored file with either driver (used by the worker for start images). */
+export async function readObject(key: string): Promise<Buffer> {
+  if (env().STORAGE_DRIVER === "s3") {
+    const res = await s3Client().send(new GetObjectCommand({ Bucket: env().S3_BUCKET, Key: key }));
+    if (!res.Body) throw new Error(`Empty object: ${key}`);
+    return Buffer.from(await res.Body.transformToByteArray());
+  }
+  return readFile(localPath(key));
+}
+
+/** Local driver only: read a stored file for the /media route. Returns null if missing or invalid. */
+export async function readLocal(key: string): Promise<{ data: Buffer; contentType: string } | null> {
+  try {
+    const data = await readFile(localPath(key));
+    const ext = key.split(".").pop()?.toLowerCase() ?? "";
+    return { data, contentType: EXT_TYPES[ext] ?? "application/octet-stream" };
+  } catch {
+    return null;
+  }
+}

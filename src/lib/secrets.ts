@@ -1,0 +1,175 @@
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { desc, eq } from "drizzle-orm";
+import { db, schema } from "@/db";
+import type { User } from "@/db/schema";
+import { env } from "@/lib/env";
+
+// API keys managed on the Keys page.
+// - Stored encrypted (AES-256-GCM) with KEYS_ENCRYPTION_KEY, which lives only in the server's .env.
+// - The key name is bound in as authenticated data, so a ciphertext can't be moved to another name.
+// - Plaintext is decrypted only in server memory, never returned to the browser or logged.
+// - A key saved here takes precedence over the same variable in .env.
+
+export const SECRET_DEFS = {
+  FAL_KEY: {
+    label: "fal.ai API key",
+    help: "Images, most video, characters. From fal.ai → Dashboard → API keys.",
+  },
+  BYTEPLUS_API_KEY: {
+    label: "BytePlus ModelArk API key",
+    help: "Seedance video. From the BytePlus ModelArk console → API keys.",
+  },
+  SMTP_URL: {
+    label: "Email (SMTP URL)",
+    help: "Sends sign-in links, e.g. smtps://user:password@smtp.example.com:465",
+  },
+} as const;
+
+export type SecretName = keyof typeof SECRET_DEFS;
+export const SECRET_NAMES = Object.keys(SECRET_DEFS) as SecretName[];
+
+export class SecretsError extends Error {}
+
+function masterKey(): Buffer | null {
+  const k = env().KEYS_ENCRYPTION_KEY;
+  return k ? Buffer.from(k, "base64") : null;
+}
+
+export function encryptionConfigured(): boolean {
+  return masterKey() !== null;
+}
+
+function encrypt(name: string, plaintext: string): string {
+  const key = masterKey();
+  if (!key) throw new SecretsError("KEYS_ENCRYPTION_KEY is not set on the server");
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(name));
+  const enc = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), enc]).toString("base64");
+}
+
+function decrypt(name: string, ciphertext: string): string {
+  const key = masterKey();
+  if (!key) throw new SecretsError("KEYS_ENCRYPTION_KEY is not set on the server");
+  const buf = Buffer.from(ciphertext, "base64");
+  const decipher = createDecipheriv("aes-256-gcm", key, buf.subarray(0, 12));
+  decipher.setAAD(Buffer.from(name));
+  decipher.setAuthTag(buf.subarray(12, 28));
+  return Buffer.concat([decipher.update(buf.subarray(28)), decipher.final()]).toString("utf8");
+}
+
+// ---------- In-memory cache (each process refreshes at most every 15 s) ----------
+
+const TTL_MS = 15_000;
+type Cache = { at: number; values: Map<SecretName, string>; unreadable: Set<SecretName> };
+const g = globalThis as unknown as { __secrets?: Cache };
+
+export async function refreshSecrets(force = false): Promise<void> {
+  if (!force && g.__secrets && Date.now() - g.__secrets.at < TTL_MS) return;
+  const rows = await db().select().from(schema.secrets);
+  const values = new Map<SecretName, string>();
+  const unreadable = new Set<SecretName>();
+  for (const r of rows) {
+    if (!SECRET_NAMES.includes(r.name as SecretName)) continue;
+    try {
+      values.set(r.name as SecretName, decrypt(r.name, r.ciphertext));
+    } catch {
+      // Wrong or missing master key. Fall back to .env and show it on the Keys page.
+      unreadable.add(r.name as SecretName);
+    }
+  }
+  g.__secrets = { at: Date.now(), values, unreadable };
+}
+
+/** The key's value: saved on the Keys page if present, otherwise from .env. Call refreshSecrets() first. */
+export function secret(name: SecretName): string | undefined {
+  return g.__secrets?.values.get(name) || process.env[name] || undefined;
+}
+
+// ---------- Changes (callers must check for a recent sign-in) ----------
+
+function validate(name: SecretName, value: string): string {
+  const v = value.trim();
+  if (!v) throw new SecretsError("Enter a value");
+  if (v.length > 1000) throw new SecretsError("That's too long to be an API key");
+  if (/\s/.test(v)) throw new SecretsError("Keys can't contain spaces or line breaks");
+  if (name === "SMTP_URL") {
+    let u: URL;
+    try {
+      u = new URL(v);
+    } catch {
+      throw new SecretsError("Enter a URL like smtps://user:password@smtp.example.com:465");
+    }
+    if (u.protocol !== "smtp:" && u.protocol !== "smtps:") throw new SecretsError("The URL must start with smtp:// or smtps://");
+  }
+  return v;
+}
+
+export async function setSecret(user: User, name: SecretName, value: string): Promise<void> {
+  const v = validate(name, value);
+  const row = { ciphertext: encrypt(name, v), last4: v.slice(-4), updatedBy: user.id, updatedAt: new Date() };
+  await db().transaction(async (tx) => {
+    await tx.insert(schema.secrets).values({ name, ...row }).onConflictDoUpdate({ target: schema.secrets.name, set: row });
+    await tx.insert(schema.secretEvents).values({ name, action: "set", userId: user.id });
+  });
+  await refreshSecrets(true);
+}
+
+export async function removeSecret(user: User, name: SecretName): Promise<void> {
+  await db().transaction(async (tx) => {
+    await tx.delete(schema.secrets).where(eq(schema.secrets.name, name));
+    await tx.insert(schema.secretEvents).values({ name, action: "remove", userId: user.id });
+  });
+  await refreshSecrets(true);
+}
+
+// ---------- What the Keys page may show (no values) ----------
+
+export type SecretStatus = {
+  name: SecretName;
+  label: string;
+  help: string;
+  source: "saved" | "environment" | "missing";
+  /** A saved key that can't be decrypted with the current master key. */
+  unreadable: boolean;
+  last4: string | null;
+  updatedAt: Date | null;
+  updatedByEmail: string | null;
+};
+
+export async function secretStatus(): Promise<SecretStatus[]> {
+  await refreshSecrets(true);
+  const rows = await db()
+    .select({ s: schema.secrets, email: schema.users.email })
+    .from(schema.secrets)
+    .innerJoin(schema.users, eq(schema.users.id, schema.secrets.updatedBy));
+  return SECRET_NAMES.map((name) => {
+    const row = rows.find((r) => r.s.name === name);
+    const unreadable = g.__secrets?.unreadable.has(name) ?? false;
+    const source = row && !unreadable ? "saved" : process.env[name] ? "environment" : "missing";
+    return {
+      name,
+      ...SECRET_DEFS[name],
+      source,
+      unreadable,
+      last4: row ? row.s.last4 : null,
+      updatedAt: row?.s.updatedAt ?? null,
+      updatedByEmail: row?.email ?? null,
+    };
+  });
+}
+
+export async function recentSecretEvents(limit = 20) {
+  return db()
+    .select({
+      name: schema.secretEvents.name,
+      action: schema.secretEvents.action,
+      at: schema.secretEvents.createdAt,
+      email: schema.users.email,
+    })
+    .from(schema.secretEvents)
+    .innerJoin(schema.users, eq(schema.users.id, schema.secretEvents.userId))
+    .orderBy(desc(schema.secretEvents.createdAt))
+    .limit(limit);
+}

@@ -1,0 +1,34 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { getApp, planApp } from "@/lib/apps";
+import { listGenerations } from "@/lib/generations";
+import { listRecentImages } from "@/lib/uploads";
+import { AppRunner } from "./app-runner";
+
+export default async function AppPage({ params }: PageProps<"/apps/[slug]">) {
+  const { slug } = await params;
+  const recipe = await getApp(slug);
+  if (!recipe) notFound();
+  const [plan, images, recent] = await Promise.all([
+    planApp(recipe),
+    listRecentImages(24),
+    listGenerations({ appSlug: recipe.slug, limit: 24 }),
+  ]);
+  return (
+    <div className="space-y-6">
+      <Link href="/apps" className="text-sm text-white/60 hover:text-white">
+        ← Apps
+      </Link>
+      <div>
+        <h2 className="text-lg font-semibold">{recipe.name}</h2>
+        <p className="text-sm text-white/60">{recipe.description}</p>
+      </div>
+      <AppRunner
+        recipe={recipe}
+        steps={plan.map((p) => ({ id: p.step.id, type: p.step.type, modelName: p.model?.name ?? null, estMicros: p.estMicros }))}
+        images={images}
+        initial={recent}
+      />
+    </div>
+  );
+}

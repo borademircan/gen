@@ -1,0 +1,29 @@
+{
+  "slug": "headshot",
+  "name": "Headshot",
+  "description": "A polished profile photo from a casual selfie.",
+  "sortOrder": 60,
+  "inputs": [
+    { "id": "selfie", "type": "image", "label": "Selfie", "help": "Your own photo, or one with the person's permission." },
+    {
+      "id": "look",
+      "type": "choice",
+      "label": "Look",
+      "options": [
+        { "value": "a corporate headshot against a plain grey backdrop, wearing smart business clothing", "label": "Corporate" },
+        { "value": "a friendly outdoor portrait with a softly blurred green background", "label": "Outdoor" },
+        { "value": "a creative studio portrait with a bold coloured backdrop", "label": "Creative" }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "id": "headshot",
+      "type": "image",
+      "models": ["nano-banana", "mock-image-ref"],
+      "images": ["selfie"],
+      "aspectRatio": "4:5",
+      "prompt": "Turn this into {{look}}. Keep the person's face and identity exactly the same. Professional lighting, sharp focus, head and shoulders framing."
+    }
+  ]
+}

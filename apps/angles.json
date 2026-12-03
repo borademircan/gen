@@ -1,0 +1,33 @@
+{
+  "slug": "angles",
+  "name": "Angles",
+  "description": "See the same subject from three new camera angles.",
+  "sortOrder": 20,
+  "inputs": [
+    { "id": "photo", "type": "image", "label": "Photo", "help": "Works best with one clear subject." },
+    { "id": "extra", "type": "text", "label": "Anything else (optional)", "placeholder": "e.g. keep the red jacket visible", "optional": true }
+  ],
+  "steps": [
+    {
+      "id": "front",
+      "type": "image",
+      "models": ["nano-banana", "mock-image-ref"],
+      "images": ["photo"],
+      "prompt": "Show exactly the same subject and setting from straight in front, at eye level. Keep identity, clothing, colours and lighting the same. {{extra}}"
+    },
+    {
+      "id": "three_quarter",
+      "type": "image",
+      "models": ["nano-banana", "mock-image-ref"],
+      "images": ["photo"],
+      "prompt": "Show exactly the same subject and setting from a three-quarter angle, turned about 45 degrees. Keep identity, clothing, colours and lighting the same. {{extra}}"
+    },
+    {
+      "id": "profile",
+      "type": "image",
+      "models": ["nano-banana", "mock-image-ref"],
+      "images": ["photo"],
+      "prompt": "Show exactly the same subject and setting from the side, in profile. Keep identity, clothing, colours and lighting the same. {{extra}}"
+    }
+  ]
+}
