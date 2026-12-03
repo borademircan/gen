@@ -58,7 +58,31 @@ Jobs still running show at their estimated cost. Finished jobs are recorded in `
    - **Behind an existing reverse proxy** (e.g. the host's nginx, as on gen.brainai.me): `docker compose up -d --build` without the profile. The app listens on `127.0.0.1:${APP_PORT:-3300}`; point the proxy there with `proxy_buffering off` so live updates and assistant replies stream.
 4. To update: `git pull && docker compose up -d --build` (add `--profile caddy` if you use it).
 
-Backups: generated media is in the `media` volume (or R2 with `STORAGE_DRIVER=s3`). Database: `docker compose exec postgres pg_dump -U gen gen > backup.sql`. Scheduled backups are not set up yet.
+## Backups
+
+`infra/backup.sh` runs nightly at 03:45 server time (`infra/gen-backup.cron`, installed as `/etc/cron.d/gen-backup`; log in `/var/log/gen-backup.log`). It keeps 14 days in `/var/backups/gen` (root only):
+
+| Folder | What |
+|---|---|
+| `db/<stamp>.dump` | The database, pg_dump custom format, checked with `pg_restore --list` |
+| `media/current/`, `media/snapshots/<stamp>/` | The `media` volume; snapshots are hard links, so unchanged files cost no extra space |
+| `settings/<stamp>.env` | `.env`, which holds `KEYS_ENCRYPTION_KEY` (needed to decrypt the keys saved on the Keys page) |
+
+Install on a new server: `cp /opt/gen/infra/gen-backup.cron /etc/cron.d/gen-backup`. Run one now: `/opt/gen/infra/backup.sh`.
+
+These copies live on the same server: they cover mistakes and bad migrations, not a lost disk. Copy `/var/backups/gen` somewhere else as well, e.g. `rsync -a AgentBox:/var/backups/gen/ ~/gen-backups/` from your Mac.
+
+**Restore** (from `/opt/gen`, with `STAMP` set to the backup to use):
+
+```bash
+docker compose stop app worker
+docker compose exec -T postgres sh -c 'dropdb -U gen gen && createdb -U gen gen'
+docker compose exec -T postgres pg_restore -U gen -d gen --no-owner < /var/backups/gen/db/$STAMP.dump
+rsync -a --delete /var/backups/gen/media/snapshots/$STAMP/ "$(docker volume inspect -f '{{ .Mountpoint }}' gen_media)/"
+docker compose start app worker
+```
+
+If the server itself was rebuilt, also put `settings/$STAMP.env` back as `/opt/gen/.env` before starting.
 
 ## Layout
 

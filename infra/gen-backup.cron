@@ -1,0 +1,4 @@
+# Installed as /etc/cron.d/gen-backup. Nightly at 03:45 server time; see README.md ("Backups").
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+45 3 * * * root /opt/gen/infra/backup.sh >> /var/log/gen-backup.log 2>&1
