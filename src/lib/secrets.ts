@@ -21,7 +21,7 @@ export const SECRET_DEFS = {
   },
   SMTP_URL: {
     label: "Email (SMTP URL)",
-    help: "Sends sign-in links, e.g. smtps://user:password@smtp.example.com:465",
+    help: "Sends sign-in links. Format: smtps://<user>:<your password>@<smtp host>:465",
   },
 } as const;
 
@@ -99,7 +99,7 @@ function validate(name: SecretName, value: string): string {
     try {
       u = new URL(v);
     } catch {
-      throw new SecretsError("Enter a URL like smtps://user:password@smtp.example.com:465");
+      throw new SecretsError("Enter a URL in the form smtps://<user>:<your password>@<smtp host>:465");
     }
     if (u.protocol !== "smtp:" && u.protocol !== "smtps:") throw new SecretsError("The URL must start with smtp:// or smtps://");
   }
