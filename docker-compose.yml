@@ -47,6 +47,9 @@ services:
     environment: *app-env
     # claude_home keeps Claude Code's chat sessions so the assistant can continue them after a restart.
     volumes: [media:/data/media, claude_home:/home/node]
+    # Reachable only from this machine: put a reverse proxy in front (the bundled Caddy with
+    # `--profile caddy`, or the host's own nginx).
+    ports: ["127.0.0.1:${APP_PORT:-3300}:3000"]
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -62,7 +65,9 @@ services:
       redis: { condition: service_healthy }
     restart: unless-stopped
 
+  # Optional HTTPS proxy for a server with nothing else on ports 80/443: `docker compose --profile caddy up -d`.
   caddy:
+    profiles: ["caddy"]
     image: caddy:2-alpine
     environment:
       DOMAIN: ${DOMAIN:-localhost}

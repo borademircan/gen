@@ -54,8 +54,9 @@ Jobs still running show at their estimated cost. Finished jobs are recorded in `
    - `APP_URL=https://studio.example.com` and `DOMAIN=studio.example.com`
    - `SESSION_SECRET`, `POSTGRES_PASSWORD`, `OWNER_EMAIL`, `FAL_KEY`, `SMTP_URL`, `MAIL_FROM`, `CLAUDE_CODE_OAUTH_TOKEN`
    - `ENABLE_MOCK_PROVIDER=0`
-3. `docker compose up -d --build`. The `migrate` service applies migrations and seeds before `app` and `worker` start. Caddy gets the HTTPS certificate.
-4. To update: `git pull && docker compose up -d --build`.
+3. `docker compose --profile caddy up -d --build` on a server with nothing else on ports 80/443 (Caddy gets the HTTPS certificate). The `migrate` service applies migrations and seeds before `app` and `worker` start.
+   - **Behind an existing reverse proxy** (e.g. the host's nginx, as on gen.brainai.me): `docker compose up -d --build` without the profile. The app listens on `127.0.0.1:${APP_PORT:-3300}`; point the proxy there with `proxy_buffering off` so live updates and assistant replies stream.
+4. To update: `git pull && docker compose up -d --build` (add `--profile caddy` if you use it).
 
 Backups: generated media is in the `media` volume (or R2 with `STORAGE_DRIVER=s3`). Database: `docker compose exec postgres pg_dump -U gen gen > backup.sql`. Scheduled backups are not set up yet.
 
