@@ -19,6 +19,10 @@ export const SECRET_DEFS = {
     label: "BytePlus ModelArk API key",
     help: "Seedance video. From the BytePlus ModelArk console → API keys.",
   },
+  ELEVENLABS_API_KEY: {
+    label: "ElevenLabs API key",
+    help: "Voices straight from your ElevenLabs account, including voices you clone there. From elevenlabs.io → Developers → API keys.",
+  },
   SMTP_URL: {
     label: "Email (SMTP URL)",
     help: "Sends sign-in links. Format: smtps://<user>:<your password>@<smtp host>:465",

@@ -8,6 +8,7 @@ import { characterSnapshot, getCharacter } from "@/lib/characters";
 import { refreshSecrets } from "@/lib/secrets";
 import { estimateImageMicros, estimateVideoMicros, IMAGE_SIZES, MICROS, type ImageSize } from "@/lib/pricing";
 import { getProvider } from "@/lib/providers";
+import { withLiveVoices } from "@/lib/providers/elevenlabs";
 import { enqueueSubmit } from "@/lib/queue";
 import { publicUrl } from "@/lib/storage";
 import { addWaits, type Wait } from "@/lib/waits";
@@ -34,7 +35,7 @@ export async function listModels(kind: Model["kind"]): Promise<Model[]> {
     .from(models)
     .where(and(eq(models.kind, kind), eq(models.enabled, true)))
     .orderBy(models.sortOrder);
-  return rows.filter((m) => getProvider(m.provider).configured());
+  return Promise.all(rows.filter((m) => getProvider(m.provider).configured()).map(withLiveVoices));
 }
 
 async function loadModel(id: string, kind: Model["kind"]): Promise<Model> {
@@ -47,7 +48,7 @@ async function loadModel(id: string, kind: Model["kind"]): Promise<Model> {
   if (!getProvider(model.provider).configured()) {
     throw new InputError(`${model.name} isn't set up on this server (missing API key).`);
   }
-  return model;
+  return withLiveVoices(model);
 }
 
 export async function enqueueOrRelease(gen: Generation) {

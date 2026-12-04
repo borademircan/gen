@@ -3,6 +3,8 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
 import { assetView, InputError, listModels, START_IMAGE_TYPES, type AssetView } from "@/lib/generations";
+import { elevenVoices } from "@/lib/providers/elevenlabs";
+import { refreshSecrets } from "@/lib/secrets";
 
 const { avatars, assets, models, users } = schema;
 
@@ -63,13 +65,19 @@ export type AvatarView = {
 
 export async function listAvatars(id?: string): Promise<AvatarView[]> {
   const q = db()
-    .select({ a: avatars, portrait: assets, modelName: models.name, caps: models.capabilities, email: users.email })
+    .select({ a: avatars, portrait: assets, modelName: models.name, provider: models.provider, caps: models.capabilities, email: users.email })
     .from(avatars)
     .innerJoin(assets, eq(assets.id, avatars.portraitAssetId))
     .innerJoin(models, eq(models.id, avatars.voiceModelId))
     .innerJoin(users, eq(users.id, avatars.createdBy));
   const rows = await (id ? q.where(eq(avatars.id, id)) : q).orderBy(asc(avatars.name));
-  return rows.map(({ a, portrait, modelName, caps, email }) => ({
+  // ElevenLabs voices live on the account, so their names come from there.
+  let live: { id: string; label: string }[] = [];
+  if (rows.some((r) => r.provider === "elevenlabs")) {
+    await refreshSecrets();
+    live = await elevenVoices();
+  }
+  return rows.map(({ a, portrait, modelName, provider, caps, email }) => ({
     id: a.id,
     name: a.name,
     bio: a.bio,
@@ -79,7 +87,7 @@ export async function listAvatars(id?: string): Promise<AvatarView[]> {
     voiceModelId: a.voiceModelId,
     voiceModelName: modelName,
     voice: a.voice,
-    voiceLabel: caps.voices?.find((v) => v.id === a.voice)?.label ?? a.voice,
+    voiceLabel: (provider === "elevenlabs" ? live : (caps.voices ?? [])).find((v) => v.id === a.voice)?.label ?? a.voice,
     createdBy: a.createdBy,
     createdByEmail: email,
   }));

@@ -1,5 +1,6 @@
 import type { Model } from "@/db/schema";
 import { byteplusProvider } from "./byteplus";
+import { elevenlabsProvider } from "./elevenlabs";
 import { falProvider } from "./fal";
 import { mockProvider } from "./mock";
 import type { ModelProvider } from "./types";
@@ -7,6 +8,7 @@ import type { ModelProvider } from "./types";
 const providers: Record<Model["provider"], ModelProvider> = {
   fal: falProvider,
   byteplus: byteplusProvider,
+  elevenlabs: elevenlabsProvider,
   mock: mockProvider,
 };
 
