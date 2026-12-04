@@ -66,6 +66,7 @@ Boards (the Canvas): a board is a pipeline of connected nodes. Look at them with
   - image: { modelId, prompt, numImages, aspectRatio OR imageSize (whichever the model takes) }. Inputs: prompt (text, up to 8), images (image, up to 4: the model edits/combines them; needs a model that edits images), character. Output "image".
   - video: { modelId, prompt, duration, resolution, ratio, generateAudio }. Inputs: prompt, start (image: first frame), character. Output "video".
   - talk: { talkModelId, script, voiceModelId, voice }. Inputs: script (text), face (image). Output "video".
+  - read: { prompt } (what to write from the image, e.g. "Describe the outfit in one sentence" or "Write a video prompt for this scene"). Claude reads the connected image and writes it, on the person's Claude plan: no charge, no model to pick. Inputs: image (image, exactly 1), prompt (text, up to 8). Output "text"; connect it to an image or video prompt, or another read's prompt. Not to a talk script unless the read has already run (a clip is priced by its script). Not to the prompt of a video that also has a character connected.
   - Connections: { source, target, targetHandle } where targetHandle is one of the input names above.`;
 
 const id = z.string();
@@ -141,10 +142,10 @@ const TOOLS = {
     shape: {
       name: z.string().max(80),
       nodes: z
-        .array(z.object({ id: z.string().describe("Short id, e.g. img1"), type: z.enum(["text", "image-asset", "character", "image", "video", "talk"]), data: z.record(z.string(), z.unknown()) }))
+        .array(z.object({ id: z.string().describe("Short id, e.g. img1"), type: z.enum(["text", "image-asset", "character", "image", "video", "talk", "read"]), data: z.record(z.string(), z.unknown()) }))
         .min(1)
         .max(40),
-      edges: z.array(z.object({ source: z.string(), target: z.string(), targetHandle: z.string().describe("The target's input: prompt, images, character, start, script or face") })).max(120),
+      edges: z.array(z.object({ source: z.string(), target: z.string(), targetHandle: z.string().describe("The target's input: prompt, images, character, start, script, face or image (read)") })).max(120),
     },
   },
   quote_board: {

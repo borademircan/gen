@@ -289,7 +289,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
                     {NODE_LABELS[t]}
                   </button>
                 ))}
-                <p className="px-1 pt-1 text-[10px] leading-snug text-white/30">Connect matching colours. Hover a connection and click × to remove it; select a node and press Delete to remove it.</p>
+                <p className="px-1 pt-1 text-[10px] leading-snug text-white/30">Connect matching colours. Click × on a node or a hovered connection to remove it.</p>
               </div>
             </Panel>
           </ReactFlow>

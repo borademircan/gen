@@ -1,6 +1,6 @@
 "use client";
 
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Handle, Position, useReactFlow, type NodeProps } from "@xyflow/react";
 import Link from "next/link";
 import { createContext, useContext, useRef, useState } from "react";
 import { INPUTS, OUTPUT, type NodeType, type PortType } from "@/lib/graph-ports";
@@ -43,6 +43,7 @@ const area = `${field} nowheel resize-y`;
 
 function Shell({ id, type, children }: { id: string; type: NodeType; children: React.ReactNode }) {
   const { run, busy } = useCanvas();
+  const { deleteElements } = useReactFlow();
   const inputs = Object.entries(INPUTS[type]);
   const out = OUTPUT[type];
   const generates = type === "image" || type === "video" || type === "talk" || type === "read";
@@ -50,8 +51,9 @@ function Shell({ id, type, children }: { id: string; type: NodeType; children: R
     <div className="w-72 rounded-xl border border-white/15 bg-neutral-900 text-white shadow-xl">
       <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
         <p className="text-xs font-semibold">{NODE_LABELS[type]}</p>
-        {generates && (
-          <div className="flex gap-1">
+        <div className="flex items-center gap-1">
+          {generates && (
+            <>
             <button
               onClick={() => run(id, "node")}
               disabled={busy}
@@ -68,8 +70,17 @@ function Shell({ id, type, children }: { id: string; type: NodeType; children: R
             >
               Run from here
             </button>
-          </div>
-        )}
+            </>
+          )}
+          <button
+            onClick={() => void deleteElements({ nodes: [{ id }] })}
+            title="Remove this node (and its connections)"
+            aria-label="Remove node"
+            className="nodrag ml-0.5 flex size-5 items-center justify-center rounded text-sm leading-none text-white/40 hover:bg-red-500 hover:text-white"
+          >
+            ×
+          </button>
+        </div>
       </div>
 
       {inputs.length > 0 && (
