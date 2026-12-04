@@ -314,6 +314,20 @@ export const agentQuotes = pgTable("agent_quotes", {
   generationIds: jsonb("generation_ids").$type<string[]>(),
 });
 
+// Node canvas boards (Phase 6). `graph` is the editor's state (nodes with positions, edges,
+// viewport); `results` maps a node id to the generation that last produced its output.
+export const canvases = pgTable("canvases", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull().default("Untitled board"),
+  graph: jsonb("graph").$type<{ nodes: unknown[]; edges: unknown[]; viewport?: unknown }>().notNull().default({ nodes: [], edges: [] }),
+  results: jsonb("results").$type<Record<string, string>>().notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // Shared team folders in the library.
 export const folders = pgTable("folders", {
   id: uuid("id").primaryKey().defaultRandom(),

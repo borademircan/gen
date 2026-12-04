@@ -92,6 +92,13 @@
       "when": 1796367282154,
       "tag": "0012_fixed_weapon_omega",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796368598711,
+      "tag": "0013_swift_the_leader",
+      "breakpoints": true
     }
   ]
 }

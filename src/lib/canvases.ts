@@ -1,0 +1,149 @@
+import { and, desc, eq } from "drizzle-orm";
+import { z } from "zod";
+import { db, schema } from "@/db";
+import type { User } from "@/db/schema";
+import { InputError, listGenerations, type GenerationView } from "@/lib/generations";
+import { quoteGraph, runGraph } from "@/lib/graph";
+
+// Canvas boards (Phase 6): saved editor state, plus quoting and running all or part of a board
+// through the graph engine (graph.ts). Boards are private to the person who made them.
+
+const { canvases } = schema;
+
+/** The editor's state as stored. Loose on purpose: a half-built board saves fine; running checks it. */
+const savedGraph = z.object({
+  nodes: z
+    .array(z.object({ id: z.string().min(1).max(64), type: z.string(), position: z.object({ x: z.number(), y: z.number() }), data: z.record(z.string(), z.unknown()) }))
+    .max(100, "A board can have at most 100 nodes"),
+  edges: z
+    .array(z.object({ id: z.string(), source: z.string(), sourceHandle: z.string().nullish(), target: z.string(), targetHandle: z.string().nullish() }))
+    .max(400),
+  viewport: z.object({ x: z.number(), y: z.number(), zoom: z.number() }).optional(),
+});
+export type SavedGraph = z.infer<typeof savedGraph>;
+const MAX_GRAPH_BYTES = 500_000;
+
+export async function listCanvases(user: User) {
+  return db()
+    .select({ id: canvases.id, name: canvases.name, updatedAt: canvases.updatedAt, graph: canvases.graph })
+    .from(canvases)
+    .where(eq(canvases.userId, user.id))
+    .orderBy(desc(canvases.updatedAt));
+}
+
+export async function createCanvas(user: User, name?: string) {
+  const [c] = await db()
+    .insert(canvases)
+    .values({ userId: user.id, name: name?.trim().slice(0, 80) || "Untitled board" })
+    .returning();
+  return c;
+}
+
+export async function getCanvas(user: User, id: string) {
+  if (!z.string().uuid().safeParse(id).success) return null;
+  const [c] = await db()
+    .select()
+    .from(canvases)
+    .where(and(eq(canvases.id, id), eq(canvases.userId, user.id)));
+  return c ?? null;
+}
+
+async function ownCanvas(user: User, id: string) {
+  const c = await getCanvas(user, id);
+  if (!c) throw new InputError("Board not found");
+  return c;
+}
+
+export async function saveCanvas(user: User, id: string, raw: { name?: unknown; graph?: unknown }) {
+  await ownCanvas(user, id);
+  const set: Partial<typeof canvases.$inferInsert> = { updatedAt: new Date() };
+  if (raw.name !== undefined) {
+    const name = String(raw.name).trim().slice(0, 80);
+    if (!name) throw new InputError("Give the board a name");
+    set.name = name;
+  }
+  if (raw.graph !== undefined) {
+    if (JSON.stringify(raw.graph).length > MAX_GRAPH_BYTES) throw new InputError("This board is too large to save");
+    const parsed = savedGraph.safeParse(raw.graph);
+    if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid board");
+    set.graph = parsed.data;
+  }
+  await db().update(canvases).set(set).where(eq(canvases.id, id));
+}
+
+export async function deleteCanvas(user: User, id: string) {
+  await ownCanvas(user, id);
+  // Results stay in the library; only the board goes.
+  await db().delete(canvases).where(eq(canvases.id, id));
+}
+
+// ---------- Quoting and running ----------
+
+export type RunScope = { mode: "all" } | { mode: "node" | "from"; nodeId: string };
+const runScope = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("all") }),
+  z.object({ mode: z.enum(["node", "from"]), nodeId: z.string() }),
+]);
+
+/**
+ * The part of the board a run covers: everything ("all"); a node and what feeds it ("node");
+ * or a node, what feeds it and everything after it ("from"). Nodes that feed it and haven't
+ * changed are reused by the engine, so they cost nothing.
+ */
+function scopeGraph(graph: SavedGraph, rawScope: unknown) {
+  const parsed = runScope.safeParse(rawScope ?? { mode: "all" });
+  if (!parsed.success) throw new InputError("Unknown run scope");
+  const scope = parsed.data;
+  let keep: Set<string>;
+  if (scope.mode === "all") {
+    keep = new Set(graph.nodes.map((n) => n.id));
+  } else {
+    if (!graph.nodes.some((n) => n.id === scope.nodeId)) throw new InputError("That node isn't on the board");
+    const walk = (start: string[], next: (id: string) => string[]) => {
+      const seen = new Set<string>();
+      const stack = [...start];
+      while (stack.length) {
+        const id = stack.pop()!;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        stack.push(...next(id));
+      }
+      return seen;
+    };
+    const upstream = (id: string) => graph.edges.filter((e) => e.target === id).map((e) => e.source);
+    const downstream = (id: string) => graph.edges.filter((e) => e.source === id).map((e) => e.target);
+    const starts = scope.mode === "from" ? [...walk([scope.nodeId], downstream)] : [scope.nodeId];
+    keep = walk(starts, upstream); // each started node plus everything feeding it
+  }
+  if (!keep.size) throw new InputError("The board is empty");
+  return {
+    nodes: graph.nodes.filter((n) => keep.has(n.id)).map((n) => ({ id: n.id, type: n.type, data: n.data })),
+    edges: graph.edges
+      .filter((e) => keep.has(e.source) && keep.has(e.target))
+      .map((e) => ({ source: e.source, sourceHandle: e.sourceHandle ?? null, target: e.target, targetHandle: e.targetHandle ?? "" })),
+  };
+}
+
+export async function quoteCanvas(user: User, id: string, scope: unknown) {
+  const c = await ownCanvas(user, id);
+  return quoteGraph(user, scopeGraph(c.graph as SavedGraph, scope));
+}
+
+export async function runCanvas(user: User, id: string, scope: unknown) {
+  const c = await ownCanvas(user, id);
+  const { runId, nodes } = await runGraph(user, scopeGraph(c.graph as SavedGraph, scope));
+  // Remember each node's latest result (reused ones point at the earlier job).
+  const results = { ...c.results };
+  for (const n of nodes) if (n.generationId) results[n.nodeId] = n.generationId;
+  await db().update(canvases).set({ results, updatedAt: new Date() }).where(eq(canvases.id, id));
+  return { runId, results: await resultViews(results), started: nodes.filter((n) => !n.reused).length, reused: nodes.filter((n) => n.reused).length };
+}
+
+/** Each node's result as a library view (status, cost, outputs). */
+export async function resultViews(results: Record<string, string>): Promise<Record<string, GenerationView>> {
+  const ids = [...new Set(Object.values(results))];
+  if (!ids.length) return {};
+  const views = await listGenerations({ ids, limit: ids.length });
+  const byId = new Map(views.map((v) => [v.id, v]));
+  return Object.fromEntries(Object.entries(results).flatMap(([node, gen]) => (byId.has(gen) ? [[node, byId.get(gen)!]] : [])));
+}

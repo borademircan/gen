@@ -1,0 +1,337 @@
+"use client";
+
+import { Handle, Position, type NodeProps } from "@xyflow/react";
+import Link from "next/link";
+import { createContext, useContext, useRef, useState } from "react";
+import { INPUTS, OUTPUT, type NodeType, type PortType } from "@/lib/graph-ports";
+import type { AssetView, GenerationView } from "@/lib/generations";
+import { formatUsd, IMAGE_ASPECT_LABELS, IMAGE_SIZE_LABELS, type ImageSize } from "@/lib/pricing";
+import { durationOptions, imageSettings, NODE_LABELS, videoSettings, type CanvasModels, type CharacterOpt, type NodeData } from "./types";
+
+// ---------- Shared state for every node ----------
+
+export type RunMode = "node" | "from";
+type CanvasCtx = {
+  models: CanvasModels;
+  characters: CharacterOpt[];
+  images: AssetView[];
+  results: Record<string, GenerationView>;
+  update: (id: string, patch: NodeData) => void;
+  run: (id: string, mode: RunMode) => void;
+  addImage: (a: AssetView) => void;
+  busy: boolean;
+};
+export const CanvasContext = createContext<CanvasCtx | null>(null);
+function useCanvas() {
+  const c = useContext(CanvasContext);
+  if (!c) throw new Error("CanvasContext missing");
+  return c;
+}
+
+export const PORT_COLORS: Record<PortType, string> = {
+  text: "#fbbf24",
+  image: "#38bdf8",
+  video: "#a78bfa",
+  character: "#34d399",
+};
+
+const field = "nodrag w-full rounded-md border border-white/15 bg-black/40 px-2 py-1 text-xs text-white";
+const area = `${field} nowheel resize-y`;
+
+// ---------- Frame: title, ports, result ----------
+
+function Shell({ id, type, children }: { id: string; type: NodeType; children: React.ReactNode }) {
+  const { run, busy } = useCanvas();
+  const inputs = Object.entries(INPUTS[type]);
+  const out = OUTPUT[type];
+  const generates = type === "image" || type === "video" || type === "talk";
+  return (
+    <div className="w-72 rounded-xl border border-white/15 bg-neutral-900 text-white shadow-xl">
+      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
+        <p className="text-xs font-semibold">{NODE_LABELS[type]}</p>
+        {generates && (
+          <div className="flex gap-1">
+            <button
+              onClick={() => run(id, "node")}
+              disabled={busy}
+              title="Run this node (and anything it needs that hasn't run yet)"
+              className="nodrag rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-white/80 hover:bg-white/10 disabled:opacity-40"
+            >
+              Run
+            </button>
+            <button
+              onClick={() => run(id, "from")}
+              disabled={busy}
+              title="Run this node and everything after it"
+              className="nodrag rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-white/80 hover:bg-white/10 disabled:opacity-40"
+            >
+              Run from here
+            </button>
+          </div>
+        )}
+      </div>
+
+      {inputs.length > 0 && (
+        <div className="space-y-1 pt-2">
+          {inputs.map(([port, def]) => (
+            <div key={port} className="relative px-3 text-[10px] text-white/60">
+              <Handle type="target" position={Position.Left} id={port} style={{ background: PORT_COLORS[def.type], width: 10, height: 10 }} />
+              {def.label}
+              {def.max > 1 ? <span className="text-white/30"> (up to {def.max})</span> : null}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="space-y-2 p-3">{children}</div>
+      {generates && <Result id={id} />}
+
+      <div className="relative border-t border-white/10 px-3 py-1.5 text-right text-[10px] text-white/60">
+        {out}
+        <Handle type="source" position={Position.Right} id={out} style={{ background: PORT_COLORS[out], width: 10, height: 10 }} />
+      </div>
+    </div>
+  );
+}
+
+function Result({ id }: { id: string }) {
+  const { results } = useCanvas();
+  const g = results[id];
+  if (!g) return null;
+  const a = g.assets[0];
+  const shape = a?.width && a.height ? { aspectRatio: `${a.width} / ${a.height}` } : undefined;
+  return (
+    <div className="space-y-1 border-t border-white/10 p-3">
+      {a?.type === "image" && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={a.url} alt="" style={shape} className="max-h-48 w-full rounded bg-black object-contain" />
+      )}
+      {a?.type === "video" && <video src={`${a.url}#t=0.1`} controls muted playsInline style={shape} className="nodrag max-h-48 w-full rounded bg-black" />}
+      {a?.type === "audio" && <audio src={a.url} controls className="nodrag w-full" />}
+      <p className={`text-[10px] ${g.status === "failed" ? "text-red-400" : g.status === "succeeded" ? "text-emerald-400" : "text-amber-300"}`}>
+        {g.status === "succeeded" ? "Done" : g.status === "failed" ? "Failed" : `${g.status[0].toUpperCase()}${g.status.slice(1)}…`}
+        {g.error ? `: ${g.error}` : ""}
+      </p>
+      <p className="flex justify-between text-[10px] text-white/40">
+        <span>{g.costMicros != null ? formatUsd(g.costMicros) : `≈ ${formatUsd(g.estCostMicros)}`}</span>
+        <Link href={`/library/${g.id}`} className="nodrag underline hover:text-white">
+          Open
+        </Link>
+      </p>
+    </div>
+  );
+}
+
+function ModelSelect({ value, models, onChange }: { value: string; models: CanvasModels[keyof CanvasModels]; onChange: (id: string) => void }) {
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)} className={field}>
+      {!models.some((m) => m.id === value) && <option value={value}>{value ? `${value} (not set up)` : "Pick a model"}</option>}
+      {models.map((m) => (
+        <option key={m.id} value={m.id}>
+          {m.name}
+          {m.tier === "premium" ? " · premium" : ""}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+// ---------- Node types ----------
+
+type P = NodeProps & { data: NodeData };
+
+export function TextNode({ id, data }: P) {
+  const { update } = useCanvas();
+  return (
+    <Shell id={id} type="text">
+      <textarea value={String(data.text ?? "")} onChange={(e) => update(id, { text: e.target.value })} rows={3} placeholder="Words to add to a prompt or script" className={area} />
+    </Shell>
+  );
+}
+
+export function ImageAssetNode({ id, data }: P) {
+  const { images, update, addImage } = useCanvas();
+  const [picking, setPicking] = useState(!data.assetId);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const chosen = images.find((a) => a.id === data.assetId);
+
+  async function upload(file: File) {
+    setUploading(true);
+    setError(null);
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch("/api/uploads", { method: "POST", body: form });
+    const body = (await res.json().catch(() => ({}))) as { asset?: AssetView; error?: string };
+    setUploading(false);
+    if (!res.ok || !body.asset) return setError(body.error ?? "Upload failed");
+    addImage(body.asset);
+    update(id, { assetId: body.asset.id });
+    setPicking(false);
+  }
+
+  return (
+    <Shell id={id} type="image-asset">
+      {chosen && !picking ? (
+        <button onClick={() => setPicking(true)} className="nodrag block w-full" title="Change image">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={chosen.url} alt="" className="max-h-48 w-full rounded bg-black object-contain" />
+        </button>
+      ) : (
+        <div className="nodrag nowheel grid max-h-48 grid-cols-4 gap-1 overflow-y-auto">
+          {images.map((a) => (
+            <button key={a.id} onClick={() => (update(id, { assetId: a.id }), setPicking(false))} className="aspect-square overflow-hidden rounded hover:ring-2 hover:ring-white">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={a.url} alt="" className="h-full w-full object-cover" />
+            </button>
+          ))}
+          {images.length === 0 && <p className="col-span-4 text-[10px] text-white/40">No images in the library yet.</p>}
+        </div>
+      )}
+      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+      <button onClick={() => fileRef.current?.click()} disabled={uploading} className="nodrag text-[10px] text-white/60 underline hover:text-white disabled:opacity-50">
+        {uploading ? "Uploading…" : "Upload an image"}
+      </button>
+      {error && <p className="text-[10px] text-red-400">{error}</p>}
+    </Shell>
+  );
+}
+
+export function CharacterNode({ id, data }: P) {
+  const { characters, update } = useCanvas();
+  const chosen = characters.find((c) => c.id === data.characterId);
+  return (
+    <Shell id={id} type="character">
+      <select value={String(data.characterId ?? "")} onChange={(e) => update(id, { characterId: e.target.value })} className={field}>
+        <option value="">Pick a character</option>
+        {characters.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+      {chosen?.coverUrl && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={chosen.coverUrl} alt="" className="h-20 w-20 rounded object-cover" />
+      )}
+    </Shell>
+  );
+}
+
+export function ImageNode({ id, data }: P) {
+  const { models, update } = useCanvas();
+  const m = models.image.find((x) => x.id === data.modelId);
+  const c = m?.capabilities ?? {};
+  return (
+    <Shell id={id} type="image">
+      <ModelSelect value={String(data.modelId ?? "")} models={models.image} onChange={(mid) => update(id, { modelId: mid, ...imageSettings(models.image.find((x) => x.id === mid), data) })} />
+      <textarea value={String(data.prompt ?? "")} onChange={(e) => update(id, { prompt: e.target.value })} rows={3} placeholder="Describe the image (connected text is added)" className={area} />
+      <div className="flex gap-2">
+        {c.aspectRatios ? (
+          <select value={String(data.aspectRatio ?? "")} onChange={(e) => update(id, { aspectRatio: e.target.value })} className={field}>
+            {c.aspectRatios.map((r) => (
+              <option key={r} value={r}>
+                {IMAGE_ASPECT_LABELS[r] ?? r}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <select value={String(data.imageSize ?? "")} onChange={(e) => update(id, { imageSize: e.target.value })} className={field}>
+            {(c.imageSizes ?? []).map((s) => (
+              <option key={s} value={s}>
+                {IMAGE_SIZE_LABELS[s as ImageSize] ?? s}
+              </option>
+            ))}
+          </select>
+        )}
+        <select value={Number(data.numImages ?? 1)} onChange={(e) => update(id, { numImages: Number(e.target.value) })} className={`${field} w-16`} title="Images">
+          {Array.from({ length: Math.min(c.maxImages ?? 4, 4) }, (_, i) => i + 1).map((n) => (
+            <option key={n} value={n}>
+              ×{n}
+            </option>
+          ))}
+        </select>
+      </div>
+      {Number(data.numImages ?? 1) > 1 && <p className="text-[10px] text-white/40">The first image is passed on to connected nodes.</p>}
+    </Shell>
+  );
+}
+
+export function VideoNode({ id, data }: P) {
+  const { models, update } = useCanvas();
+  const m = models.video.find((x) => x.id === data.modelId);
+  const c = m?.capabilities ?? {};
+  return (
+    <Shell id={id} type="video">
+      <ModelSelect value={String(data.modelId ?? "")} models={models.video} onChange={(mid) => update(id, { modelId: mid, ...videoSettings(models.video.find((x) => x.id === mid), data) })} />
+      <textarea value={String(data.prompt ?? "")} onChange={(e) => update(id, { prompt: e.target.value })} rows={3} placeholder="Describe the motion (connected text is added)" className={area} />
+      <div className="grid grid-cols-3 gap-2">
+        {m && (
+          <select value={Number(data.duration)} onChange={(e) => update(id, { duration: Number(e.target.value) })} className={field} title="Duration">
+            {durationOptions(m).map((d) => (
+              <option key={d} value={d}>
+                {d} s
+              </option>
+            ))}
+          </select>
+        )}
+        {c.resolutions && (
+          <select value={String(data.resolution ?? "")} onChange={(e) => update(id, { resolution: e.target.value })} className={field} title="Resolution">
+            {c.resolutions.map((r) => (
+              <option key={r}>{r}</option>
+            ))}
+          </select>
+        )}
+        {c.ratios && (
+          <select value={String(data.ratio ?? "")} onChange={(e) => update(id, { ratio: e.target.value })} className={field} title="Aspect ratio">
+            {c.ratios.map((r) => (
+              <option key={r}>{r}</option>
+            ))}
+          </select>
+        )}
+      </div>
+      {c.supportsAudio && (
+        <label className="nodrag flex items-center gap-2 text-[10px] text-white/70">
+          <input type="checkbox" checked={Boolean(data.generateAudio)} onChange={(e) => update(id, { generateAudio: e.target.checked })} />
+          Sound
+        </label>
+      )}
+      {c.startImageNote && <p className="text-[10px] text-white/40">{c.startImageNote}</p>}
+    </Shell>
+  );
+}
+
+export function TalkNode({ id, data }: P) {
+  const { models, update } = useCanvas();
+  const voiceModel = models.tts.find((x) => x.id === data.voiceModelId);
+  return (
+    <Shell id={id} type="talk">
+      <ModelSelect value={String(data.talkModelId ?? "")} models={models.lipsync} onChange={(mid) => update(id, { talkModelId: mid })} />
+      <textarea value={String(data.script ?? "")} onChange={(e) => update(id, { script: e.target.value })} rows={3} placeholder="What they say (connected text is added)" className={area} />
+      <div className="grid grid-cols-2 gap-2">
+        <ModelSelect
+          value={String(data.voiceModelId ?? "")}
+          models={models.tts}
+          onChange={(mid) => update(id, { voiceModelId: mid, voice: models.tts.find((x) => x.id === mid)?.capabilities.voices?.[0]?.id ?? "" })}
+        />
+        <select value={String(data.voice ?? "")} onChange={(e) => update(id, { voice: e.target.value })} className={field}>
+          {(voiceModel?.capabilities.voices ?? []).map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.label}
+            </option>
+          ))}
+        </select>
+      </div>
+    </Shell>
+  );
+}
+
+export const NODE_TYPES = {
+  text: TextNode,
+  "image-asset": ImageAssetNode,
+  character: CharacterNode,
+  image: ImageNode,
+  video: VideoNode,
+  talk: TalkNode,
+};

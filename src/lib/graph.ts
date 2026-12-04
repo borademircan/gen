@@ -11,6 +11,7 @@ import {
   InputError,
   type PendingOutput,
 } from "@/lib/generations";
+import { INPUTS, OUTPUT, outputIndex } from "@/lib/graph-ports";
 import { enqueueReady } from "@/lib/waits";
 
 // Node graphs (the canvas, Phase 6): a board is a JSON graph of nodes and edges. Running it
@@ -68,32 +69,6 @@ const graphDef = z.object({ nodes: z.array(NODE_DEFS).min(1).max(100), edges: z.
 export type GraphNode = z.infer<typeof NODE_DEFS>;
 export type GraphEdge = z.infer<typeof edgeDef>;
 export type Graph = z.infer<typeof graphDef>;
-type PortType = "text" | "image" | "video" | "character";
-
-/** What each node type puts out. */
-const OUTPUT: Record<GraphNode["type"], PortType> = {
-  text: "text",
-  "image-asset": "image",
-  character: "character",
-  image: "image",
-  video: "video",
-  talk: "video",
-};
-/** What each node type takes in: port → type and how many connections it accepts. */
-const INPUTS: Record<GraphNode["type"], Record<string, { type: PortType; max: number }>> = {
-  text: {},
-  "image-asset": {},
-  character: {},
-  image: { prompt: { type: "text", max: 8 }, images: { type: "image", max: 4 }, character: { type: "character", max: 1 } },
-  video: { prompt: { type: "text", max: 8 }, start: { type: "image", max: 1 }, character: { type: "character", max: 1 } },
-  talk: { script: { type: "text", max: 8 }, face: { type: "image", max: 1 } },
-};
-
-function outputIndex(handle: string | null | undefined): number {
-  const n = handle?.split(".")[1];
-  return n === undefined ? 0 : Number(n);
-}
-
 /** Checks the graph and returns its nodes in run order (each after everything feeding it). */
 export function validateGraph(raw: unknown): { graph: Graph; order: GraphNode[] } {
   const parsed = graphDef.safeParse(raw);
