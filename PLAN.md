@@ -220,6 +220,8 @@ A drag-and-drop canvas like Figma Weave, Flora, Krea Nodes or Higgsfield's own A
 3. **Apps on canvases** (~2 days): graph recipes, the 8 apps converted, "save board as app", templates.
 4. **Assistant** (~1–2 days): canvas tools; then optionally the assistant building boards.
 
+Built, milestone 1 (2026-12-04): `generation_waits` (one row per input slot; a job waits on any number of jobs), the worker fills slots, cascades failures and recovers after restarts; the character keyframe, the talking clip's voice and app chains all use it. `src/lib/graph.ts` validates a board (typed ports, input limits, no loops), orders it, reuses unchanged nodes by hash, and quotes or runs it; nothing starts until every node is created. Mock images are now real PNGs. `pnpm check:graph` (with a mock worker) passes all 23 checks: validation, fan-out, fan-in, chains, text into prompts, reuse, a failure cascading without charges, character video, talking clip, cancellation, app chains, side-effect-free quotes. No canvas UI yet (milestone 2).
+
 **Done when** a board that chains character image → two edits → a video with audio runs from one Run button: quoted first, and each node shows its result as it finishes. Changing only the video's prompt and running again re-runs (and charges) only the video. The 8 apps still work, now as canvases.
 
 **Not in this phase:** real-time drawing (Krea-style), 3D, sharing boards with other people, custom code nodes.
@@ -235,6 +237,4 @@ A drag-and-drop canvas like Figma Weave, Flora, Krea Nodes or Higgsfield's own A
 
 ## Open questions
 
-None blocking. Two small ones are settled by default unless you change them:
-1. The library is shared across the team (with a "Mine" filter) rather than private per user.
-2. The caps are $45 a month for the team and $1.50 a day per user.
+None. (The earlier two, a shared team library and spending caps, no longer apply: Gen is single-person with no caps.)
