@@ -266,13 +266,15 @@ export function AssistantPanel() {
 
   return (
     <>
-      <button
-        onClick={() => setOpen((o) => !o)}
-        className="fixed right-5 bottom-5 z-40 rounded-full bg-white px-4 py-2 text-sm font-medium text-black shadow-lg hover:bg-white/90"
-        aria-expanded={open}
-      >
-        {open ? "Close assistant" : "Assistant"}
-      </button>
+      {!open && (
+        <button
+          onClick={() => setOpen(true)}
+          className="fixed right-5 bottom-5 z-40 rounded-full bg-white px-4 py-2 text-sm font-medium text-black shadow-lg hover:bg-white/90"
+          aria-expanded={false}
+        >
+          Assistant
+        </button>
+      )}
 
       {open && (
         <aside className="fixed top-0 right-0 bottom-0 z-30 flex w-full max-w-md flex-col border-l border-white/10 bg-neutral-950 shadow-2xl" aria-label="Assistant">
@@ -280,7 +282,7 @@ export function AssistantPanel() {
             <select
               value={session?.id ?? ""}
               onChange={(e) => (e.target.value ? openSession(e.target.value) : setSession(null))}
-              className="min-w-0 flex-1 truncate rounded-md border border-white/15 bg-black px-2 py-1 text-sm"
+              className="h-8 min-w-0 flex-1 truncate rounded-md border border-white/15 bg-black px-2 text-sm"
               aria-label="Chat"
             >
               <option value="">New chat</option>
@@ -295,13 +297,21 @@ export function AssistantPanel() {
                 setSession(null);
                 setError(null);
               }}
-              className="rounded-md border border-white/15 px-2 py-1 text-sm text-white/70 hover:bg-white/10"
+              className="h-8 shrink-0 rounded-md border border-white/15 px-3 text-sm text-white/70 hover:bg-white/10"
             >
               New
             </button>
+            <button
+              onClick={() => setOpen(false)}
+              className="flex size-8 shrink-0 items-center justify-center rounded-md text-lg leading-none text-white/60 hover:bg-white/10 hover:text-white"
+              aria-label="Close assistant"
+              aria-expanded={true}
+            >
+              ×
+            </button>
           </header>
 
-          <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4 pb-20">
+          <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
             {!session?.messages.length && (
               <div className="space-y-2 text-sm text-white/60">
                 <p>Ask for an image, a video or a talking clip, or ask about past work.</p>
@@ -335,7 +345,7 @@ export function AssistantPanel() {
               e.preventDefault();
               send(text);
             }}
-            className="flex gap-2 border-t border-white/10 p-3 pr-36"
+            className="flex items-end gap-2 border-t border-white/10 p-3"
           >
             <textarea
               value={text}
@@ -349,9 +359,9 @@ export function AssistantPanel() {
               rows={2}
               maxLength={4000}
               placeholder="Message the assistant"
-              className="min-w-0 flex-1 resize-none rounded-md border border-white/15 bg-black px-2 py-1 text-sm"
+              className="max-h-40 min-w-0 flex-1 resize-none rounded-md border border-white/15 bg-black px-3 py-2 text-sm placeholder:text-white/40 focus:border-white/30 focus:outline-none"
             />
-            <button disabled={busy || !text.trim()} className="self-end rounded-md bg-white px-3 py-1 text-sm font-medium text-black disabled:opacity-50">
+            <button disabled={busy || !text.trim()} className="h-9 shrink-0 rounded-md bg-white px-4 text-sm font-medium text-black hover:bg-white/90 disabled:opacity-40">
               Send
             </button>
           </form>
