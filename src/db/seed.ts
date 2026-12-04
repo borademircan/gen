@@ -48,6 +48,26 @@ const IMAGE_MODELS: NewModel[] = [
     sortOrder: 15,
   },
   {
+    id: "nano-banana-pro",
+    provider: "fal",
+    endpoint: "fal-ai/nano-banana-pro",
+    kind: "image",
+    name: "Nano Banana Pro (Gemini 3 Pro Image)",
+    description: "Google's stronger image model: much better at combining several images (outfit swaps, multi-reference edits). About $0.15 per image.",
+    tier: "premium",
+    pricing: { unit: "image", usd: 0.15 },
+    capabilities: {
+      aspectRatios: ["1:1", "4:3", "3:2", "16:9", "21:9", "3:4", "2:3", "9:16", "4:5", "5:4"],
+      maxImages: 4,
+      supportsReferences: true,
+      referenceEndpoint: "fal-ai/nano-banana-pro/edit",
+      maxReferences: 4, // our engine's limit; fal allows up to 14
+    },
+    priceSource:
+      "fal.ai/models/fal-ai/nano-banana-pro/edit — $0.15 per image at the default 1K resolution; 4K is double (checked 2026-12-04)",
+    sortOrder: 16,
+  },
+  {
     id: "flux-dev",
     provider: "fal",
     endpoint: "fal-ai/flux/dev",

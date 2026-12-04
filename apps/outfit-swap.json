@@ -58,7 +58,7 @@
             "nano-banana",
             "mock-image-ref"
           ],
-          "prompt": "Dress the person in the first image in the clothing shown in the second image. Keep their face, hair, body, pose and the background exactly the same.",
+          "prompt": "Image 1 shows a person; image 2 shows an outfit. Replace every piece of clothing the person in image 1 is wearing with the complete outfit from image 2: the top, jacket or coat, skirt or trousers, shoes or boots, hat, bag and other accessories, with the same colours, patterns and fabrics. Remove their original clothes completely; nothing of the original outfit should remain. Keep the person's face, hair, skin tone, body shape and pose, and the background and lighting of image 1, exactly the same.",
           "numImages": 1,
           "aspectRatio": "auto"
         }
