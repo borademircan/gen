@@ -9,10 +9,10 @@ import { MICROS } from "@/lib/pricing";
 
 const { generations } = schema;
 
-/** The LoRA training model (cheapest configured one). */
+/** The LoRA training model: the first configured one by sort order (the portrait trainer on fal). */
 export async function trainingModel(): Promise<Model | null> {
   const models = await listModels("train");
-  return models.find((m) => m.tier === "budget") ?? models[0] ?? null;
+  return models[0] ?? null;
 }
 
 export function trainingCostMicros(model: Model, steps: number): number {
@@ -26,7 +26,7 @@ function makeTriggerWord(name: string): string {
   return `mgf${slug}${randomBytes(2).toString("hex").slice(0, 3)}`;
 }
 
-/** Starts LoRA training for a character (~$1–2). Its cost is recorded in the spend ledger like everything else. */
+/** Starts LoRA training for a character (~$2–6). Its cost is recorded in the spend ledger like everything else. */
 export async function startTraining(user: User, characterId: string, steps: number) {
   const c = await getCharacter(characterId);
   if (!c) throw new InputError("Character not found");

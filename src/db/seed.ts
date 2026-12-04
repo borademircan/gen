@@ -85,6 +85,22 @@ const IMAGE_MODELS: NewModel[] = [
 // ---------- Characters with trained LoRA weights (fal), Phase 2b ----------
 const LORA_MODELS: NewModel[] = [
   {
+    // Listed first so new training uses it: crops each photo to the person, which suits
+    // photo sets with many full-length shots (the fast trainer learned hair but not faces).
+    id: "flux-lora-portrait-training",
+    provider: "fal",
+    endpoint: "fal-ai/flux-lora-portrait-trainer",
+    kind: "train",
+    name: "FLUX portrait LoRA training",
+    description: "Teaches FLUX a character's face, cropping each photo to the person first. 1000 steps ≈ $2.40; 2500 ≈ $6.",
+    tier: "premium",
+    // "$2.40 for 1,000 requested steps, with a minimum charge of $2.40", ≈ $0.0024 per step above it.
+    pricing: { unit: "step", usd: 0.0024 },
+    capabilities: { trainingSteps: [1000, 2500] },
+    priceSource: "fal.ai/models/fal-ai/flux-lora-portrait-trainer — $2.40 per 1000 steps, $2.40 minimum (checked 2026-12-04)",
+    sortOrder: 59,
+  },
+  {
     id: "flux-lora-training",
     provider: "fal",
     endpoint: "fal-ai/flux-lora-fast-training",

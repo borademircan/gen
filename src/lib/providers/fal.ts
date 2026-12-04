@@ -47,6 +47,7 @@ export function falEndpoint(model: Model, inputs: Record<string, unknown>): stri
 
 type Family =
   | "lora-train"
+  | "lora-portrait-train"
   | "flux-lora"
   | "flux"
   | "nano-banana"
@@ -66,6 +67,7 @@ function family(model: Model): Family {
   if (e.includes("ai-avatar")) return "kling-avatar"; // before the general Kling check below
   // Order matters: both of these also start with "fal-ai/flux".
   if (e === "fal-ai/flux-lora-fast-training") return "lora-train";
+  if (e === "fal-ai/flux-lora-portrait-trainer") return "lora-portrait-train";
   if (e === "fal-ai/flux-lora") return "flux-lora";
   if (e.startsWith("fal-ai/flux")) return "flux";
   if (e.startsWith("fal-ai/nano-banana")) return "nano-banana";
@@ -103,6 +105,13 @@ export function toFalInput(
     if (!archiveUrl) throw new Error("Training needs the photo archive");
     // create_masks: fal weights the training loss with a face mask for people.
     return { images_data_url: archiveUrl, trigger_word: t.triggerWord, steps: t.steps, create_masks: true };
+  }
+  if (f === "lora-portrait-train") {
+    const t = inputs as TrainingInputs;
+    if (!archiveUrl) throw new Error("Training needs the photo archive");
+    // subject_crop: fal crops each photo to the person, so full-length shots still teach the face.
+    // With no caption files in the zip, the trigger phrase is each photo's caption.
+    return { images_data_url: archiveUrl, trigger_phrase: t.triggerWord, steps: t.steps, subject_crop: true, multiresolution_training: true };
   }
   if (f === "flux-lora") {
     const i = inputs as ImageInputs;

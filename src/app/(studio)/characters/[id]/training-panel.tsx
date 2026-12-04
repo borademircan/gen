@@ -114,7 +114,7 @@ export function TrainingPanel({ id, name, photoCount, minPhotos, options, traine
             {options.map((o) => (
               <option key={o.steps} value={o.steps}>
                 {o.steps} steps · ≈ {formatUsd(o.costMicros)}
-                {o.steps === 1000 ? " (recommended)" : o.steps === 2000 ? " (more photos, stronger likeness)" : ""}
+                {o.steps === 1000 ? " (recommended)" : o.steps >= 2000 ? " (stronger likeness)" : ""}
               </option>
             ))}
           </select>
