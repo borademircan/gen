@@ -6,6 +6,7 @@ import { createContext, useContext, useRef, useState } from "react";
 import { INPUTS, OUTPUT, type NodeType, type PortType } from "@/lib/graph-ports";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { formatUsd, IMAGE_ASPECT_LABELS, IMAGE_SIZE_LABELS, type ImageSize } from "@/lib/pricing";
+import { LORA_SCALE_CHOICES } from "@/lib/providers/types";
 import { durationOptions, imageSettings, NODE_LABELS, videoSettings, type CanvasModels, type CharacterOpt, type NodeData } from "./types";
 
 // ---------- Shared state for every node ----------
@@ -277,6 +278,20 @@ export function ImageNode({ id, data }: P) {
             </option>
           ))}
         </select>
+        {c.supportsLora && (
+          <select
+            value={Number(data.loraScale ?? 1)}
+            onChange={(e) => update(id, { loraScale: Number(e.target.value) })}
+            className={`${field} w-24`}
+            title="Likeness: how strongly the character's trained LoRA is applied. Raise it if the face drifts."
+          >
+            {LORA_SCALE_CHOICES.map((v) => (
+              <option key={v} value={v}>
+                Like {v.toFixed(1)}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
       {Number(data.numImages ?? 1) > 1 && <p className="text-[10px] text-white/40">The first image is passed on to connected nodes.</p>}
     </Shell>

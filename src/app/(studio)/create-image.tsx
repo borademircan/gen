@@ -11,6 +11,7 @@ import {
   IMAGE_SIZES,
   type ImageSize,
 } from "@/lib/pricing";
+import { LORA_SCALE_CHOICES } from "@/lib/providers/types";
 import { GenerationCard } from "./generation-card";
 import { postGeneration, useGenerationStreams } from "./use-generation-streams";
 
@@ -70,6 +71,7 @@ export function CreateImage({
   const [imageSize, setImageSize] = useState<ImageSize>("landscape_4_3");
   const [aspectRatio, setAspectRatio] = useState("1:1");
   const [numImages, setNumImages] = useState(1);
+  const [loraScale, setLoraScale] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -94,6 +96,7 @@ export function CreateImage({
       numImages,
       characterId,
       ...(usesAspect ? { aspectRatio } : { imageSize }),
+      ...(characterId && caps.supportsLora && loraScale !== 1 ? { loraScale } : {}),
     });
     setSubmitting(false);
     if (res.ok) add(res.generation);
@@ -184,6 +187,19 @@ export function CreateImage({
               ))}
             </select>
           </label>
+          {characterId && caps.supportsLora && (
+            <label className="flex flex-col gap-1 text-xs text-white/60" title="How strongly the trained likeness is applied. Raise it if the face drifts; lower it if images look stiff or over-baked.">
+              Likeness
+              <select value={loraScale} onChange={(e) => setLoraScale(Number(e.target.value))} className={field}>
+                {LORA_SCALE_CHOICES.map((v) => (
+                  <option key={v} value={v}>
+                    {v.toFixed(1)}
+                    {v === 1 ? " (as trained)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="ml-auto flex items-center gap-3">
             <span className="text-sm text-white/60" title="Based on the provider's published price">
               ≈ {formatUsd(estimate)}

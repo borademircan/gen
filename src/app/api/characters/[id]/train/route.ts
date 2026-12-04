@@ -3,7 +3,7 @@ import { errorResponse } from "@/lib/api-errors";
 import { getCurrentUser } from "@/lib/auth";
 import { startTraining } from "@/lib/training";
 
-// Starts LoRA training for a character: { steps: 500 | 1000 }. Owners only (checked in startTraining).
+// Starts LoRA training for a character: { steps: 500 | 1000 | 2000 }. Owners only (checked in startTraining).
 export async function POST(req: Request, ctx: RouteContext<"/api/characters/[id]/train">) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });

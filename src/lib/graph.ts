@@ -37,6 +37,8 @@ const NODE_DEFS = z.discriminatedUnion("type", [
       aspectRatio: z.string().nullish(),
       imageSize: z.string().nullish(),
       numImages: z.number().int().min(1).max(4).default(1),
+      /** Likeness strength when a character with a trained LoRA is connected. */
+      loraScale: z.number().nullish(),
     }),
   }),
   z.object({
@@ -248,6 +250,7 @@ export async function runGraph(
               numImages: node.data.numImages,
               aspectRatio: node.data.aspectRatio,
               imageSize: node.data.imageSize,
+              loraScale: node.data.loraScale,
               characterId,
               inputImageAssetIds: known.length ? known : undefined,
             },

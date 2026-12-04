@@ -8,6 +8,7 @@ import { characterSnapshot, getCharacter } from "@/lib/characters";
 import { refreshSecrets } from "@/lib/secrets";
 import { estimateImageMicros, estimateVideoMicros, IMAGE_SIZES, MICROS, type ImageSize } from "@/lib/pricing";
 import { getProvider } from "@/lib/providers";
+import { LORA_SCALE } from "@/lib/providers/types";
 import { withLiveVoices } from "@/lib/providers/elevenlabs";
 import { enqueueSubmit } from "@/lib/queue";
 import { publicUrl } from "@/lib/storage";
@@ -76,6 +77,8 @@ const imageInput = z.object({
   characterId: z.string().uuid().nullish(),
   /** Images to edit or combine (one-click apps); sent to the model's edit endpoint. */
   inputImageAssetIds: z.array(z.string().uuid()).max(4).nullish(),
+  /** Likeness strength for a trained LoRA (1 = as trained). */
+  loraScale: z.number().min(LORA_SCALE.min, `Likeness strength must be at least ${LORA_SCALE.min}`).max(LORA_SCALE.max, `Likeness strength must be at most ${LORA_SCALE.max}`).nullish(),
 });
 
 /** Extra fields stored on a generation (e.g. which app run or canvas node made it). */
@@ -121,7 +124,8 @@ export async function createImageGeneration(
     if (!c?.loraUrl || !c.triggerWord) {
       throw new InputError(`${c?.name ?? "This character"} has no trained LoRA yet. Train one on the character page, or use Nano Banana.`);
     }
-    character = { ...character, loraUrl: c.loraUrl, triggerWord: c.triggerWord };
+    const loraScale = parsed.data.loraScale ?? 1;
+    character = { ...character, loraUrl: c.loraUrl, triggerWord: c.triggerWord, loraSubject: c.subject ?? null, ...(loraScale !== 1 ? { loraScale } : {}) };
   }
 
   // Each model takes either a size preset (FLUX) or an aspect ratio (Nano Banana).

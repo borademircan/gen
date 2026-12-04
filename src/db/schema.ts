@@ -190,6 +190,8 @@ export const characters = pgTable("characters", {
   loraStorageKey: text("lora_storage_key"),
   triggerWord: text("trigger_word"),
   loraTrainedAt: timestamp("lora_trained_at", { withTimezone: true }),
+  /** What the person is ("woman", "man", "person"): added after the trigger word in LoRA prompts. */
+  subject: text("subject", { enum: ["woman", "man", "person"] }),
   /**
    * BytePlus ModelArk real-human asset ids (asset-…) for this person, added after their likeness
    * was verified and authorized in the ModelArk console. Seedance only accepts real faces this way.

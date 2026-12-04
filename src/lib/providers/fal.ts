@@ -111,7 +111,7 @@ export function toFalInput(
       prompt: promptWithCharacter(i),
       image_size: i.imageSize,
       num_images: i.numImages,
-      loras: [{ path: i.loraUrl, scale: 1 }],
+      loras: [{ path: i.loraUrl, scale: i.loraScale ?? 1 }],
       enable_safety_checker: true,
     };
   }

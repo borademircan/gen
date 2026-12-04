@@ -13,10 +13,16 @@ type Props = {
   options: { steps: number; costMicros: number }[];
   trained: { at: string; triggerWord: string } | null;
   latest: { status: string; error: string | null } | null;
+  /** What the person is; written after the trigger word in prompts. */
+  subject: string | null;
 };
 
-export function TrainingPanel({ id, name, photoCount, minPhotos, options, trained, latest }: Props) {
+const SUBJECT_OPTIONS = ["woman", "man", "person"];
+
+export function TrainingPanel({ id, name, photoCount, minPhotos, options, trained, latest, subject: initialSubject }: Props) {
   const router = useRouter();
+  const [subject, setSubject] = useState(initialSubject ?? "");
+  const [subjectSaved, setSubjectSaved] = useState(false);
   const [steps, setSteps] = useState(options.find((o) => o.steps === 1000)?.steps ?? options[0]?.steps ?? 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +44,19 @@ export function TrainingPanel({ id, name, photoCount, minPhotos, options, traine
     else setError((await res.json().catch(() => ({}))).error ?? "Couldn't start training");
   }
 
+  async function saveSubject(value: string) {
+    setSubject(value);
+    setSubjectSaved(false);
+    setError(null);
+    const res = await fetch(`/api/characters/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subject: value || null }),
+    });
+    if (res.ok) setSubjectSaved(true);
+    else setError((await res.json().catch(() => ({}))).error ?? "Couldn't save");
+  }
+
   return (
     <section className="space-y-3 rounded-xl border border-white/10 bg-white/5 p-4">
       <div className="space-y-1">
@@ -45,6 +64,10 @@ export function TrainingPanel({ id, name, photoCount, minPhotos, options, traine
         <p className="text-xs text-white/50">
           Training teaches the image model {name}&apos;s face from all their photos, which usually keeps identity better than
           reference photos. It needs at least {minPhotos} photos and takes a few minutes.
+        </p>
+        <p className="text-xs text-white/50">
+          For the best likeness, most photos should be head-and-shoulders close-ups from different angles, with different
+          expressions and light. Full-length shots where the face is small teach the hair and clothes more than the face.
         </p>
       </div>
 
@@ -60,6 +83,24 @@ export function TrainingPanel({ id, name, photoCount, minPhotos, options, traine
       ) : (
         <p className="text-sm text-white/60">Not trained yet.</p>
       )}
+      <label className="flex flex-wrap items-center gap-2 text-sm text-white/70">
+        {name} is a
+        <select
+          value={subject}
+          onChange={(e) => saveSubject(e.target.value)}
+          aria-label="What the person is"
+          className="rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm"
+        >
+          <option value="">(not set)</option>
+          {SUBJECT_OPTIONS.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+        <span className="text-xs text-white/40">{subjectSaved ? "Saved." : "Prompts start “photo of <trigger word> <this>”, which helps keep the face."}</span>
+      </label>
+
       {latest?.status === "failed" && !running && <p className="text-sm text-red-400">Last training failed: {latest.error}</p>}
 
       {!running && options.length > 0 && (
@@ -73,7 +114,7 @@ export function TrainingPanel({ id, name, photoCount, minPhotos, options, traine
             {options.map((o) => (
               <option key={o.steps} value={o.steps}>
                 {o.steps} steps · ≈ {formatUsd(o.costMicros)}
-                {o.steps === 1000 ? " (recommended)" : ""}
+                {o.steps === 1000 ? " (recommended)" : o.steps === 2000 ? " (more photos, stronger likeness)" : ""}
               </option>
             ))}
           </select>

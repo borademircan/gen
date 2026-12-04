@@ -73,6 +73,7 @@ export default async function CharacterPage({ params }: PageProps<"/characters/[
         options={trainingOptions}
         trained={c.loraTrainedAt && c.triggerWord ? { at: c.loraTrainedAt.toISOString(), triggerWord: c.triggerWord } : null}
         latest={latest ? { status: latest.status, error: latest.error } : null}
+        subject={c.subject}
       />
       {trainingRunning && <RefreshWhenDone ids={[latest!.id]} />}
 

@@ -264,3 +264,15 @@ export async function setSeedanceAssets(id: string, raw: unknown): Promise<strin
   await db().update(characters).set({ seedanceAssetIds: ids }).where(eq(characters.id, id));
   return ids;
 }
+
+export const SUBJECTS = ["woman", "man", "person"] as const;
+
+/** Saves what the person is ("woman", "man", "person"); LoRA prompts name it after the trigger word. */
+export async function setSubject(id: string, raw: unknown) {
+  const c = await getCharacter(id);
+  if (!c) throw new InputError("Character not found");
+  const subject = raw === null || raw === "" ? null : SUBJECTS.find((s) => s === raw);
+  if (subject === undefined) throw new InputError(`Pick one of: ${SUBJECTS.join(", ")}`);
+  await db().update(characters).set({ subject }).where(eq(characters.id, id));
+  return subject;
+}

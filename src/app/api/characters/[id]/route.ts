@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { errorResponse } from "@/lib/api-errors";
-import { deleteCharacter, getCharacter, setSeedanceAssets } from "@/lib/characters";
+import { deleteCharacter, getCharacter, setSeedanceAssets, setSubject } from "@/lib/characters";
 
 // Deletes a character and its reference photos.
 export async function DELETE(_req: Request, ctx: RouteContext<"/api/characters/[id]">) {
@@ -15,11 +15,13 @@ export async function DELETE(_req: Request, ctx: RouteContext<"/api/characters/[
 }
 
 // { seedanceAssetIds: string[] } → saves the character's BytePlus real-human asset ids.
+// { subject: "woman" | "man" | "person" | null } → saves what the person is (used in LoRA prompts).
 export async function PATCH(req: Request, ctx: RouteContext<"/api/characters/[id]">) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
-  const body = (await req.json().catch(() => null)) as { seedanceAssetIds?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { seedanceAssetIds?: unknown; subject?: unknown } | null;
   try {
+    if (body && "subject" in body) return NextResponse.json({ subject: await setSubject((await ctx.params).id, body.subject) });
     const ids = await setSeedanceAssets((await ctx.params).id, body?.seedanceAssetIds ?? []);
     return NextResponse.json({ seedanceAssetIds: ids });
   } catch (e) {
