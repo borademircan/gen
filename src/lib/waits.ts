@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { isDryRun } from "@/lib/budget";
 import { enqueueSubmit } from "@/lib/queue";
+import { readObject } from "@/lib/storage";
 
 // Chained jobs (see the generation_waits table): a job that needs other jobs' outputs stays
 // queued, its cost reserved, until every input slot it waits on has been filled.
@@ -9,7 +10,10 @@ import { enqueueSubmit } from "@/lib/queue";
 const { generations, generationWaits, assets } = schema;
 
 export type Wait = {
-  /** The input this fills: "startAssetId", "audioAssetId", "imageAssetId" or "inputImageAssetIds.<n>". */
+  /**
+   * The input this fills: "startAssetId", "audioAssetId", "imageAssetId", "inputImageAssetIds.<n>",
+   * or "promptText.<n>": text another job wrote (Read image), added to the end of the prompt.
+   */
   slot: string;
   sourceGenerationId: string;
   /** Which of the source's outputs (in order) to use. */
@@ -18,7 +22,7 @@ export type Wait = {
   failMessage: string;
 };
 
-const SLOT = /^(startAssetId|audioAssetId|imageAssetId|inputImageAssetIds\.[0-3])$/;
+const SLOT = /^(startAssetId|audioAssetId|imageAssetId|inputImageAssetIds\.[0-3]|promptText\.[0-7])$/;
 
 export async function addWaits(generationId: string, waits: Wait[]) {
   if (!waits.length || isDryRun()) return; // a quote creates nothing
@@ -86,7 +90,27 @@ export async function releaseFrom(sourceId: string, fail: (id: string, error: st
     if (!gen || gen.status !== "queued" || (await hasUnfilledWaits(id))) continue;
     const all = await db().select().from(generationWaits).where(eq(generationWaits.generationId, id));
     let inputs = gen.inputs;
-    for (const w of all) inputs = applySlot(inputs, w.slot, w.filledAssetId!);
+    const texts: { n: number; text: string }[] = [];
+    let failed = false;
+    for (const w of all) {
+      const n = /^promptText\.(\d)$/.exec(w.slot)?.[1];
+      if (n === undefined) {
+        inputs = applySlot(inputs, w.slot, w.filledAssetId!);
+        continue;
+      }
+      const [a] = await db().select({ key: assets.storageKey, type: assets.type }).from(assets).where(eq(assets.id, w.filledAssetId!));
+      if (a?.type !== "text") {
+        await fail(id, `${w.failMessage} (no text)`);
+        failed = true;
+        break;
+      }
+      texts.push({ n: Number(n), text: (await readObject(a.key)).toString("utf8").trim() });
+    }
+    if (failed) continue;
+    if (texts.length) {
+      const added = texts.sort((x, y) => x.n - y.n).map((t) => t.text);
+      inputs = { ...inputs, prompt: [String(inputs.prompt ?? "").trim(), ...added].filter(Boolean).join("\n") };
+    }
     await db().update(generations).set({ inputs }).where(eq(generations.id, id));
     await enqueueSubmit(id);
     console.info(`[worker] ${id} inputs ready (${all.map((w) => w.slot).join(", ")}), queued`);

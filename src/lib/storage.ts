@@ -15,6 +15,7 @@ const EXT_TYPES: Record<string, string> = {
   mp4: "video/mp4",
   webm: "video/webm",
   mp3: "audio/mpeg",
+  txt: "text/plain",
   wav: "audio/wav",
 };
 

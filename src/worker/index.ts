@@ -292,21 +292,24 @@ async function finalize(gen: Generation, model: Model) {
       const key = `generations/${gen.id}/${i}.${extForContentType(o.contentType)}`;
       await putObject(key, data, o.contentType);
       const isAudio = o.contentType.startsWith("audio/");
+      const isText = o.contentType.startsWith("text/");
       // Speech outputs carry no length, so measure it (talking clips are billed by it).
       const measured = isAudio && o.durationS == null ? audioDurationSeconds(data, o.contentType) : null;
       await db().insert(assets).values({
         generationId: gen.id,
-        type: o.contentType.startsWith("video/") ? "video" : isAudio ? "audio" : "image",
+        type: o.contentType.startsWith("video/") ? "video" : isAudio ? "audio" : isText ? "text" : "image",
         storageKey: key,
         contentType: o.contentType,
-        width: isAudio ? null : (o.width ?? fw),
-        height: isAudio ? null : (o.height ?? fh),
+        width: isAudio || isText ? null : (o.width ?? fw),
+        height: isAudio || isText ? null : (o.height ?? fh),
         durationS: o.durationS ?? (measured != null ? Math.ceil(measured) : (gen.kind === "lipsync" ? talkSeconds : null)),
       });
     }
+    // Text (Read image) is also kept on the job, so the canvas and library can show it directly.
+    const text = outputs[0]?.contentType.startsWith("text/") && outputs[0].data ? outputs[0].data.toString("utf8") : null;
     await db()
       .update(generations)
-      .set({ status: "succeeded", completedAt: new Date() })
+      .set({ status: "succeeded", completedAt: new Date(), ...(text != null ? { inputs: { ...gen.inputs, outputText: text } } : {}) })
       .where(eq(generations.id, gen.id));
     await releaseFrom(gen.id, markFailed);
     console.info(`[worker] ${gen.id} succeeded: ${outputs.length} output(s), cost ${costMicros} micro-USD`);

@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { query, type McpSdkServerConfigWithInstance, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, type McpSdkServerConfigWithInstance, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { InputError } from "@/lib/generations";
 
 // Claude runs through Claude Code (the Agent SDK starts the unmodified `claude` binary), signed in
@@ -37,6 +37,8 @@ const ERRORS: Partial<Record<string, string>> = {
 
 export type ClaudeRun = {
   prompt: string;
+  /** Images sent before the prompt (PNG, JPEG, GIF or WebP). */
+  images?: { data: Buffer; contentType: string }[];
   systemPrompt: string;
   /** Tools this app provides (an in-process MCP server); its tools are the only ones allowed. */
   server?: { name: string; config: McpSdkServerConfigWithInstance; toolNames: string[] };
@@ -62,7 +64,7 @@ export async function runClaude(run: ClaudeRun): Promise<{ text: string; session
 
   try {
     for await (const m of query({
-      prompt: run.prompt,
+      prompt: run.images?.length ? withImages(run.prompt, run.images) : run.prompt,
       options: {
         model: CLAUDE_MODEL,
         systemPrompt: run.systemPrompt,
@@ -106,4 +108,21 @@ export async function runClaude(run: ClaudeRun): Promise<{ text: string; session
   }
   if (failure) throw new InputError(failure);
   return { text: text.trim(), sessionId, stoppedEarly };
+}
+
+type ImageType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+const IMAGE_TYPES: ImageType[] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/** Claude takes images up to 5 MB each (as sent, base64). */
+const MAX_IMAGE_BASE64 = 5 * 1024 * 1024;
+
+/** One user message: the images, then the prompt. */
+async function* withImages(prompt: string, images: NonNullable<ClaudeRun["images"]>): AsyncGenerator<SDKUserMessage> {
+  const blocks = images.map((img) => {
+    const type = img.contentType.split(";")[0].trim() as ImageType;
+    if (!IMAGE_TYPES.includes(type)) throw new InputError("Claude can read PNG, JPEG, GIF or WebP images");
+    const data = img.data.toString("base64");
+    if (data.length > MAX_IMAGE_BASE64) throw new InputError("That image is too large for Claude to read (about 3.7 MB at most)");
+    return { type: "image" as const, source: { type: "base64" as const, media_type: type, data } };
+  });
+  yield { type: "user", message: { role: "user", content: [...blocks, { type: "text", text: prompt }] }, parent_tool_use_id: null };
 }

@@ -59,7 +59,8 @@ services:
     build: { context: ., target: worker }
     env_file: .env
     environment: *app-env
-    volumes: [media:/data/media]
+    # Same Claude Code sign-in as the app: the worker runs Read image nodes through it.
+    volumes: [media:/data/media, claude_home:/home/node]
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }

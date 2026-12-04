@@ -45,7 +45,7 @@ function Shell({ id, type, children }: { id: string; type: NodeType; children: R
   const { run, busy } = useCanvas();
   const inputs = Object.entries(INPUTS[type]);
   const out = OUTPUT[type];
-  const generates = type === "image" || type === "video" || type === "talk";
+  const generates = type === "image" || type === "video" || type === "talk" || type === "read";
   return (
     <div className="w-72 rounded-xl border border-white/15 bg-neutral-900 text-white shadow-xl">
       <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
@@ -109,6 +109,7 @@ function Result({ id }: { id: string }) {
       )}
       {a?.type === "video" && <video src={`${a.url}#t=0.1`} controls muted playsInline style={shape} className="nodrag max-h-48 w-full rounded bg-black" />}
       {a?.type === "audio" && <audio src={a.url} controls className="nodrag w-full" />}
+      {typeof g.inputs.outputText === "string" && <ReadText text={g.inputs.outputText} />}
       <p className={`text-[10px] ${g.status === "failed" ? "text-red-400" : g.status === "succeeded" ? "text-emerald-400" : "text-amber-300"}`}>
         {g.status === "succeeded" ? "Done" : g.status === "failed" ? "Failed" : `${g.status[0].toUpperCase()}${g.status.slice(1)}…`}
         {g.error ? `: ${g.error}` : ""}
@@ -119,6 +120,22 @@ function Result({ id }: { id: string }) {
           Open
         </Link>
       </p>
+    </div>
+  );
+}
+
+/** What a Read image node wrote, with a copy button. */
+function ReadText({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="space-y-1">
+      <p className="nodrag nowheel max-h-40 cursor-text select-text overflow-y-auto whitespace-pre-wrap rounded bg-black/40 px-2 py-1.5 text-xs text-white/90">{text}</p>
+      <button
+        onClick={() => void navigator.clipboard.writeText(text).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)))}
+        className="nodrag text-[10px] text-white/50 underline hover:text-white"
+      >
+        {copied ? "Copied" : "Copy text"}
+      </button>
     </div>
   );
 }
@@ -367,6 +384,22 @@ export function TalkNode({ id, data }: P) {
   );
 }
 
+export function ReadNode({ id, data }: P) {
+  const { update } = useCanvas();
+  return (
+    <Shell id={id} type="read">
+      <textarea
+        value={String(data.prompt ?? "")}
+        onChange={(e) => update(id, { prompt: e.target.value })}
+        rows={3}
+        placeholder="What to write from the image, e.g. “Describe her outfit in one sentence” or “Write a video prompt for this scene” (connected text is added)"
+        className={area}
+      />
+      <p className="text-[10px] text-white/40">Claude reads the image and writes this. Its text goes out to prompts and scripts. Included in your Claude plan.</p>
+    </Shell>
+  );
+}
+
 export const NODE_TYPES = {
   text: TextNode,
   "image-asset": ImageAssetNode,
@@ -374,4 +407,5 @@ export const NODE_TYPES = {
   image: ImageNode,
   video: VideoNode,
   talk: TalkNode,
+  read: ReadNode,
 };

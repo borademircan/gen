@@ -36,7 +36,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
     startAssetId ? getImageAsset(startAssetId) : Promise.resolve(null),
   ]);
   const otherFolders = allFolders.filter((f) => !inFolders.some((x) => x.id === f.id));
-  const HIDDEN = ["prompt", "startAssetId", "characterId", "characterName", "characterNote", "keyframeGenerationId"];
+  const HIDDEN = ["prompt", "startAssetId", "characterId", "characterName", "characterNote", "keyframeGenerationId", "outputText"];
   const settings = Object.entries(g.inputs).filter(([k]) => !HIDDEN.includes(k));
   const characterId = typeof g.inputs.characterId === "string" ? g.inputs.characterId : null;
   const keyframeId = typeof g.inputs.keyframeGenerationId === "string" ? g.inputs.keyframeGenerationId : null;
@@ -56,7 +56,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
           ) : (
             g.assets.map((a) => (
               <div key={a.id} className="space-y-2 overflow-hidden rounded-xl border border-white/10">
-                <AssetPreview asset={a} alt={g.prompt} controls />
+                <AssetPreview asset={a} alt={g.prompt} controls text={g.inputs.outputText} />
                 <div className="flex flex-wrap gap-2 p-2 text-sm">
                   <a href={a.url.startsWith("/media/") ? `${a.url}?download=1` : a.url} download className="rounded-md border border-white/15 px-2 py-1 hover:bg-white/10">
                     Download

@@ -23,13 +23,14 @@ import type { QuotePart } from "@/lib/budget";
 import { INPUTS, OUTPUT, type NodeType } from "@/lib/graph-ports";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
+import { EDGE_TYPES } from "./edges";
 import { CanvasContext, NODE_TYPES, PORT_COLORS, type RunMode } from "./nodes";
 import { defaultData, NODE_LABELS, type CanvasModels, type CharacterOpt, type NodeData } from "./types";
 
 type Saved = { nodes: Node<NodeData>[]; edges: Edge[]; viewport?: { x: number; y: number; zoom: number } };
 type Scope = { mode: "all" } | { mode: RunMode; nodeId: string };
 type Quote = { parts: QuotePart[]; reusedNodeIds: string[]; totalMicros: number };
-const PALETTE: NodeType[] = ["text", "image-asset", "character", "image", "video", "talk"];
+const PALETTE: NodeType[] = ["text", "image-asset", "character", "image", "read", "video", "talk"];
 const TERMINAL = new Set(["succeeded", "failed"]);
 const DRAG_TYPE = "application/gen-node";
 
@@ -52,7 +53,7 @@ export function CanvasEditor(props: {
 function Editor({ id, name: initialName, graph, results: initialResults, models, characters, images: initialImages }: Parameters<typeof CanvasEditor>[0]) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<NodeData>>(graph.nodes);
   // Colours aren't saved; they follow the port type.
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(graph.edges.map((e) => ({ ...e, style: edgeStyle(e.sourceHandle) })));
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(graph.edges.map((e) => ({ ...e, type: "removable", style: edgeStyle(e.sourceHandle) })));
   const { screenToFlowPosition, getNodes, getEdges, getViewport } = useReactFlow<Node<NodeData>, Edge>();
   const [name, setName] = useState(initialName);
   const [images, setImages] = useState(initialImages);
@@ -133,7 +134,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
   );
 
   const onConnect = useCallback(
-    (c: Connection) => setEdges((es) => addEdge({ ...c, id: `e-${c.source}-${c.sourceHandle}-${c.target}-${c.targetHandle}`, style: edgeStyle(c.sourceHandle) }, es)),
+    (c: Connection) => setEdges((es) => addEdge({ ...c, id: `e-${c.source}-${c.sourceHandle}-${c.target}-${c.targetHandle}`, type: "removable", style: edgeStyle(c.sourceHandle) }, es)),
     [setEdges],
   );
 
@@ -258,6 +259,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
             nodes={nodes}
             edges={edges}
             nodeTypes={NODE_TYPES}
+            edgeTypes={EDGE_TYPES}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
@@ -287,7 +289,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
                     {NODE_LABELS[t]}
                   </button>
                 ))}
-                <p className="px-1 pt-1 text-[10px] leading-snug text-white/30">Connect matching colours. Select and press Delete to remove.</p>
+                <p className="px-1 pt-1 text-[10px] leading-snug text-white/30">Connect matching colours. Hover a connection and click × to remove it; select a node and press Delete to remove it.</p>
               </div>
             </Panel>
           </ReactFlow>
@@ -309,7 +311,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
                     {dialog.quote.parts.map((p, i) => (
                       <li key={i} className="flex justify-between gap-3">
                         <span className="text-white/80">
-                          {p.kind} · {p.modelName}
+                          {p.kind === "llm" ? "read" : p.kind} · {p.modelName}
                         </span>
                         <span className="tabular-nums text-white/60">≈ {formatUsd(p.estCostMicros)}</span>
                       </li>

@@ -25,6 +25,8 @@ export const TERMINAL_STATUSES = ["succeeded", "failed"] as const;
 export const START_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
 
 const prompt = z.string().trim().min(1, "Write a prompt").max(2000, "Prompt is too long (2000 characters max)");
+/** When text is still on its way (a Read image node that hasn't run yet), the prompt may start out empty. */
+const openPrompt = z.string().trim().max(2000, "Prompt is too long (2000 characters max)");
 
 // ---------- Models ----------
 
@@ -87,13 +89,26 @@ type Meta = Record<string, string | number | null>;
 /** An input that is another job's output, not ready yet (the job waits for it). */
 export type PendingOutput = { sourceGenerationId: string; outputIndex?: number; failMessage?: string };
 
+/** Waits that add other jobs' text (Read image) to this job's prompt, in order, once it's written. */
+function promptWaits(pending: PendingOutput[] | undefined): Wait[] {
+  return (pending ?? []).map((p, i) => ({
+    slot: `promptText.${i}`,
+    sourceGenerationId: p.sourceGenerationId,
+    outputIndex: p.outputIndex,
+    failMessage: p.failMessage ?? "The text for this prompt wasn't written, so this step didn't run",
+  }));
+}
+
 export async function createImageGeneration(
   user: User,
   raw: unknown,
-  /** pendingImages: input images still being made; they follow the ones in inputImageAssetIds. */
-  opts: { parentId?: string; enqueue?: boolean; meta?: Meta; pendingImages?: PendingOutput[] } = {},
+  /**
+   * pendingImages: input images still being made; they follow the ones in inputImageAssetIds.
+   * pendingPrompt: text still being written (Read image); it's added to the prompt when ready.
+   */
+  opts: { parentId?: string; enqueue?: boolean; meta?: Meta; pendingImages?: PendingOutput[]; pendingPrompt?: PendingOutput[] } = {},
 ) {
-  const parsed = imageInput.safeParse(raw);
+  const parsed = (opts.pendingPrompt?.length ? imageInput.extend({ prompt: openPrompt }) : imageInput).safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
   const { modelId, prompt, imageSize, aspectRatio, numImages, characterId } = parsed.data;
   const inputImageAssetIds = parsed.data.inputImageAssetIds ?? [];
@@ -160,6 +175,7 @@ export async function createImageGeneration(
     outputIndex: p.outputIndex,
     failMessage: p.failMessage ?? "An input image failed, so this image wasn't made",
   }));
+  waits.push(...promptWaits(opts.pendingPrompt));
   await addWaits(gen.id, waits);
   if (opts.enqueue !== false && !waits.length) await enqueueOrRelease(gen);
   return gen;
@@ -209,13 +225,14 @@ export async function createVideoGeneration(
    * startFrom: a job whose output becomes the first frame (canvas nodes, one-click apps).
    * waitFor: shorthand for startFrom with that job's first output.
    */
-  opts: { parentId?: string; enqueue?: boolean; meta?: Meta; waitFor?: string; startFrom?: PendingOutput } = {},
+  opts: { parentId?: string; enqueue?: boolean; meta?: Meta; waitFor?: string; startFrom?: PendingOutput; pendingPrompt?: PendingOutput[] } = {},
 ) {
-  const parsed = videoInput.safeParse(raw);
+  const parsed = (opts.pendingPrompt?.length ? videoInput.extend({ prompt: openPrompt }) : videoInput).safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
   const { modelId, prompt, duration, generateAudio, startAssetId, characterId } = parsed.data;
   const startFrom = opts.startFrom ?? (opts.waitFor ? { sourceGenerationId: opts.waitFor } : null);
   if (startFrom && (startAssetId || characterId)) throw new InputError("A chained video step can't also have a start frame");
+  const textWaits = promptWaits(opts.pendingPrompt);
   const model = await loadModel(modelId, "video");
   const caps = model.capabilities;
   // Seedance refuses uploaded photos of real people, so a character video there sends the
@@ -288,7 +305,8 @@ export async function createVideoGeneration(
       estCostMicros,
       parentId: opts.parentId,
     });
-    if (opts.enqueue !== false) await enqueueOrRelease(gen);
+    await addWaits(gen.id, textWaits);
+    if (opts.enqueue !== false && !textWaits.length) await enqueueOrRelease(gen);
     return gen;
   }
 
@@ -305,6 +323,7 @@ export async function createVideoGeneration(
       ...opts.meta,
     };
     const gen = await reserveAndCreateGeneration({ userId: user.id, model, kind: "video", inputs, estCostMicros, parentId: opts.parentId });
+    await addWaits(gen.id, textWaits);
     if (startFrom) {
       // A chained step is started by the worker once the image it starts from exists.
       await addWaits(gen.id, [
@@ -315,9 +334,12 @@ export async function createVideoGeneration(
           failMessage: startFrom.failMessage ?? "The image this video starts from failed, so the video wasn't made",
         },
       ]);
-    } else if (opts.enqueue !== false) await enqueueOrRelease(gen);
+    } else if (opts.enqueue !== false && !textWaits.length) await enqueueOrRelease(gen);
     return gen;
   }
+
+  // The keyframe below is drawn from the prompt right away, so it can't wait for text.
+  if (textWaits.length) throw new InputError("A character video's prompt can't come from a Read image node that hasn't run yet. Run that node first.");
 
   // Character video: first a keyframe image of the character, then image-to-video from it.
   // Both are reserved against the caps now; the video waits (queued) until the keyframe is done.
@@ -363,6 +385,53 @@ export async function createVideoGeneration(
     throw e;
   }
   if (opts.enqueue !== false) await enqueueOrRelease(keyframe);
+  return gen;
+}
+
+// ---------- Read image (canvas) ----------
+
+const readInput = z.object({ prompt: z.string().trim().max(2000, "Prompt is too long (2000 characters max)"), imageAssetId: z.string().uuid().nullish() });
+
+/**
+ * Claude reads an image and writes text (a description, a prompt, the text in it), which the
+ * canvas passes on to other nodes. Runs on your Claude plan, so it costs nothing here.
+ * imageFrom: the image is another job's output, not made yet. pendingPrompt: text still being written.
+ */
+export async function createReadGeneration(
+  user: User,
+  raw: unknown,
+  opts: { enqueue?: boolean; meta?: Meta; imageFrom?: PendingOutput; pendingPrompt?: PendingOutput[] } = {},
+) {
+  const parsed = readInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const { prompt, imageAssetId } = parsed.data;
+  if (!prompt && !opts.pendingPrompt?.length) throw new InputError("Write what Claude should write about the image");
+  if (Boolean(imageAssetId) === Boolean(opts.imageFrom)) throw new InputError("Connect one image to read");
+  const [model] = await listModels("llm");
+  if (!model) throw new InputError("Reading images isn't set up on this server");
+  if (imageAssetId) {
+    const [a] = await db().select().from(assets).where(eq(assets.id, imageAssetId));
+    if (!a || a.type !== "image") throw new InputError("Image not found");
+    if (!START_IMAGE_TYPES.includes(a.contentType)) throw new InputError("Claude can read PNG, JPEG or WebP images");
+  }
+  const gen = await reserveAndCreateGeneration({
+    userId: user.id,
+    model,
+    kind: "llm",
+    inputs: { prompt, imageAssetId: imageAssetId ?? null, ...opts.meta },
+    estCostMicros: 0,
+  });
+  const waits = promptWaits(opts.pendingPrompt);
+  if (opts.imageFrom) {
+    waits.push({
+      slot: "imageAssetId",
+      sourceGenerationId: opts.imageFrom.sourceGenerationId,
+      outputIndex: opts.imageFrom.outputIndex,
+      failMessage: opts.imageFrom.failMessage ?? "The image to read failed, so it wasn't read",
+    });
+  }
+  await addWaits(gen.id, waits);
+  if (opts.enqueue !== false && !waits.length) await enqueueOrRelease(gen);
   return gen;
 }
 
@@ -548,6 +617,11 @@ export async function rerunGeneration(user: User, id: string) {
       { talkModelId: gen.modelId, imageAssetId: t.imageAssetId, audioAssetId: t.audioAssetId, script: t.script, avatarId: t.avatarId },
       { parentId: gen.id },
     );
+  }
+  if (gen.kind === "llm") {
+    // Read the same image again with the same prompt (Claude may word it differently).
+    const r = gen.inputs as { prompt?: string; imageAssetId?: string | null };
+    return createReadGeneration(user, { prompt: r.prompt ?? "", imageAssetId: r.imageAssetId ?? null });
   }
   throw new InputError("This kind of generation can't be re-run yet");
 }

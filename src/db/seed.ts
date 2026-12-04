@@ -521,7 +521,25 @@ const MOCK_MODELS: NewModel[] = [
   },
 ];
 
-const MODELS = [...IMAGE_MODELS, ...LORA_MODELS, ...TALK_MODELS, ...FAL_VIDEO_MODELS, ...SEEDANCE_MODELS, ...MOCK_MODELS];
+/** Read image (canvas): Claude reads an image and writes text, through your Claude plan. */
+const READ_MODELS: NewModel[] = [
+  {
+    id: "claude-read-image",
+    provider: "claude",
+    endpoint: "claude-code", // the model is CLAUDE_MODEL in src/lib/claude-cli.ts
+    kind: "llm",
+    name: "Claude (reads images)",
+    description: "Reads an image and writes what you ask for: a description, a prompt, the text in it.",
+    tier: "budget",
+    // Runs through Claude Code on your Claude plan: no per-request charge (it counts toward the plan's limits).
+    pricing: { unit: "image", usd: 0 },
+    capabilities: {},
+    priceSource: "Included in your Claude plan (Claude Code sign-in)",
+    sortOrder: 0,
+  },
+];
+
+const MODELS = [...IMAGE_MODELS, ...LORA_MODELS, ...READ_MODELS, ...TALK_MODELS, ...FAL_VIDEO_MODELS, ...SEEDANCE_MODELS, ...MOCK_MODELS];
 
 async function main() {
   for (const m of MODELS) {

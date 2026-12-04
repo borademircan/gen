@@ -2,7 +2,7 @@
 // (which only lets you draw connections that would pass). No server imports: safe in the browser.
 
 export type PortType = "text" | "image" | "video" | "character";
-export type NodeType = "text" | "image-asset" | "character" | "image" | "video" | "talk";
+export type NodeType = "text" | "image-asset" | "character" | "image" | "video" | "talk" | "read";
 
 /** What each node type puts out. */
 export const OUTPUT: Record<NodeType, PortType> = {
@@ -12,6 +12,7 @@ export const OUTPUT: Record<NodeType, PortType> = {
   image: "image",
   video: "video",
   talk: "video",
+  read: "text",
 };
 
 /** What each node type takes in: port → type, how many connections it accepts, and a label. */
@@ -32,6 +33,10 @@ export const INPUTS: Record<NodeType, Record<string, { type: PortType; max: numb
   talk: {
     script: { type: "text", max: 8, label: "Script" },
     face: { type: "image", max: 1, label: "Face" },
+  },
+  read: {
+    image: { type: "image", max: 1, label: "Image" },
+    prompt: { type: "text", max: 8, label: "Prompt" },
   },
 };
 

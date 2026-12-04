@@ -6,6 +6,7 @@ import type { User } from "@/db/schema";
 import { quoteDryRun, type QuotePart } from "@/lib/budget";
 import {
   createImageGeneration,
+  createReadGeneration,
   createTalkGeneration,
   createVideoGeneration,
   InputError,
@@ -58,6 +59,8 @@ const NODE_DEFS = z.discriminatedUnion("type", [
     type: z.literal("talk"),
     data: z.object({ talkModelId: z.string(), script: z.string().max(5000).default(""), voiceModelId: z.string(), voice: z.string() }),
   }),
+  /** Read image: Claude reads the connected image and writes what the prompt asks for. */
+  z.object({ id: nodeId, type: z.literal("read"), data: z.object({ prompt: z.string().max(2000).default("") }) }),
 ]);
 const edgeDef = z.object({
   source: nodeId,
@@ -208,14 +211,17 @@ export async function runGraph(
       hashes.set(node.id, hash);
 
       const [earlier] = opts.reuse === false ? [] : await db()
-        .select({ id: generations.id, status: generations.status })
+        .select({ id: generations.id, status: generations.status, inputs: generations.inputs })
         .from(generations)
         .where(and(sql`${generations.inputs}->>'graphHash' = ${hash}`, inArray(generations.status, [...ACTIVE_OR_DONE])))
         .orderBy(desc(generations.createdAt))
         .limit(1);
       if (earlier) {
         // Unchanged since an earlier run: pass its outputs on instead of paying again.
-        if (earlier.status === "succeeded") {
+        if (earlier.status === "succeeded" && node.type === "read") {
+          // Text it wrote is passed on as text, like a Text node's.
+          out.set(node.id, [{ kind: "text", text: String(earlier.inputs.outputText ?? "") }]);
+        } else if (earlier.status === "succeeded") {
           const outputs = await db().select({ id: assets.id }).from(assets).where(eq(assets.generationId, earlier.id)).orderBy(assets.storageKey);
           out.set(node.id, outputs.map((a) => ({ kind: "asset" as const, assetId: a.id })));
         } else {
@@ -227,6 +233,14 @@ export async function runGraph(
 
       const meta = { ...opts.meta, graphRunId: runId, graphNodeId: node.id, graphHash: hash };
       const texts = (port: string) => inputs[port]?.map(({ value }) => (value.kind === "text" ? value.text : "")) ?? [];
+      // Text a Read image node is still to write: the job waits for it, then adds it to the prompt.
+      const pendingTexts = (port: string): PendingOutput[] =>
+        (inputs[port] ?? [])
+          .filter(({ value }) => value.kind === "job")
+          .map(({ edge, value }) => ({
+            sourceGenerationId: (value as { generationId: string }).generationId,
+            failMessage: `The text from node "${edge.source}" wasn't written, so node "${node.id}" wasn't run`,
+          }));
       const character = inputs.character?.[0]?.value;
       const characterId = character?.kind === "character" ? character.characterId : undefined;
       const pendingOf = (v: Value, idx: number, what: string): PendingOutput | null =>
@@ -254,7 +268,7 @@ export async function runGraph(
               characterId,
               inputImageAssetIds: known.length ? known : undefined,
             },
-            { enqueue: false, meta, pendingImages: pending },
+            { enqueue: false, meta, pendingImages: pending, pendingPrompt: pendingTexts("prompt") },
           );
           generationId = gen.id;
         } else if (node.type === "video") {
@@ -272,10 +286,27 @@ export async function runGraph(
               startAssetId: start && start.value.kind === "asset" ? start.value.assetId : undefined,
               characterId,
             },
-            { enqueue: false, meta, startFrom: startFrom ?? undefined },
+            { enqueue: false, meta, startFrom: startFrom ?? undefined, pendingPrompt: pendingTexts("prompt") },
+          );
+          generationId = gen.id;
+        } else if (node.type === "read") {
+          const image = inputs.image?.[0];
+          if (!image) throw new InputError("Connect an image to read");
+          const imageFrom = pendingOf(image.value, outputIndex(image.edge.sourceHandle), `The image from node "${image.edge.source}"`);
+          const gen = await createReadGeneration(
+            user,
+            {
+              prompt: joinText(node.data.prompt, ...texts("prompt")),
+              imageAssetId: image.value.kind === "asset" ? image.value.assetId : undefined,
+            },
+            { enqueue: false, meta, imageFrom: imageFrom ?? undefined, pendingPrompt: pendingTexts("prompt") },
           );
           generationId = gen.id;
         } else {
+          if (pendingTexts("script").length) {
+            // A clip is priced by its script's length, so the script has to be known before it starts.
+            throw new InputError("A talking clip's script can't come from a Read image node that hasn't run yet. Run that node first, then this one.");
+          }
           const face = inputs.face?.[0];
           const faceFrom = face ? pendingOf(face.value, outputIndex(face.edge.sourceHandle), `The face from node "${face.edge.source}"`) : null;
           const gen = await createTalkGeneration(

@@ -16,7 +16,7 @@ export function Spinner({ className = "h-6 w-6" }: { className?: string }) {
 /** What to show while there's no output yet. */
 export function PendingState({ status, kind }: { status: GenerationView["status"]; kind: GenerationView["kind"] }) {
   if (status === "failed") return <span>Failed</span>;
-  const what = kind === "lipsync" ? "talking clip" : kind === "tts" ? "voice" : kind === "train" ? "likeness" : kind;
+  const what = kind === "lipsync" ? "talking clip" : kind === "tts" ? "voice" : kind === "train" ? "likeness" : kind === "llm" ? "text" : kind;
   // A talking clip stays queued while its voice track is made first.
   const label =
     status === "queued" ? (kind === "lipsync" ? "Making the voice…" : "Queued…") : status === "finalizing" ? "Saving…" : `Generating ${what}…`;
@@ -36,7 +36,13 @@ function shapeOf(asset: AssetView): React.CSSProperties | undefined {
   return asset.width && asset.height ? { aspectRatio: `${asset.width} / ${asset.height}` } : undefined;
 }
 
-export function AssetPreview({ asset, alt, controls = false }: { asset: AssetView; alt: string; controls?: boolean }) {
+export function AssetPreview({ asset, alt, controls = false, text }: { asset: AssetView; alt: string; controls?: boolean; text?: unknown }) {
+  if (asset.type === "text") {
+    // What a Read image node wrote (kept on the job as outputText).
+    return (
+      <p className={`whitespace-pre-wrap p-3 text-sm text-white/85 ${controls ? "" : "line-clamp-[12]"}`}>{typeof text === "string" ? text : "Text"}</p>
+    );
+  }
   if (asset.type === "audio") {
     return <audio src={asset.url} controls preload="none" className="w-full p-3" />;
   }
@@ -83,7 +89,7 @@ export function GenerationCard({ g }: { g: GenerationView }) {
         {g.assets.length > 0 ? (
           <div className={g.assets.length > 1 ? "grid grid-cols-2 gap-px" : ""}>
             {g.assets.map((a) => (
-              <AssetPreview key={a.id} asset={a} alt={g.prompt} />
+              <AssetPreview key={a.id} asset={a} alt={g.prompt} text={g.inputs.outputText} />
             ))}
           </div>
         ) : (

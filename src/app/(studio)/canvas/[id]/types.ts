@@ -14,6 +14,7 @@ export const NODE_LABELS: Record<NodeType, string> = {
   image: "Image model",
   video: "Video model",
   talk: "Talking clip",
+  read: "Read image",
 };
 
 export function durationOptions(m: ModelOption): number[] {
@@ -74,5 +75,7 @@ export function defaultData(type: NodeType, models: CanvasModels): NodeData {
       const voice = pick(models.tts);
       return { talkModelId: talk?.id ?? "", script: "", voiceModelId: voice?.id ?? "", voice: voice?.capabilities.voices?.[0]?.id ?? "" };
     }
+    case "read":
+      return { prompt: "" };
   }
 }

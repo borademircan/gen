@@ -87,7 +87,7 @@ export type ModelCapabilities = {
 
 export const models = pgTable("models", {
   id: text("id").primaryKey(), // our id, e.g. "flux-schnell"
-  provider: text("provider", { enum: ["fal", "byteplus", "elevenlabs", "mock"] }).notNull(),
+  provider: text("provider", { enum: ["fal", "byteplus", "elevenlabs", "claude", "mock"] }).notNull(),
   endpoint: text("endpoint").notNull(), // provider endpoint id, e.g. "fal-ai/flux/schnell"
   kind: text("kind", { enum: ["image", "video", "lipsync", "tts", "train", "llm"] }).notNull(),
   name: text("name").notNull(),
@@ -108,7 +108,7 @@ export const generations = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id),
-    kind: text("kind", { enum: ["image", "video", "lipsync", "tts", "train"] }).notNull(),
+    kind: text("kind", { enum: ["image", "video", "lipsync", "tts", "train", "llm"] }).notNull(),
     modelId: text("model_id")
       .notNull()
       .references(() => models.id),
@@ -135,7 +135,8 @@ export const assets = pgTable("assets", {
   // Null for files a team member uploaded (e.g. a start frame).
   generationId: uuid("generation_id").references(() => generations.id, { onDelete: "cascade" }),
   uploadedBy: uuid("uploaded_by").references(() => users.id),
-  type: text("type", { enum: ["image", "video", "audio"] }).notNull(),
+  // "text": what a Read image node wrote (a .txt file).
+  type: text("type", { enum: ["image", "video", "audio", "text"] }).notNull(),
   storageKey: text("storage_key").notNull(),
   contentType: text("content_type").notNull(),
   width: integer("width"),
@@ -149,8 +150,9 @@ export const assets = pgTable("assets", {
  * input slot, so a job can wait on several jobs (a canvas node with many inputs). The worker
  * fills each slot from the source's outputs (`outputIndex` picks which one) and submits the
  * job once every slot is filled; if a source fails, the waiting job fails with `failMessage`.
- * Slots name the input they fill: "startAssetId", "audioAssetId", "imageAssetId", or
- * "inputImageAssetIds.<n>" for the nth image of an edit.
+ * Slots name the input they fill: "startAssetId", "audioAssetId", "imageAssetId",
+ * "inputImageAssetIds.<n>" for the nth image of an edit, or "promptText.<n>" for text a Read
+ * image node wrote, added to the end of the prompt.
  */
 export const generationWaits = pgTable(
   "generation_waits",
