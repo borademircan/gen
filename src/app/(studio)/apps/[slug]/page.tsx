@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { getApp, planApp } from "@/lib/apps";
 import { listGenerations } from "@/lib/generations";
 import { listRecentImages } from "@/lib/uploads";
+import { NewBoardButton } from "../../canvas/new-board-button";
 import { AppRunner } from "./app-runner";
 
 export default async function AppPage({ params }: PageProps<"/apps/[slug]">) {
@@ -19,13 +20,16 @@ export default async function AppPage({ params }: PageProps<"/apps/[slug]">) {
       <Link href="/apps" className="text-sm text-white/60 hover:text-white">
         ← Apps
       </Link>
-      <div>
-        <h2 className="text-lg font-semibold">{recipe.name}</h2>
-        <p className="text-sm text-white/60">{recipe.description}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">{recipe.name}</h2>
+          <p className="text-sm text-white/60">{recipe.description}</p>
+        </div>
+        <NewBoardButton template={`app:${recipe.slug}`} label="Open as board" />
       </div>
       <AppRunner
         recipe={recipe}
-        steps={plan.map((p) => ({ id: p.step.id, type: p.step.type, modelName: p.model?.name ?? null, estMicros: p.estMicros }))}
+        steps={plan.map((p) => ({ id: p.id, type: p.type, modelName: p.model?.name ?? null, estMicros: p.estMicros }))}
         images={images}
         initial={recent}
       />

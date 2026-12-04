@@ -8,7 +8,7 @@ import { GenerationCard } from "../../generation-card";
 import { useGenerationStreams } from "../../use-generation-streams";
 
 const field = "w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm outline-none focus:border-white/40";
-type StepInfo = { id: string; type: "image" | "video"; modelName: string | null; estMicros: number };
+type StepInfo = { id: string; type: "image" | "video" | "talk"; modelName: string | null; estMicros: number };
 
 export function AppRunner({
   recipe,
@@ -127,7 +127,7 @@ export function AppRunner({
             {steps.map((s, i) => (
               <span key={s.id}>
                 {i > 0 && " → "}
-                {s.type === "video" ? "video" : "image"} ({s.modelName ?? "not set up"})
+                {s.type === "talk" ? "talking clip" : s.type} ({s.modelName ?? "not set up"})
               </span>
             ))}
           </p>

@@ -4,29 +4,91 @@
   "description": "Change the lighting of a photo while keeping everything else the same.",
   "sortOrder": 10,
   "inputs": [
-    { "id": "photo", "type": "image", "label": "Photo" },
+    {
+      "id": "photo",
+      "type": "image",
+      "label": "Photo"
+    },
     {
       "id": "light",
       "type": "choice",
       "label": "Lighting",
       "options": [
-        { "value": "warm golden-hour sunlight", "label": "Golden hour" },
-        { "value": "soft, even studio softbox", "label": "Studio softbox" },
-        { "value": "moody neon night-time", "label": "Neon night" },
-        { "value": "flat, overcast daylight", "label": "Overcast day" },
-        { "value": "warm candlelight", "label": "Candlelight" },
-        { "value": "dramatic rim", "label": "Dramatic rim light" }
+        {
+          "value": "warm golden-hour sunlight",
+          "label": "Golden hour"
+        },
+        {
+          "value": "soft, even studio softbox",
+          "label": "Studio softbox"
+        },
+        {
+          "value": "moody neon night-time",
+          "label": "Neon night"
+        },
+        {
+          "value": "flat, overcast daylight",
+          "label": "Overcast day"
+        },
+        {
+          "value": "warm candlelight",
+          "label": "Candlelight"
+        },
+        {
+          "value": "dramatic rim",
+          "label": "Dramatic rim light"
+        }
       ]
     },
-    { "id": "extra", "type": "text", "label": "Anything else (optional)", "placeholder": "e.g. light coming from the left", "optional": true }
-  ],
-  "steps": [
     {
-      "id": "relit",
-      "type": "image",
-      "models": ["nano-banana", "mock-image-ref"],
-      "images": ["photo"],
-      "prompt": "Relight this photo with {{light}} lighting. Keep the subject, pose, composition and background exactly the same; change only the lighting, shadows and colour temperature. {{extra}}"
+      "id": "extra",
+      "type": "text",
+      "label": "Anything else (optional)",
+      "placeholder": "e.g. light coming from the left",
+      "optional": true
     }
-  ]
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "photo",
+        "type": "image-asset",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "data": {
+          "assetId": "",
+          "input": "photo",
+          "label": "Photo"
+        }
+      },
+      {
+        "id": "relit",
+        "type": "image",
+        "position": {
+          "x": 380,
+          "y": 0
+        },
+        "data": {
+          "modelId": "nano-banana",
+          "models": [
+            "nano-banana",
+            "mock-image-ref"
+          ],
+          "prompt": "Relight this photo with {{light}} lighting. Keep the subject, pose, composition and background exactly the same; change only the lighting, shadows and colour temperature. {{extra}}",
+          "numImages": 1,
+          "aspectRatio": "auto"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "photo",
+        "sourceHandle": "image",
+        "target": "relit",
+        "targetHandle": "images"
+      }
+    ]
+  }
 }

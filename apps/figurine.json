@@ -4,17 +4,61 @@
   "description": "Turn a photo into a collectible 3D figurine on a desk.",
   "sortOrder": 80,
   "inputs": [
-    { "id": "photo", "type": "image", "label": "Photo", "help": "A person, pet or object." },
-    { "id": "extra", "type": "text", "label": "Anything else (optional)", "placeholder": "e.g. in a clear display box", "optional": true }
-  ],
-  "steps": [
     {
-      "id": "figurine",
+      "id": "photo",
       "type": "image",
-      "models": ["nano-banana", "mock-image-ref"],
-      "images": ["photo"],
-      "aspectRatio": "1:1",
-      "prompt": "Turn the subject of this photo into a detailed, painted 3D collectible figurine standing on a round base on a tidy desk, with soft studio lighting. Keep their recognisable features and colours. {{extra}}"
+      "label": "Photo",
+      "help": "A person, pet or object."
+    },
+    {
+      "id": "extra",
+      "type": "text",
+      "label": "Anything else (optional)",
+      "placeholder": "e.g. in a clear display box",
+      "optional": true
     }
-  ]
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "photo",
+        "type": "image-asset",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "data": {
+          "assetId": "",
+          "input": "photo",
+          "label": "Photo"
+        }
+      },
+      {
+        "id": "figurine",
+        "type": "image",
+        "position": {
+          "x": 380,
+          "y": 0
+        },
+        "data": {
+          "modelId": "nano-banana",
+          "models": [
+            "nano-banana",
+            "mock-image-ref"
+          ],
+          "prompt": "Turn the subject of this photo into a detailed, painted 3D collectible figurine standing on a round base on a tidy desk, with soft studio lighting. Keep their recognisable features and colours. {{extra}}",
+          "numImages": 1,
+          "aspectRatio": "1:1"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "photo",
+        "sourceHandle": "image",
+        "target": "figurine",
+        "targetHandle": "images"
+      }
+    ]
+  }
 }

@@ -145,7 +145,15 @@ function joinText(...parts: (string | undefined)[]) {
  * reuses that job instead. Nothing starts until every node has been created, so a node that
  * fails its checks cancels the run before anything is spent.
  */
-export async function runGraph(user: User, raw: unknown): Promise<{ runId: string; nodes: NodeResult[] }> {
+export async function runGraph(
+  user: User,
+  raw: unknown,
+  /**
+   * reuse: false makes every node run fresh (one-click apps: running an app again means a new take).
+   * meta: extra fields stored on every job (e.g. which app made it).
+   */
+  opts: { reuse?: boolean; meta?: Record<string, string | number | null> } = {},
+): Promise<{ runId: string; nodes: NodeResult[] }> {
   const { graph, order } = validateGraph(raw);
   const runId = randomUUID();
   const out = new Map<string, Value[]>(); // node id → its outputs (index = output number)
@@ -197,7 +205,7 @@ export async function runGraph(user: User, raw: unknown): Promise<{ runId: strin
         .digest("hex");
       hashes.set(node.id, hash);
 
-      const [earlier] = await db()
+      const [earlier] = opts.reuse === false ? [] : await db()
         .select({ id: generations.id, status: generations.status })
         .from(generations)
         .where(and(sql`${generations.inputs}->>'graphHash' = ${hash}`, inArray(generations.status, [...ACTIVE_OR_DONE])))
@@ -215,7 +223,7 @@ export async function runGraph(user: User, raw: unknown): Promise<{ runId: strin
         continue;
       }
 
-      const meta = { graphRunId: runId, graphNodeId: node.id, graphHash: hash };
+      const meta = { ...opts.meta, graphRunId: runId, graphNodeId: node.id, graphHash: hash };
       const texts = (port: string) => inputs[port]?.map(({ value }) => (value.kind === "text" ? value.text : "")) ?? [];
       const character = inputs.character?.[0]?.value;
       const characterId = character?.kind === "character" ? character.characterId : undefined;

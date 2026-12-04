@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
+import { listTemplates } from "@/lib/apps";
 import { listCanvases } from "@/lib/canvases";
 import { NewBoardButton } from "./new-board-button";
 
 export default async function CanvasListPage() {
   const user = await requireUser();
-  const boards = await listCanvases(user);
+  const [boards, templates] = await Promise.all([listCanvases(user), listTemplates()]);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -16,7 +17,7 @@ export default async function CanvasListPage() {
             are reused, so re-running only pays for what you changed.
           </p>
         </div>
-        <NewBoardButton />
+        <NewBoardButton templates={templates} />
       </div>
       {boards.length === 0 ? (
         <p className="text-sm text-white/40">No boards yet.</p>

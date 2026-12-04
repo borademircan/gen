@@ -2,6 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
+import { saveBoardAsApp, templateBoard } from "@/lib/apps";
 import { InputError, listGenerations, type GenerationView } from "@/lib/generations";
 import { quoteGraph, runGraph } from "@/lib/graph";
 
@@ -31,12 +32,33 @@ export async function listCanvases(user: User) {
     .orderBy(desc(canvases.updatedAt));
 }
 
-export async function createCanvas(user: User, name?: string) {
+/** A new board: empty, or started from a template ("preset:<key>" or "app:<slug>"). */
+export async function createCanvas(user: User, opts: { name?: string; template?: string } = {}) {
+  const from = opts.template ? await templateBoard(opts.template) : null;
+  if (opts.template && !from) throw new InputError("That template doesn't exist");
   const [c] = await db()
     .insert(canvases)
-    .values({ userId: user.id, name: name?.trim().slice(0, 80) || "Untitled board" })
+    .values({
+      userId: user.id,
+      name: opts.name?.trim().slice(0, 80) || from?.name || "Untitled board",
+      ...(from ? { graph: { nodes: from.board.nodes, edges: from.board.edges } } : {}),
+    })
     .returning();
   return c;
+}
+
+/** Saves the board (as last saved) as a one-click app; saving again updates the same app. */
+export async function saveCanvasAsApp(user: User, id: string, meta: { name?: unknown; description?: unknown }) {
+  const c = await ownCanvas(user, id);
+  const g = c.graph as SavedGraph;
+  return saveBoardAsApp(
+    c.id,
+    {
+      nodes: g.nodes,
+      edges: g.edges.map((e) => ({ id: e.id, source: e.source, sourceHandle: e.sourceHandle ?? null, target: e.target, targetHandle: e.targetHandle ?? "" })),
+    },
+    { name: String(meta.name ?? c.name), description: String(meta.description ?? "") },
+  );
 }
 
 export async function getCanvas(user: User, id: string) {

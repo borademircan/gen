@@ -11,6 +11,8 @@ import { quoteDryRun } from "../src/lib/budget";
 import { createImageGeneration, createVideoGeneration, listModels } from "../src/lib/generations";
 import { quoteGraph, runGraph, validateGraph } from "../src/lib/graph";
 import { enqueueReady } from "../src/lib/waits";
+import { getApp, listApps, runApp } from "../src/lib/apps";
+import { createCanvas, deleteCanvas, saveCanvas, saveCanvasAsApp } from "../src/lib/canvases";
 
 const { generations, assets, spendLedger } = schema;
 let failures = 0;
@@ -182,6 +184,69 @@ async function main() {
     // 8. Quotes stay side-effect free even for chained boards.
     const parts = await quoteDryRun(() => runGraph(user, board));
     ok("a dry run of a reused board creates nothing", parts.length === 0);
+
+    // 9. Apps on the graph engine (milestone 3).
+    const builtIns = await listApps();
+    ok("all built-in apps load as graphs", builtIns.length >= 8 && builtIns.every((a) => a.graph.nodes.length > 0), `${builtIns.length} apps`);
+    const [photo] = await outputsOf(a.id); // a PNG made by the mock image model earlier
+    const promoQuote = await quoteDryRun(() => runApp(user, "promo-video", { product: photo, vibe: "slow, elegant orbit around the product with soft light" }));
+    ok("promo-video app: dry-run quote is an image then a video, nothing created", promoQuote.length === 2 && promoQuote[0].kind === "image" && promoQuote[1].kind === "video", promoQuote.map((p) => p.modelName).join(" → "));
+
+    // Templates: a board from an app, and the presets.
+    const fromApp = await createCanvas(user, { template: "app:promo-video" });
+    const g = fromApp.graph as { nodes: { id: string; type: string; data: Record<string, unknown> }[]; edges: unknown[] };
+    ok(
+      "board from an app: its image input is an 'Ask when run' node, placeholders filled",
+      g.nodes.length === 3 && g.nodes.some((n) => n.type === "image-asset" && n.data.ask === true) && !JSON.stringify(g.nodes).includes("{{"),
+    );
+    const presets = await Promise.all(["preset:character-video", "preset:talking-photo"].map((t) => createCanvas(user, { template: t })));
+    ok("preset templates create boards", presets.every((c) => (c.graph as { nodes: unknown[] }).nodes.length === 2));
+    const badTemplate = await createCanvas(user, { template: "app:nope" }).then(() => "", (e: Error) => e.message);
+    ok("an unknown template is refused", /doesn't exist/.test(badTemplate));
+
+    // Save a board as an app, then run the app (mock models).
+    const appCanvas = await createCanvas(user, { name: `check app ${tag}` });
+    const appBoard = {
+      nodes: [
+        { id: "photo", type: "image-asset", position: { x: 0, y: 0 }, data: { assetId: "", ask: true, label: "Your photo" } },
+        { id: "style", type: "text", position: { x: 0, y: 300 }, data: { text: "watercolour", ask: true, label: "Style" } },
+        { id: "edit", type: "image", position: { x: 380, y: 0 }, data: { modelId: "mock-image-ref", prompt: `restyle it ${tag}`, aspectRatio: "1:1", numImages: 1 } },
+        { id: "anim", type: "video", position: { x: 760, y: 0 }, data: { modelId: "mock-video", prompt: "gentle motion", duration: 3, resolution: "480p", ratio: "16:9", generateAudio: false } },
+      ],
+      edges: [
+        { id: "e1", source: "photo", sourceHandle: "image", target: "edit", targetHandle: "images" },
+        { id: "e2", source: "style", sourceHandle: "text", target: "edit", targetHandle: "prompt" },
+        { id: "e3", source: "edit", sourceHandle: "image", target: "anim", targetHandle: "start" },
+      ],
+    };
+    await saveCanvas(user, appCanvas.id, { graph: appBoard });
+    const slug = await saveCanvasAsApp(user, appCanvas.id, { name: `Check app ${tag}`, description: "test" });
+    const app = await getApp(slug);
+    ok("board saved as an app with 2 fields (image + text)", app?.inputs.length === 2 && app.inputs[0].type === "image" && app.inputs[1].type === "text", slug);
+    const slug2 = await saveCanvasAsApp(user, appCanvas.id, { name: `Check app ${tag} v2`, description: "test" });
+    ok("saving the same board again updates the same app", slug2 === slug && (await getApp(slug))?.name === `Check app ${tag} v2`);
+
+    const run1 = await runApp(user, slug, { [app!.inputs[0].id]: photo, [app!.inputs[1].id]: "oil painting" });
+    for (const v of run1.generations) made.add(v.id);
+    const ids1 = (await db().select({ id: generations.id }).from(generations).where(sql`${generations.inputs}->>'appRunId' = ${run1.runId}`)).map((r) => r.id);
+    ids1.forEach((x) => made.add(x));
+    const rows9 = await settle(ids1);
+    const edit9 = rows9.find((r) => r.kind === "image");
+    ok("the app runs: edit then video, both succeed", rows9.length === 2 && rows9.every((r) => r.status === "succeeded"), rows9.map((r) => `${r.kind}:${r.status}`).join(" "));
+    ok("the app's fields reached the board (photo in, text in the prompt)", (edit9?.inputs.inputImageAssetIds as string[])?.[0] === photo && String(edit9?.inputs.prompt).includes("oil painting"));
+    const run2 = await runApp(user, slug, { [app!.inputs[0].id]: photo, [app!.inputs[1].id]: "oil painting" });
+    const ids2 = (await db().select({ id: generations.id }).from(generations).where(sql`${generations.inputs}->>'appRunId' = ${run2.runId}`)).map((r) => r.id);
+    ids2.forEach((x) => made.add(x));
+    ok("running the app again makes new results (no reuse)", ids2.length === 2 && ids2.every((x) => !ids1.includes(x)));
+    await settle(ids2);
+
+    const bad = await createCanvas(user, { name: "bad" });
+    await saveCanvas(user, bad.id, { graph: { nodes: [{ id: "p", type: "image-asset", position: { x: 0, y: 0 }, data: { assetId: "" } }, appBoard.nodes[2]], edges: [{ id: "e", source: "p", sourceHandle: "image", target: "edit", targetHandle: "images" }] } });
+    const badSave = await saveCanvasAsApp(user, bad.id, { name: "Bad" }).then(() => "", (e: Error) => e.message);
+    ok("an Image node with no picture and no 'Ask when run' is refused", /no picture/.test(badSave), badSave);
+
+    for (const c of [fromApp, ...presets, appCanvas, bad]) await deleteCanvas(user, c.id);
+    await db().delete(schema.apps).where(eq(schema.apps.slug, slug));
   } catch (e) {
     failures++;
     console.log(`CRASH  ${(e as Error).stack ?? e}`);

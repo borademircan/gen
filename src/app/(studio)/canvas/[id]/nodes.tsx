@@ -136,6 +136,29 @@ function ModelSelect({ value, models, onChange }: { value: string; models: Canva
   );
 }
 
+/** Marks a Text or Image node as a field the app asks for, when this board is saved as an app. */
+function AskWhenRun({ id, data, kind }: { id: string; data: NodeData; kind: "text" | "image" }) {
+  const { update } = useCanvas();
+  const ask = Boolean(data.ask);
+  return (
+    <div className="space-y-1 border-t border-white/10 pt-2">
+      <label className="nodrag flex items-center gap-2 text-[10px] text-white/70" title="When this board is saved as an app, the app asks for this">
+        <input type="checkbox" checked={ask} onChange={(e) => update(id, { ask: e.target.checked, label: data.label ?? (kind === "image" ? "Photo" : "Text") })} />
+        Ask when run (as an app)
+      </label>
+      {ask && (
+        <input
+          value={String(data.label ?? "")}
+          onChange={(e) => update(id, { label: e.target.value })}
+          placeholder="Field label, e.g. Product photo"
+          maxLength={60}
+          className={field}
+        />
+      )}
+    </div>
+  );
+}
+
 // ---------- Node types ----------
 
 type P = NodeProps & { data: NodeData };
@@ -145,6 +168,7 @@ export function TextNode({ id, data }: P) {
   return (
     <Shell id={id} type="text">
       <textarea value={String(data.text ?? "")} onChange={(e) => update(id, { text: e.target.value })} rows={3} placeholder="Words to add to a prompt or script" className={area} />
+      <AskWhenRun id={id} data={data} kind="text" />
     </Shell>
   );
 }
@@ -194,6 +218,7 @@ export function ImageAssetNode({ id, data }: P) {
         {uploading ? "Uploading…" : "Upload an image"}
       </button>
       {error && <p className="text-[10px] text-red-400">{error}</p>}
+      <AskWhenRun id={id} data={data} kind="image" />
     </Shell>
   );
 }

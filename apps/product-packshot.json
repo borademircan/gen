@@ -4,27 +4,76 @@
   "description": "Turn a quick product photo into a clean shop-ready shot.",
   "sortOrder": 30,
   "inputs": [
-    { "id": "product", "type": "image", "label": "Product photo" },
+    {
+      "id": "product",
+      "type": "image",
+      "label": "Product photo"
+    },
     {
       "id": "background",
       "type": "choice",
       "label": "Background",
       "options": [
-        { "value": "a pure white studio background with a soft shadow", "label": "White studio" },
-        { "value": "a polished marble countertop", "label": "Marble counter" },
-        { "value": "a sunny outdoor setting with greenery", "label": "Outdoors" },
-        { "value": "a smooth pastel gradient backdrop", "label": "Pastel gradient" }
+        {
+          "value": "a pure white studio background with a soft shadow",
+          "label": "White studio"
+        },
+        {
+          "value": "a polished marble countertop",
+          "label": "Marble counter"
+        },
+        {
+          "value": "a sunny outdoor setting with greenery",
+          "label": "Outdoors"
+        },
+        {
+          "value": "a smooth pastel gradient backdrop",
+          "label": "Pastel gradient"
+        }
       ]
     }
   ],
-  "steps": [
-    {
-      "id": "packshot",
-      "type": "image",
-      "models": ["nano-banana", "mock-image-ref"],
-      "images": ["product"],
-      "aspectRatio": "1:1",
-      "prompt": "A professional e-commerce product photo of this exact product on {{background}}. Keep the product's shape, colours, labels and text exactly as they are. Sharp focus, even lighting."
-    }
-  ]
+  "graph": {
+    "nodes": [
+      {
+        "id": "product",
+        "type": "image-asset",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "data": {
+          "assetId": "",
+          "input": "product",
+          "label": "Product photo"
+        }
+      },
+      {
+        "id": "packshot",
+        "type": "image",
+        "position": {
+          "x": 380,
+          "y": 0
+        },
+        "data": {
+          "modelId": "nano-banana",
+          "models": [
+            "nano-banana",
+            "mock-image-ref"
+          ],
+          "prompt": "A professional e-commerce product photo of this exact product on {{background}}. Keep the product's shape, colours, labels and text exactly as they are. Sharp focus, even lighting.",
+          "numImages": 1,
+          "aspectRatio": "1:1"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "product",
+        "sourceHandle": "image",
+        "target": "packshot",
+        "targetHandle": "images"
+      }
+    ]
+  }
 }

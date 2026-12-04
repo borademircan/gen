@@ -379,6 +379,11 @@ const talkInput = z.object({
   avatarId: z.string().uuid().nullish(),
 });
 
+/** Estimated cost of a talking clip made from a script: the voice track plus the lipsync. */
+export function estimateTalkMicros(talkModel: Model, voiceModel: Model, script: string, speed = 1) {
+  return ttsCostMicros(voiceModel, script) + talkCostMicros(talkModel, estimateSpeechSeconds(script, speed) * TALK_ESTIMATE_MARGIN);
+}
+
 function ttsCostMicros(model: Model, text: string) {
   return Math.round((text.length / 1000) * model.pricing.usd * MICROS);
 }

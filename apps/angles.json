@@ -4,30 +4,109 @@
   "description": "See the same subject from three new camera angles.",
   "sortOrder": 20,
   "inputs": [
-    { "id": "photo", "type": "image", "label": "Photo", "help": "Works best with one clear subject." },
-    { "id": "extra", "type": "text", "label": "Anything else (optional)", "placeholder": "e.g. keep the red jacket visible", "optional": true }
-  ],
-  "steps": [
     {
-      "id": "front",
+      "id": "photo",
       "type": "image",
-      "models": ["nano-banana", "mock-image-ref"],
-      "images": ["photo"],
-      "prompt": "Show exactly the same subject and setting from straight in front, at eye level. Keep identity, clothing, colours and lighting the same. {{extra}}"
+      "label": "Photo",
+      "help": "Works best with one clear subject."
     },
     {
-      "id": "three_quarter",
-      "type": "image",
-      "models": ["nano-banana", "mock-image-ref"],
-      "images": ["photo"],
-      "prompt": "Show exactly the same subject and setting from a three-quarter angle, turned about 45 degrees. Keep identity, clothing, colours and lighting the same. {{extra}}"
-    },
-    {
-      "id": "profile",
-      "type": "image",
-      "models": ["nano-banana", "mock-image-ref"],
-      "images": ["photo"],
-      "prompt": "Show exactly the same subject and setting from the side, in profile. Keep identity, clothing, colours and lighting the same. {{extra}}"
+      "id": "extra",
+      "type": "text",
+      "label": "Anything else (optional)",
+      "placeholder": "e.g. keep the red jacket visible",
+      "optional": true
     }
-  ]
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "photo",
+        "type": "image-asset",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "data": {
+          "assetId": "",
+          "input": "photo",
+          "label": "Photo"
+        }
+      },
+      {
+        "id": "front",
+        "type": "image",
+        "position": {
+          "x": 380,
+          "y": 0
+        },
+        "data": {
+          "modelId": "nano-banana",
+          "models": [
+            "nano-banana",
+            "mock-image-ref"
+          ],
+          "prompt": "Show exactly the same subject and setting from straight in front, at eye level. Keep identity, clothing, colours and lighting the same. {{extra}}",
+          "numImages": 1,
+          "aspectRatio": "auto"
+        }
+      },
+      {
+        "id": "three_quarter",
+        "type": "image",
+        "position": {
+          "x": 380,
+          "y": 360
+        },
+        "data": {
+          "modelId": "nano-banana",
+          "models": [
+            "nano-banana",
+            "mock-image-ref"
+          ],
+          "prompt": "Show exactly the same subject and setting from a three-quarter angle, turned about 45 degrees. Keep identity, clothing, colours and lighting the same. {{extra}}",
+          "numImages": 1,
+          "aspectRatio": "auto"
+        }
+      },
+      {
+        "id": "profile",
+        "type": "image",
+        "position": {
+          "x": 380,
+          "y": 720
+        },
+        "data": {
+          "modelId": "nano-banana",
+          "models": [
+            "nano-banana",
+            "mock-image-ref"
+          ],
+          "prompt": "Show exactly the same subject and setting from the side, in profile. Keep identity, clothing, colours and lighting the same. {{extra}}",
+          "numImages": 1,
+          "aspectRatio": "auto"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "photo",
+        "sourceHandle": "image",
+        "target": "front",
+        "targetHandle": "images"
+      },
+      {
+        "source": "photo",
+        "sourceHandle": "image",
+        "target": "three_quarter",
+        "targetHandle": "images"
+      },
+      {
+        "source": "photo",
+        "sourceHandle": "image",
+        "target": "profile",
+        "targetHandle": "images"
+      }
+    ]
+  }
 }

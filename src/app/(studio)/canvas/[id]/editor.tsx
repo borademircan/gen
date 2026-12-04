@@ -60,6 +60,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<{ scope: Scope; quote: Quote | null; error: string | null } | null>(null);
+  const [appDialog, setAppDialog] = useState<{ name: string; description: string; busy: boolean; error: string | null; slug: string | null } | null>(null);
   const wrapper = useRef<HTMLDivElement>(null);
 
   // ---------- Saving ----------
@@ -172,6 +173,22 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
     setDialog(null);
   }
 
+  // ---------- Saving as an app ----------
+
+  async function saveAsApp() {
+    if (!appDialog) return;
+    setAppDialog({ ...appDialog, busy: true, error: null });
+    if (!(await save())) return setAppDialog({ ...appDialog, busy: false, error: "Couldn't save the board first. Try again." });
+    const res = await fetch(`/api/canvases/${id}/app`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: appDialog.name, description: appDialog.description }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { slug?: string; error?: string };
+    setAppDialog({ ...appDialog, busy: false, error: res.ok ? null : (data.error ?? "Couldn't save the app"), slug: data.slug ?? null });
+  }
+  const askCount = nodes.filter((n) => n.data.ask && (n.type === "text" || n.type === "image-asset")).length;
+
   // Live results: follow every result that's still running.
   const streams = useRef(new Map<string, EventSource>());
   useEffect(() => {
@@ -224,6 +241,13 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
             {saveState === "saving" ? "Saving…" : saveState === "error" ? "Not saved" : "Saved"}
             {running ? ` · ${running} running` : ""}
           </span>
+          <button
+            onClick={() => setAppDialog({ name, description: "", busy: false, error: null, slug: null })}
+            disabled={nodes.length === 0}
+            className="rounded-lg border border-white/15 px-3 py-1.5 text-sm text-white/80 hover:bg-white/10 disabled:opacity-50"
+          >
+            Save as app
+          </button>
           <button onClick={() => void askToRun({ mode: "all" })} disabled={busy || nodes.length === 0} className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50">
             Run board
           </button>
@@ -310,6 +334,58 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
               <button onClick={() => void confirmRun()} disabled={!dialog.quote || busy} className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50">
                 {busy ? "Starting…" : dialog.quote && dialog.quote.parts.length === 0 ? "Show results" : "Confirm and run"}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {appDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Save as app">
+          <div className="w-full max-w-md space-y-3 rounded-xl border border-white/15 bg-neutral-900 p-5">
+            <h3 className="font-semibold">Save as a one-click app</h3>
+            {appDialog.slug ? (
+              <p className="text-sm text-white/80">
+                Saved.{" "}
+                <Link href={`/apps/${appDialog.slug}`} className="underline hover:text-white">
+                  Open the app
+                </Link>
+                . Saving this board again updates the same app.
+              </p>
+            ) : (
+              <>
+                <p className="text-xs text-white/50">
+                  {askCount
+                    ? `The app will ask for ${askCount} thing${askCount === 1 ? "" : "s"}: the nodes marked “Ask when run”. Everything else stays as it is on the board.`
+                    : "No node is marked “Ask when run”, so the app will run this board exactly as it is. Tick it on a Text or Image node to make it a field."}
+                </p>
+                <input
+                  value={appDialog.name}
+                  onChange={(e) => setAppDialog({ ...appDialog, name: e.target.value })}
+                  maxLength={40}
+                  placeholder="App name"
+                  className="w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm"
+                  aria-label="App name"
+                />
+                <textarea
+                  value={appDialog.description}
+                  onChange={(e) => setAppDialog({ ...appDialog, description: e.target.value })}
+                  maxLength={200}
+                  rows={2}
+                  placeholder="What it does (optional)"
+                  className="w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm"
+                  aria-label="App description"
+                />
+              </>
+            )}
+            {appDialog.error && <p className="text-sm text-red-400">{appDialog.error}</p>}
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setAppDialog(null)} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm text-white/80 hover:bg-white/10">
+                {appDialog.slug ? "Close" : "Cancel"}
+              </button>
+              {!appDialog.slug && (
+                <button onClick={() => void saveAsApp()} disabled={appDialog.busy || !appDialog.name.trim()} className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50">
+                  {appDialog.busy ? "Saving…" : "Save app"}
+                </button>
+              )}
             </div>
           </div>
         </div>
