@@ -53,8 +53,9 @@
           "y": 0
         },
         "data": {
-          "modelId": "nano-banana",
+          "modelId": "nano-banana-pro",
           "models": [
+            "nano-banana-pro",
             "nano-banana",
             "mock-image-ref"
           ],
