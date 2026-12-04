@@ -12,6 +12,7 @@ import { createImageGeneration, createVideoGeneration, listModels } from "../src
 import { quoteGraph, runGraph, validateGraph } from "../src/lib/graph";
 import { enqueueReady } from "../src/lib/waits";
 import { getApp, listApps, runApp } from "../src/lib/apps";
+import { createSession, runTool } from "../src/lib/agent";
 import { createCanvas, deleteCanvas, saveCanvas, saveCanvasAsApp } from "../src/lib/canvases";
 
 const { generations, assets, spendLedger } = schema;
@@ -246,6 +247,43 @@ async function main() {
     ok("an Image node with no picture and no 'Ask when run' is refused", /no picture/.test(badSave), badSave);
 
     for (const c of [fromApp, ...presets, appCanvas, bad]) await deleteCanvas(user, c.id);
+
+    // 10. The assistant's board tools (milestone 4), called directly (no Claude).
+    const chat = await createSession(user);
+    const ctx = { user, sessionId: chat.id };
+    const goodNodes = [
+      { id: "fox", type: "image", data: { modelId: "mock-image", prompt: `a red fox ${tag}`, numImages: 1, imageSize: "square_hd" } },
+      { id: "move", type: "video", data: { modelId: "mock-video", prompt: "it runs", duration: 3, resolution: "480p", ratio: "16:9", generateAudio: false } },
+    ];
+    const made10 = await runTool(ctx, "create_board", { name: `assistant board ${tag}`, nodes: goodNodes, edges: [{ source: "fox", target: "move", targetHandle: "start" }] });
+    const boardId = JSON.parse(made10.content).board_id as string;
+    ok("create_board builds a board", !made10.isError && Boolean(boardId), made10.content.slice(0, 120));
+    const placed = (await db().select().from(schema.canvases).where(eq(schema.canvases.id, boardId)))[0]?.graph as { nodes: { id: string; position: { x: number } }[]; edges: unknown[] };
+    ok("…laid out left to right, connected", placed.edges.length === 1 && placed.nodes.find((n) => n.id === "move")!.position.x > placed.nodes.find((n) => n.id === "fox")!.position.x);
+    const badModel = await runTool(ctx, "create_board", { name: "x", nodes: [{ id: "a", type: "image", data: { modelId: "made-up", prompt: "x", numImages: 1, imageSize: "square_hd" } }], edges: [] });
+    ok("create_board refuses a model that isn't set up", Boolean(badModel.isError) && /isn't a image model/.test(badModel.content), badModel.content.slice(0, 100));
+    const badPort = await runTool(ctx, "create_board", { name: "x", nodes: goodNodes, edges: [{ source: "fox", target: "move", targetHandle: "images" }] });
+    ok("create_board refuses an input that doesn't exist", Boolean(badPort.isError) && /inputs are/.test(badPort.content), badPort.content.slice(0, 100));
+    const listed = JSON.parse((await runTool(ctx, "list_boards", {})).content) as { id: string }[];
+    const read = JSON.parse((await runTool(ctx, "get_board", { boardId })).content) as { nodes: unknown[]; edges: unknown[] };
+    ok("list_boards and get_board see it", listed.some((b) => b.id === boardId) && read.nodes.length === 2 && read.edges.length === 1);
+
+    const before10 = Number((await db().select({ n: sql<string>`count(*)` }).from(generations))[0].n);
+    const quoted = JSON.parse((await runTool(ctx, "quote_board", { boardId, mode: "all" })).content) as { quote_id: string; jobs: unknown[] };
+    const after10 = Number((await db().select({ n: sql<string>`count(*)` }).from(generations))[0].n);
+    ok("quote_board: 2 jobs quoted, nothing created", quoted.jobs?.length === 2 && before10 === after10, JSON.stringify(quoted).slice(0, 140));
+    const early = await runTool(ctx, "run_quote", { quote_id: quoted.quote_id });
+    ok("run_quote refuses before you approve", Boolean(early.isError) && /Not approved/.test(early.content));
+    await db().insert(schema.agentMessages).values({ sessionId: chat.id, role: "user", content: [{ type: "text", text: "Yes, run it." }] });
+    const ran = await runTool(ctx, "run_quote", { quote_id: quoted.quote_id });
+    const ranIds = (JSON.parse(ran.content) as { generation_ids?: string[] }).generation_ids ?? [];
+    ranIds.forEach((x) => made.add(x));
+    const rows10 = await settle(ranIds);
+    ok("…after approval it runs the board", !ran.isError && rows10.length === 2 && rows10.every((r) => r.status === "succeeded"), rows10.map((r) => r.status).join(" "));
+    const again = JSON.parse((await runTool(ctx, "quote_board", { boardId, mode: "all" })).content) as { nothing_to_run?: boolean };
+    ok("quoting the unchanged board again: nothing to run, no cost", again.nothing_to_run === true);
+    await deleteCanvas(user, boardId);
+    await db().delete(schema.agentSessions).where(eq(schema.agentSessions.id, chat.id));
     await db().delete(schema.apps).where(eq(schema.apps.slug, slug));
   } catch (e) {
     failures++;

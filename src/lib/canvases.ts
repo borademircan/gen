@@ -3,8 +3,9 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
 import { saveBoardAsApp, templateBoard } from "@/lib/apps";
-import { InputError, listGenerations, type GenerationView } from "@/lib/generations";
-import { quoteGraph, runGraph } from "@/lib/graph";
+import { InputError, listGenerations, listModels, type GenerationView } from "@/lib/generations";
+import { quoteGraph, runGraph, validateGraph } from "@/lib/graph";
+import { INPUTS } from "@/lib/graph-ports";
 
 // Canvas boards (Phase 6): saved editor state, plus quoting and running all or part of a board
 // through the graph engine (graph.ts). Boards are private to the person who made them.
@@ -158,7 +159,13 @@ export async function runCanvas(user: User, id: string, scope: unknown) {
   const results = { ...c.results };
   for (const n of nodes) if (n.generationId) results[n.nodeId] = n.generationId;
   await db().update(canvases).set({ results, updatedAt: new Date() }).where(eq(canvases.id, id));
-  return { runId, results: await resultViews(results), started: nodes.filter((n) => !n.reused).length, reused: nodes.filter((n) => n.reused).length };
+  return {
+    runId,
+    results: await resultViews(results),
+    generationIds: nodes.map((n) => n.generationId).filter((x): x is string => Boolean(x)),
+    started: nodes.filter((n) => !n.reused).length,
+    reused: nodes.filter((n) => n.reused).length,
+  };
 }
 
 /** Each node's result as a library view (status, cost, outputs). */
@@ -168,4 +175,60 @@ export async function resultViews(results: Record<string, string>): Promise<Reco
   const views = await listGenerations({ ids, limit: ids.length });
   const byId = new Map(views.map((v) => [v.id, v]));
   return Object.fromEntries(Object.entries(results).flatMap(([node, gen]) => (byId.has(gen) ? [[node, byId.get(gen)!]] : [])));
+}
+
+// ---------- Boards built by the assistant ----------
+
+const agentNode = z.object({ id: z.string().min(1).max(64), type: z.enum(["text", "image-asset", "character", "image", "video", "talk"]), data: z.record(z.string(), z.unknown()) });
+const agentEdge = z.object({ source: z.string(), sourceHandle: z.string().nullish(), target: z.string(), targetHandle: z.string() });
+const OUTPUT_HANDLE: Record<string, string> = { text: "text", "image-asset": "image", character: "character", image: "image", video: "video", talk: "video" };
+
+/**
+ * A new board from nodes and connections (no positions needed: nodes are laid out left to
+ * right by how deep they sit in the graph). Checked like the editor checks it; nothing runs.
+ */
+export async function createBoardFromNodes(user: User, raw: { name?: unknown; nodes?: unknown; edges?: unknown }) {
+  const nodes = z.array(agentNode).min(1).max(40).safeParse(raw.nodes);
+  if (!nodes.success) throw new InputError(`Nodes: ${nodes.error.issues[0]?.path.join(".")} ${nodes.error.issues[0]?.message}`);
+  const edges = z.array(agentEdge).max(120).safeParse(raw.edges ?? []);
+  if (!edges.success) throw new InputError(`Edges: ${edges.error.issues[0]?.path.join(".")} ${edges.error.issues[0]?.message}`);
+  const list = edges.data.map((e) => ({ ...e, sourceHandle: e.sourceHandle ?? OUTPUT_HANDLE[nodes.data.find((n) => n.id === e.source)?.type ?? ""] ?? null }));
+  for (const e of list) {
+    const target = nodes.data.find((n) => n.id === e.target);
+    if (target && !INPUTS[target.type][e.targetHandle]) {
+      throw new InputError(`A ${target.type} node's inputs are: ${Object.keys(INPUTS[target.type]).join(", ") || "none"} (not "${e.targetHandle}")`);
+    }
+  }
+  // Same checks a run makes on wiring and node settings ("Ask when run" images may stay empty).
+  const { order } = validateGraph({
+    nodes: nodes.data.map((n) => ({ ...n, data: n.type === "image-asset" && !n.data.assetId && n.data.ask ? { ...n.data, assetId: "00000000-0000-4000-8000-000000000000" } : n.data })),
+    edges: list,
+  });
+  // Every model must exist and be set up here (the ids come from list_models).
+  const kinds = { image: "image", video: "video", talk: "lipsync" } as const;
+  for (const n of nodes.data) {
+    const checks: [string, "image" | "video" | "lipsync" | "tts"][] =
+      n.type === "talk" ? [[String(n.data.talkModelId), "lipsync"], [String(n.data.voiceModelId), "tts"]] : n.type in kinds ? [[String(n.data.modelId), kinds[n.type as keyof typeof kinds]]] : [];
+    for (const [mid, kind] of checks) {
+      const available = await listModels(kind);
+      if (!available.some((m) => m.id === mid)) {
+        throw new InputError(`Node "${n.id}": "${mid}" isn't a ${kind} model that's set up. Options: ${available.map((m) => m.id).join(", ")}`);
+      }
+    }
+  }
+  // Layout: column = depth in the graph, row = order within the column.
+  const depth = new Map<string, number>();
+  for (const n of order) depth.set(n.id, Math.max(0, ...list.filter((e) => e.target === n.id).map((e) => (depth.get(e.source) ?? 0) + 1)));
+  const rows = new Map<number, number>();
+  const placed = nodes.data.map((n) => {
+    const d = depth.get(n.id) ?? 0;
+    const r = rows.get(d) ?? 0;
+    rows.set(d, r + 1);
+    return { id: n.id, type: n.type, position: { x: d * 380, y: r * 380 }, data: n.data };
+  });
+  const c = await createCanvas(user, { name: typeof raw.name === "string" ? raw.name : "Board from the assistant" });
+  await saveCanvas(user, c.id, {
+    graph: { nodes: placed, edges: list.map((e) => ({ id: `e-${e.source}-${e.sourceHandle}-${e.target}-${e.targetHandle}`, ...e })) },
+  });
+  return { id: c.id, name: c.name };
 }

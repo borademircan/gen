@@ -6,6 +6,7 @@ import type { User } from "@/db/schema";
 import { getApp, listApps, planApp, runApp } from "@/lib/apps";
 import { getAvatar, listAvatars } from "@/lib/avatars";
 import { quoteDryRun, type QuotePart } from "@/lib/budget";
+import { createBoardFromNodes, getCanvas, listCanvases, quoteCanvas, resultViews, runCanvas, type SavedGraph } from "@/lib/canvases";
 import { listCharacters } from "@/lib/characters";
 import { runClaude } from "@/lib/claude-cli";
 import {
@@ -53,7 +54,19 @@ Working rules:
 - If a quote tool returns an error, fix the inputs (or explain the problem) rather than repeating the same call.
 - After run_quote succeeds, say what was started; the results appear in the Library as they finish.
 - Be brief. Write prompts for image and video models as concrete visual descriptions.
-- The chat renders Markdown (GitHub style: lists, bold, tables, links, code). Use it where it helps, e.g. a table to compare models; keep it compact. Link generations as [label](/library/<id>).`;
+- The chat renders Markdown (GitHub style: lists, bold, tables, links, code). Use it where it helps, e.g. a table to compare models; keep it compact. Link generations as [label](/library/<id>).
+
+Boards (the Canvas): a board is a pipeline of connected nodes. Look at them with list_boards and get_board; link a board as [name](/canvas/<id>).
+- quote_board prices running a whole board, one node (mode "node": it and what feeds it), or a node and everything after it (mode "from"). Unchanged nodes are reused at no cost, so a re-run only pays for what changed. Running follows the same quote-then-approve rules.
+- create_board builds a NEW board from nodes and connections (it costs nothing and runs nothing). You can't edit an existing board; make a new one instead. After creating one, link it and offer to quote it.
+- Node types and their data (ids from list_models / list_characters / search_library):
+  - text: { text }. Output "text"; connect to a prompt or script input.
+  - image-asset: { assetId } (a library image), or { ask: true, label } to leave it for the person to pick. Output "image".
+  - character: { characterId }. Output "character".
+  - image: { modelId, prompt, numImages, aspectRatio OR imageSize (whichever the model takes) }. Inputs: prompt (text, up to 8), images (image, up to 4: the model edits/combines them; needs a model that edits images), character. Output "image".
+  - video: { modelId, prompt, duration, resolution, ratio, generateAudio }. Inputs: prompt, start (image: first frame), character. Output "video".
+  - talk: { talkModelId, script, voiceModelId, voice }. Inputs: script (text), face (image). Output "video".
+  - Connections: { source, target, targetHandle } where targetHandle is one of the input names above.`;
 
 const id = z.string();
 const TOOLS = {
@@ -117,6 +130,28 @@ const TOOLS = {
       "Prices a one-click app run without starting it. values maps each input id to a value (image inputs take a library image asset id). Returns a quote_id for run_quote.",
     shape: { slug: z.string(), values: z.record(z.string(), z.string()) },
   },
+  list_boards: { description: "Lists your boards (Canvas pipelines): id, name, size and when they were last changed.", shape: {} },
+  get_board: {
+    description: "Gets one board: its nodes (type and settings), connections, and each node's latest result (status, generation id).",
+    shape: { boardId: id },
+  },
+  create_board: {
+    description:
+      "Creates a NEW board from nodes and connections, laid out automatically. Free: nothing runs. Checked like the editor checks it (port types, limits, no loops, models that are set up). Returns the board's id.",
+    shape: {
+      name: z.string().max(80),
+      nodes: z
+        .array(z.object({ id: z.string().describe("Short id, e.g. img1"), type: z.enum(["text", "image-asset", "character", "image", "video", "talk"]), data: z.record(z.string(), z.unknown()) }))
+        .min(1)
+        .max(40),
+      edges: z.array(z.object({ source: z.string(), target: z.string(), targetHandle: z.string().describe("The target's input: prompt, images, character, start, script or face") })).max(120),
+    },
+  },
+  quote_board: {
+    description:
+      'Prices running a board without starting it: mode "all", "node" (that node and what feeds it) or "from" (that node and everything after it). Unchanged nodes are reused at no cost. Returns a quote_id for run_quote.',
+    shape: { boardId: id, mode: z.enum(["all", "node", "from"]), nodeId: z.string().optional() },
+  },
   run_quote: {
     description: "Starts a quoted job. Only allowed after the person has approved that quote in a message sent after it was made. Each quote runs once.",
     shape: { quote_id: id },
@@ -162,6 +197,8 @@ const ACTIONS = {
   quote_video: (user, a, meta) => createVideoGeneration(user, { generateAudio: false, ...a }, { meta }).then((g) => [g.id]),
   quote_talking_clip: (user, a) => createTalkGeneration(user, a).then((g) => [g.id]),
   quote_app: (user, a) => runApp(user, String(a.slug), a.values).then((r) => r.generations.map((g) => g.id)),
+  // Quoted with quoteCanvas (a run also saves results onto the board, which a dry run must not).
+  quote_board: (user, a) => runCanvas(user, String(a.boardId), a.scope).then((r) => r.generationIds),
 } satisfies Record<string, Action>;
 type QuoteTool = keyof typeof ACTIONS;
 
@@ -181,6 +218,11 @@ function describe(tool: QuoteTool, a: Record<string, unknown>, parts: QuotePart[
       return `Talking clip with ${main.modelName}: "${clip(a.script)}"`;
     case "quote_app":
       return `App "${a.appName ?? a.slug}" (${parts.length} job${parts.length === 1 ? "" : "s"})`;
+    case "quote_board": {
+      const what = (a.scope as { mode?: string; nodeId?: string })?.mode === "all" ? "" : ` (${(a.scope as { mode: string }).mode === "node" ? "node" : "from node"} ${(a.scope as { nodeId: string }).nodeId})`;
+      const reused = Number(a.reused ?? 0);
+      return `Board "${a.boardName}"${what}: ${parts.length} job${parts.length === 1 ? "" : "s"}${reused ? `, ${reused} unchanged node${reused === 1 ? "" : "s"} reused free` : ""}`;
+    }
   }
 }
 
@@ -196,7 +238,18 @@ async function quote(ctx: Ctx, tool: QuoteTool, input: Record<string, unknown>):
     if (!app) return fail("App not found");
     args = { ...args, appName: app.name };
   }
-  const parts = await quoteDryRun(() => ACTIONS[tool](ctx.user, args, {}));
+  let parts: QuotePart[];
+  if (tool === "quote_board") {
+    const board = await getCanvas(ctx.user, String(args.boardId));
+    if (!board) return fail("Board not found");
+    const scope = args.mode === "all" || !args.mode ? { mode: "all" } : { mode: args.mode, nodeId: args.nodeId };
+    const q = await quoteCanvas(ctx.user, board.id, scope);
+    if (!q.parts.length) return json({ nothing_to_run: true, reused_nodes: q.reusedNodeIds.length, note: "Nothing has changed since the last run, so nothing new would run (no cost)." });
+    parts = q.parts;
+    args = { boardId: board.id, boardName: board.name, scope, reused: q.reusedNodeIds.length };
+  } else {
+    parts = await quoteDryRun(() => ACTIONS[tool](ctx.user, args, {}));
+  }
   if (!parts.length) return fail("Nothing to quote");
   const estMicros = parts.reduce((s, p) => s + p.estCostMicros, 0);
   const summary = describe(tool, args, parts);
@@ -342,10 +395,37 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
           assets: g.assets.map((a) => ({ assetId: a.id, type: a.type, contentType: a.contentType })),
         });
       }
+      case "list_boards":
+        return json(
+          (await listCanvases(ctx.user)).map((b) => ({ id: b.id, name: b.name, nodes: b.graph.nodes.length, edited: b.updatedAt.toISOString(), link: `/canvas/${b.id}` })),
+        );
+      case "get_board": {
+        const b = await getCanvas(ctx.user, String(input.boardId ?? ""));
+        if (!b) return fail("Board not found");
+        const g = b.graph as SavedGraph;
+        const results = await resultViews(b.results);
+        return json({
+          id: b.id,
+          name: b.name,
+          link: `/canvas/${b.id}`,
+          nodes: g.nodes.map((n) => ({
+            id: n.id,
+            type: n.type,
+            data: n.data,
+            result: results[n.id] ? { status: results[n.id].status, generationId: results[n.id].id, error: results[n.id].error } : null,
+          })),
+          edges: g.edges.map((e) => ({ source: e.source, target: e.target, targetHandle: e.targetHandle })),
+        });
+      }
+      case "create_board": {
+        const b = await createBoardFromNodes(ctx.user, input);
+        return json({ board_id: b.id, name: b.name, link: `/canvas/${b.id}`, next: "Link the board and offer to quote it (quote_board)." });
+      }
       case "quote_image":
       case "quote_video":
       case "quote_talking_clip":
       case "quote_app":
+      case "quote_board":
         return await quote(ctx, name, input);
       case "run_quote":
         return await runQuote(ctx, String(input.quote_id ?? ""));

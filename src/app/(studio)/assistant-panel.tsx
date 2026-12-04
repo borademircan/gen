@@ -20,6 +20,10 @@ const TOOL_LABELS: Record<string, string> = {
   quote_video: "Priced a video job",
   quote_talking_clip: "Priced a talking clip",
   quote_app: "Priced an app run",
+  quote_board: "Priced a board run",
+  list_boards: "Looked up boards",
+  get_board: "Read a board",
+  create_board: "Built a board",
   run_quote: "Started a job",
 };
 
@@ -35,6 +39,10 @@ const ACTIVE_LABELS: Record<string, string> = {
   quote_video: "Pricing a video job",
   quote_talking_clip: "Pricing a talking clip",
   quote_app: "Pricing an app run",
+  quote_board: "Pricing the board",
+  list_boards: "Looking up boards",
+  get_board: "Reading the board",
+  create_board: "Building a board",
   run_quote: "Starting the job",
 };
 
