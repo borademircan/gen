@@ -97,6 +97,8 @@ export type ProviderResult = {
   outputs: ProviderOutput[];
   /** Tokens the provider says it billed, when it reports them (BytePlus does). */
   billedTokens?: number;
+  /** Images the provider's safety filter blacked out: left out of outputs, but still billed. */
+  blocked?: number;
 };
 
 export type StartImage = { data: Buffer; contentType: string };

@@ -121,12 +121,14 @@ export function toFalInput(
       image_size: i.imageSize,
       num_images: i.numImages,
       loras: [{ path: i.loraUrl, scale: i.loraScale ?? 1 }],
-      enable_safety_checker: true,
+      // Off at the owner's request: fal's checker blacks out flagged images (and still bills them).
+      enable_safety_checker: false,
     };
   }
   if (f === "flux" || f === "nano-banana") {
     const i = inputs as ImageInputs;
-    if (f === "flux") return { prompt: i.prompt, image_size: i.imageSize, num_images: i.numImages, enable_safety_checker: true };
+    // Safety checker off at the owner's request (see flux-lora above).
+    if (f === "flux") return { prompt: i.prompt, image_size: i.imageSize, num_images: i.numImages, enable_safety_checker: false };
     return {
       prompt: promptWithCharacter(i),
       aspect_ratio: i.aspectRatio,
@@ -271,8 +273,12 @@ export const falProvider: ModelProvider = {
 
     const images = data?.images ?? [];
     if (images.length === 0) throw new Error("fal returned no images");
+    // fal's safety checker returns a black image (and still bills it) for anything it flags.
+    const flags = (res.data as { has_nsfw_concepts?: boolean[] }).has_nsfw_concepts ?? [];
+    const kept = images.filter((_, i) => !flags[i]);
     return {
-      outputs: images.map((img) => ({
+      blocked: images.length - kept.length,
+      outputs: kept.map((img) => ({
         url: img.url,
         contentType: img.content_type ?? "image/jpeg",
         width: img.width,

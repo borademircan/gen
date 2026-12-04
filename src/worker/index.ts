@@ -79,7 +79,8 @@ function actualCostMicros(gen: Generation, model: Model, res: ProviderResult, ta
   }
   if (gen.kind !== "image") return gen.estCostMicros;
   const [fw, fh] = IMAGE_SIZES[gen.inputs.imageSize as ImageSize] ?? [1024, 1024];
-  return res.outputs.reduce((sum, o) => sum + imageCostMicros(model.pricing, o.width ?? fw, o.height ?? fh, 1), 0);
+  const blocked = (res.blocked ?? 0) * imageCostMicros(model.pricing, fw, fh, 1); // billed though blacked out
+  return res.outputs.reduce((sum, o) => sum + imageCostMicros(model.pricing, o.width ?? fw, o.height ?? fh, 1), blocked);
 }
 
 async function loadStartImage(gen: Generation): Promise<StartImage | undefined> {
@@ -285,6 +286,16 @@ async function finalize(gen: Generation, model: Model) {
     });
     await tx.update(generations).set({ costMicros }).where(eq(generations.id, gen.id));
   });
+
+  if (!outputs.length && res.blocked) {
+    const n = res.blocked;
+    await markFailed(
+      gen.id,
+      `fal's safety filter blocked ${n === 1 ? "the image" : `all ${n} images`} (it judged the prompt or the result too explicit) and returned ${n === 1 ? "it" : "them"} blacked out. fal still charges for blocked images. Rewrite the prompt and run again.`,
+    );
+    return;
+  }
+  if (res.blocked) console.warn(`[worker] ${gen.id}: fal's safety filter blocked ${res.blocked} of ${res.blocked + outputs.length} images`);
 
   try {
     for (const [i, o] of outputs.entries()) {
