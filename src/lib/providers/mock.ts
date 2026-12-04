@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { crc32, deflateSync } from "node:zlib";
 import path from "node:path";
 import { env } from "@/lib/env";
 import { IMAGE_SIZES, type ImageSize } from "@/lib/pricing";
@@ -11,8 +12,47 @@ const DELAY_MS = 3000; // simulated generation time
 // A 3-second 640×360 test-pattern clip with a tone, made with ffmpeg's testsrc2.
 const MOCK_VIDEO = path.join(process.cwd(), "src/lib/providers/fixtures/mock-video.mp4");
 
-function escapeXml(s: string) {
-  return s.replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[c]!);
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => {
+    const k = (n + h / 30) % 12;
+    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+  };
+  return [f(0), f(8), f(4)];
+}
+
+/**
+ * A real PNG (diagonal gradient between two colours), so mock images pass the same checks as
+ * real model output: real image models return PNG, JPEG or WebP, never SVG.
+ */
+function gradientPng(w: number, h: number, from: [number, number, number], to: [number, number, number]): Buffer {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * (w * 3 + 1); // each row starts with filter byte 0 (none)
+    for (let x = 0; x < w; x++) {
+      const t = (x / w + y / h) / 2;
+      for (let c = 0; c < 3; c++) raw[row + 1 + x * 3 + c] = Math.round(from[c] + (to[c] - from[c]) * t);
+    }
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, "ascii");
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+    return Buffer.concat([head, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // colour type: RGB
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
 }
 
 export const mockProvider: ModelProvider = {
@@ -50,18 +90,13 @@ export const mockProvider: ModelProvider = {
       };
     }
 
-    const { prompt, imageSize, numImages, characterName, loraUrl } = inputs as ImageInputs;
+    const { prompt, imageSize, numImages } = inputs as ImageInputs;
     const [w, h] = IMAGE_SIZES[(imageSize as ImageSize) ?? "square"] ?? IMAGE_SIZES.square;
-    const label = characterName ? `MOCK${loraUrl ? " LoRA" : ""} · ${escapeXml(characterName)}` : "MOCK";
     const outputs = Array.from({ length: numImages }, (_, i) => {
+      // The colour follows the prompt and image number, so different results look different.
       const hue = (prompt.length * 37 + i * 90) % 360;
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
-<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},70%,45%)"/><stop offset="1" stop-color="hsl(${(hue + 60) % 360},70%,25%)"/></linearGradient></defs>
-<rect width="100%" height="100%" fill="url(#g)"/>
-<text x="50%" y="45%" text-anchor="middle" font-family="sans-serif" font-size="${Math.round(w / 22)}" fill="white">${label} ${i + 1}/${numImages}</text>
-<text x="50%" y="55%" text-anchor="middle" font-family="sans-serif" font-size="${Math.round(w / 40)}" fill="white" opacity="0.85">${escapeXml(prompt.slice(0, 60))}</text>
-</svg>`;
-      return { data: Buffer.from(svg), contentType: "image/svg+xml", width: w, height: h };
+      const data = gradientPng(w, h, hslToRgb(hue, 0.7, 0.45), hslToRgb((hue + 60) % 360, 0.7, 0.25));
+      return { data, contentType: "image/png", width: w, height: h };
     });
     return { outputs };
   },

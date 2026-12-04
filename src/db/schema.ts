@@ -144,6 +144,33 @@ export const assets = pgTable("assets", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * Chained jobs: a job that needs another job's output waits here until it exists. One row per
+ * input slot, so a job can wait on several jobs (a canvas node with many inputs). The worker
+ * fills each slot from the source's outputs (`outputIndex` picks which one) and submits the
+ * job once every slot is filled; if a source fails, the waiting job fails with `failMessage`.
+ * Slots name the input they fill: "startAssetId", "audioAssetId", "imageAssetId", or
+ * "inputImageAssetIds.<n>" for the nth image of an edit.
+ */
+export const generationWaits = pgTable(
+  "generation_waits",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    generationId: uuid("generation_id")
+      .notNull()
+      .references(() => generations.id, { onDelete: "cascade" }),
+    sourceGenerationId: uuid("source_generation_id")
+      .notNull()
+      .references(() => generations.id, { onDelete: "cascade" }),
+    slot: text("slot").notNull(),
+    outputIndex: integer("output_index").notNull().default(0),
+    filledAssetId: uuid("filled_asset_id").references(() => assets.id, { onDelete: "set null" }),
+    failMessage: text("fail_message").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("generation_waits_source_idx").on(t.sourceGenerationId), index("generation_waits_generation_idx").on(t.generationId)],
+);
+
 // A person or character reused across generations. Phase 2a: reference images only;
 // "lora" mode (trained weights) arrives in Phase 2b.
 export const characters = pgTable("characters", {

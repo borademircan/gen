@@ -6,12 +6,12 @@ import type { Generation, Model, User } from "@/db/schema";
 import {
   createImageGeneration,
   createVideoGeneration,
-  enqueueOrRelease,
   getGenerationView,
   InputError,
   listModels,
 } from "@/lib/generations";
 import { estimateImageMicros, estimateVideoMicros, IMAGE_SIZES, type ImageSize } from "@/lib/pricing";
+import { enqueueReady } from "@/lib/waits";
 
 // One-click apps: a recipe is JSON (apps/*.json) describing the inputs a person fills in and
 // the model steps to run. Adding an app means adding a recipe file and re-running the seed.
@@ -255,9 +255,7 @@ export async function runApp(user: User, slug: string, rawValues: unknown) {
   }
 
   // Start every step that doesn't wait for another one; chained steps start when their input is ready.
-  for (const gen of created.values()) {
-    if (!(gen.inputs as { keyframeGenerationId?: string }).keyframeGenerationId) await enqueueOrRelease(gen);
-  }
+  await enqueueReady([...created.values()].map((g) => g.id));
   const views = await Promise.all([...created.values()].map((g) => getGenerationView(g.id)));
   return { runId, generations: views.filter((g) => g !== null) };
 }

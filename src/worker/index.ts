@@ -1,13 +1,13 @@
 import "dotenv/config";
 import { createHash } from "node:crypto";
 import { Worker, type Job } from "bullmq";
-import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, lt } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { Generation, Model } from "@/db/schema";
 import { env } from "@/lib/env";
 import { IMAGE_SIZES, imageCostMicros, MICROS, tokenCostMicros, type ImageSize } from "@/lib/pricing";
 import { getProvider, type ProviderResult } from "@/lib/providers";
-import { enqueuePoll, enqueueSubmit, QUEUE_NAME, redisConnection, type PollJob, type SubmitJob } from "@/lib/queue";
+import { enqueuePoll, QUEUE_NAME, redisConnection, type PollJob, type SubmitJob } from "@/lib/queue";
 import { zipSync } from "fflate";
 import { loadAllPhotos, loadReferenceImages } from "@/lib/characters";
 import { uploadToFal } from "@/lib/providers/fal";
@@ -15,6 +15,7 @@ import { refreshSecrets } from "@/lib/secrets";
 import { audioDurationSeconds } from "@/lib/audio";
 import type { ImageInputs, StartImage, TalkInputs, TrainingInputs, TtsInputs, VideoInputs } from "@/lib/providers/types";
 import { deleteObject, extForContentType, putObject, readObject } from "@/lib/storage";
+import { hasUnfilledWaits, pendingWaits, releaseFrom, waitersOf } from "@/lib/waits";
 
 const { generations, models, assets, spendLedger, characters } = schema;
 
@@ -39,58 +40,15 @@ async function load(id: string): Promise<{ gen: Generation; model: Model } | nul
 }
 
 async function markFailed(id: string, error: string) {
-  await db()
+  const changed = await db()
     .update(generations)
     .set({ status: "failed", error: error.slice(0, 1000), completedAt: new Date() })
-    .where(and(eq(generations.id, id), inArray(generations.status, ["queued", "running", "finalizing"])));
+    .where(and(eq(generations.id, id), inArray(generations.status, ["queued", "running", "finalizing"])))
+    .returning({ id: generations.id });
+  if (!changed.length) return;
   console.warn(`[worker] ${id} failed: ${error}`);
-  // Jobs waiting on this one's output can't go ahead (and aren't charged).
-  for (const dep of DEPENDENCIES) {
-    const waiting = await db()
-      .update(generations)
-      .set({ status: "failed", error: dep.failMessage, completedAt: new Date() })
-      .where(and(eq(generations.status, "queued"), sql`${generations.inputs}->>${dep.key} = ${id}`))
-      .returning({ id: generations.id });
-    for (const w of waiting) console.warn(`[worker] ${w.id} failed: it was waiting on ${id}`);
-  }
-}
-
-/**
- * Chained jobs: a character video waits for its keyframe image, a talking clip for its voice
- * track. The waiting job stays queued (its cost reserved) until the first one's output exists.
- */
-const DEPENDENCIES = [
-  { key: "keyframeGenerationId", fills: "startAssetId", failMessage: "The keyframe image failed, so the video wasn't made" },
-  { key: "audioGenerationId", fills: "audioAssetId", failMessage: "The voice track failed, so the clip wasn't made" },
-] as const;
-
-/** Once a job's output exists, start the jobs that were waiting for it. */
-async function releaseDependents(doneId: string) {
-  for (const dep of DEPENDENCIES) {
-    const waiting = await db()
-      .select()
-      .from(generations)
-      .where(and(eq(generations.status, "queued"), sql`${generations.inputs}->>${dep.key} = ${doneId}`));
-    if (waiting.length === 0) continue;
-    const [output] = await db()
-      .select({ id: assets.id })
-      .from(assets)
-      .where(eq(assets.generationId, doneId))
-      .orderBy(assets.storageKey)
-      .limit(1);
-    for (const w of waiting) {
-      if (!output) {
-        await markFailed(w.id, `${dep.failMessage} (no output)`);
-        continue;
-      }
-      await db()
-        .update(generations)
-        .set({ inputs: { ...w.inputs, [dep.fills]: output.id } })
-        .where(eq(generations.id, w.id));
-      await enqueueSubmit(w.id);
-      console.info(`[worker] ${w.id} input ready (${dep.fills}), queued`);
-    }
-  }
+  // Jobs waiting on this one's output can't go ahead (and aren't charged); nor can theirs.
+  for (const w of await waitersOf(id)) await markFailed(w.generationId, w.failMessage);
 }
 
 // Webhooks only help when the provider can reach us, i.e. on the public HTTPS URL.
@@ -225,9 +183,7 @@ async function handleSubmit(job: Job<SubmitJob>) {
   const row = await load(job.data.generationId);
   if (!row || row.gen.status !== "queued") return;
   const { gen, model } = row;
-  const vi = gen.inputs as VideoInputs & TalkInputs & { keyframeGenerationId?: string };
-  if (vi.keyframeGenerationId && !vi.startAssetId) return; // waits for its keyframe
-  if (vi.audioGenerationId && !vi.audioAssetId) return; // waits for its voice track
+  if (await hasUnfilledWaits(gen.id)) return; // started once the jobs it waits on are done
   const provider = getProvider(model.provider);
   if (model.provider === "fal" && (gen.inputs as ImageInputs).loraUrl) await ensureLoraUrl(gen);
   if (!provider.configured()) {
@@ -352,7 +308,7 @@ async function finalize(gen: Generation, model: Model) {
       .update(generations)
       .set({ status: "succeeded", completedAt: new Date() })
       .where(eq(generations.id, gen.id));
-    await releaseDependents(gen.id);
+    await releaseFrom(gen.id, markFailed);
     console.info(`[worker] ${gen.id} succeeded: ${outputs.length} output(s), cost ${costMicros} micro-USD`);
   } catch (e) {
     await markFailed(gen.id, `Storing the output failed: ${msg(e)}`);
@@ -371,17 +327,13 @@ async function recover() {
     .where(and(eq(generations.status, "finalizing"), lt(generations.startedAt, stale)));
   for (const { id } of stuck) await markFailed(id, "Interrupted while saving the output");
 
-  // Chained jobs whose first step finished (or failed) while the worker was down.
-  for (const dep of DEPENDENCIES) {
-    const waiting = await db()
-      .select({ id: generations.id, first: sql<string>`${generations.inputs}->>${dep.key}`, filled: sql<string | null>`${generations.inputs}->>${dep.fills}` })
-      .from(generations)
-      .where(and(eq(generations.status, "queued"), sql`${generations.inputs} ? ${dep.key}`));
-    for (const w of waiting) {
-      if (w.filled) continue;
-      const [first] = await db().select({ status: generations.status }).from(generations).where(eq(generations.id, w.first));
-      if (first?.status === "succeeded") await releaseDependents(w.first);
-      else if (!first || first.status === "failed") await markFailed(w.id, dep.failMessage);
+  // Chained jobs whose inputs finished (or failed) while the worker was down.
+  const waiting = await pendingWaits();
+  for (const source of new Set(waiting.map((w) => w.sourceGenerationId))) {
+    const [first] = await db().select({ status: generations.status }).from(generations).where(eq(generations.id, source));
+    if (first?.status === "succeeded") await releaseFrom(source, markFailed);
+    else if (!first || first.status === "failed") {
+      for (const w of waiting.filter((x) => x.sourceGenerationId === source)) await markFailed(w.generationId, w.failMessage);
     }
   }
 

@@ -1,0 +1,341 @@
+import { createHash, randomUUID } from "node:crypto";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
+import { db, schema } from "@/db";
+import type { User } from "@/db/schema";
+import { quoteDryRun, type QuotePart } from "@/lib/budget";
+import {
+  createImageGeneration,
+  createTalkGeneration,
+  createVideoGeneration,
+  InputError,
+  type PendingOutput,
+} from "@/lib/generations";
+import { enqueueReady } from "@/lib/waits";
+
+// Node graphs (the canvas, Phase 6): a board is a JSON graph of nodes and edges. Running it
+// turns each generating node into a job, wired with generation_waits so a node starts once the
+// nodes feeding it are done. A node whose settings and inputs haven't changed since an earlier
+// run keeps that run's result instead of running (and being paid for) again.
+
+const { generations, assets } = schema;
+
+// ---------- Graph format ----------
+
+const nodeId = z.string().min(1).max(64);
+const NODE_DEFS = z.discriminatedUnion("type", [
+  z.object({ id: nodeId, type: z.literal("text"), data: z.object({ text: z.string().max(2000) }) }),
+  z.object({ id: nodeId, type: z.literal("image-asset"), data: z.object({ assetId: z.string().uuid() }) }),
+  z.object({ id: nodeId, type: z.literal("character"), data: z.object({ characterId: z.string().uuid() }) }),
+  z.object({
+    id: nodeId,
+    type: z.literal("image"),
+    data: z.object({
+      modelId: z.string(),
+      prompt: z.string().max(2000).default(""),
+      aspectRatio: z.string().nullish(),
+      imageSize: z.string().nullish(),
+      numImages: z.number().int().min(1).max(4).default(1),
+    }),
+  }),
+  z.object({
+    id: nodeId,
+    type: z.literal("video"),
+    data: z.object({
+      modelId: z.string(),
+      prompt: z.string().max(2000).default(""),
+      duration: z.number().int(),
+      resolution: z.string().nullish(),
+      ratio: z.string().nullish(),
+      generateAudio: z.boolean().default(false),
+    }),
+  }),
+  z.object({
+    id: nodeId,
+    type: z.literal("talk"),
+    data: z.object({ talkModelId: z.string(), script: z.string().max(5000).default(""), voiceModelId: z.string(), voice: z.string() }),
+  }),
+]);
+const edgeDef = z.object({
+  source: nodeId,
+  /** "image" (first output) or "image.<n>" for the nth image of a multi-image node. */
+  sourceHandle: z.string().nullish(),
+  target: nodeId,
+  targetHandle: z.string(),
+});
+const graphDef = z.object({ nodes: z.array(NODE_DEFS).min(1).max(100), edges: z.array(edgeDef).max(400) });
+
+export type GraphNode = z.infer<typeof NODE_DEFS>;
+export type GraphEdge = z.infer<typeof edgeDef>;
+export type Graph = z.infer<typeof graphDef>;
+type PortType = "text" | "image" | "video" | "character";
+
+/** What each node type puts out. */
+const OUTPUT: Record<GraphNode["type"], PortType> = {
+  text: "text",
+  "image-asset": "image",
+  character: "character",
+  image: "image",
+  video: "video",
+  talk: "video",
+};
+/** What each node type takes in: port → type and how many connections it accepts. */
+const INPUTS: Record<GraphNode["type"], Record<string, { type: PortType; max: number }>> = {
+  text: {},
+  "image-asset": {},
+  character: {},
+  image: { prompt: { type: "text", max: 8 }, images: { type: "image", max: 4 }, character: { type: "character", max: 1 } },
+  video: { prompt: { type: "text", max: 8 }, start: { type: "image", max: 1 }, character: { type: "character", max: 1 } },
+  talk: { script: { type: "text", max: 8 }, face: { type: "image", max: 1 } },
+};
+
+function outputIndex(handle: string | null | undefined): number {
+  const n = handle?.split(".")[1];
+  return n === undefined ? 0 : Number(n);
+}
+
+/** Checks the graph and returns its nodes in run order (each after everything feeding it). */
+export function validateGraph(raw: unknown): { graph: Graph; order: GraphNode[] } {
+  const parsed = graphDef.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new InputError(`Invalid board: ${issue?.path.join(".")} ${issue?.message ?? ""}`.trim());
+  }
+  const graph = parsed.data;
+  const byId = new Map<string, GraphNode>();
+  for (const n of graph.nodes) {
+    if (byId.has(n.id)) throw new InputError(`Two nodes share the id "${n.id}"`);
+    byId.set(n.id, n);
+  }
+
+  const counts = new Map<string, number>();
+  for (const e of graph.edges) {
+    const from = byId.get(e.source);
+    const to = byId.get(e.target);
+    if (!from || !to) throw new InputError("A connection points to a node that doesn't exist");
+    if (e.source === e.target) throw new InputError("A node can't connect to itself");
+    const port = INPUTS[to.type][e.targetHandle];
+    if (!port) throw new InputError(`A ${to.type} node has no "${e.targetHandle}" input`);
+    if (OUTPUT[from.type] !== port.type) {
+      throw new InputError(`Can't connect a ${OUTPUT[from.type]} to the "${e.targetHandle}" input (it takes a ${port.type})`);
+    }
+    if (outputIndex(e.sourceHandle) > 0 && (from.type !== "image" || outputIndex(e.sourceHandle) >= from.data.numImages)) {
+      throw new InputError(`Node "${from.id}" has no output ${e.sourceHandle}`);
+    }
+    const key = `${e.target}:${e.targetHandle}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    if (counts.get(key)! > port.max) throw new InputError(`The "${e.targetHandle}" input of node "${to.id}" takes at most ${port.max}`);
+  }
+
+  // Kahn's algorithm: anything left over is part of a loop.
+  const indegree = new Map(graph.nodes.map((n) => [n.id, 0]));
+  for (const e of graph.edges) indegree.set(e.target, indegree.get(e.target)! + 1);
+  const ready = graph.nodes.filter((n) => indegree.get(n.id) === 0).map((n) => n.id);
+  const order: GraphNode[] = [];
+  while (ready.length) {
+    const id = ready.shift()!;
+    order.push(byId.get(id)!);
+    for (const e of graph.edges.filter((x) => x.source === id)) {
+      indegree.set(e.target, indegree.get(e.target)! - 1);
+      if (indegree.get(e.target) === 0) ready.push(e.target);
+    }
+  }
+  if (order.length !== graph.nodes.length) throw new InputError("The board has a loop: a node can't feed back into itself");
+  return { graph, order };
+}
+
+// ---------- Running ----------
+
+/** A value flowing along an edge: known now, or the output of a job still to finish. */
+type Value =
+  | { kind: "text"; text: string }
+  | { kind: "character"; characterId: string }
+  | { kind: "asset"; assetId: string }
+  | { kind: "job"; generationId: string; hash: string };
+
+export type NodeResult = { nodeId: string; generationId: string | null; reused: boolean };
+
+const ACTIVE_OR_DONE = ["queued", "running", "finalizing", "succeeded"] as const;
+
+function joinText(...parts: (string | undefined)[]) {
+  return parts
+    .map((p) => p?.trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * Runs a board. Each generating node becomes a job tagged with the run id, node id and a hash
+ * of its settings and inputs; a node whose hash matches an earlier job that hasn't failed
+ * reuses that job instead. Nothing starts until every node has been created, so a node that
+ * fails its checks cancels the run before anything is spent.
+ */
+export async function runGraph(user: User, raw: unknown): Promise<{ runId: string; nodes: NodeResult[] }> {
+  const { graph, order } = validateGraph(raw);
+  const runId = randomUUID();
+  const out = new Map<string, Value[]>(); // node id → its outputs (index = output number)
+  const results: NodeResult[] = [];
+  const incoming = (id: string, port: string) => graph.edges.filter((e) => e.target === id && e.targetHandle === port);
+  const valueOf = (e: GraphEdge): Value => {
+    const outputs = out.get(e.source) ?? [];
+    // A running job stands for all its outputs; a finished one lists them.
+    const v = outputs[0]?.kind === "job" ? outputs[0] : outputs[outputIndex(e.sourceHandle)];
+    if (!v) throw new InputError(`Node "${e.source}" has no output ${e.sourceHandle ?? ""} to pass on`.trim());
+    return v;
+  };
+  // What identifies an input in a node's hash: for a generating node upstream, that node's own
+  // hash (the same whether its result is reused or still being made, so unchanged chains stay
+  // unchanged on the next run); otherwise the asset, text or character itself.
+  const hashes = new Map<string, string>();
+  const fingerprint = (e: GraphEdge, v: Value) => {
+    const upstream = hashes.get(e.source);
+    if (upstream) return `node:${upstream}:${outputIndex(e.sourceHandle)}`;
+    return v.kind === "asset" ? `asset:${v.assetId}` : v.kind === "text" ? `text:${v.text}` : v.kind === "character" ? `char:${v.characterId}` : `job:${v.generationId}`;
+  };
+
+  try {
+    for (const node of order) {
+      if (node.type === "text") {
+        out.set(node.id, [{ kind: "text", text: node.data.text }]);
+        continue;
+      }
+      if (node.type === "image-asset") {
+        out.set(node.id, [{ kind: "asset", assetId: node.data.assetId }]);
+        continue;
+      }
+      if (node.type === "character") {
+        out.set(node.id, [{ kind: "character", characterId: node.data.characterId }]);
+        continue;
+      }
+
+      // A generating node: gather its inputs, hash them, then reuse or create its job.
+      const ports = Object.keys(INPUTS[node.type]).sort();
+      const inputs = Object.fromEntries(ports.map((p) => [p, incoming(node.id, p).map((e) => ({ edge: e, value: valueOf(e) }))]));
+      const hash = createHash("sha256")
+        .update(
+          JSON.stringify({
+            type: node.type,
+            data: node.data,
+            inputs: ports.map((p) => [p, inputs[p].map(({ edge, value }) => fingerprint(edge, value))]),
+          }),
+        )
+        .digest("hex");
+      hashes.set(node.id, hash);
+
+      const [earlier] = await db()
+        .select({ id: generations.id, status: generations.status })
+        .from(generations)
+        .where(and(sql`${generations.inputs}->>'graphHash' = ${hash}`, inArray(generations.status, [...ACTIVE_OR_DONE])))
+        .orderBy(desc(generations.createdAt))
+        .limit(1);
+      if (earlier) {
+        // Unchanged since an earlier run: pass its outputs on instead of paying again.
+        if (earlier.status === "succeeded") {
+          const outputs = await db().select({ id: assets.id }).from(assets).where(eq(assets.generationId, earlier.id)).orderBy(assets.storageKey);
+          out.set(node.id, outputs.map((a) => ({ kind: "asset" as const, assetId: a.id })));
+        } else {
+          out.set(node.id, [{ kind: "job", generationId: earlier.id, hash }]);
+        }
+        results.push({ nodeId: node.id, generationId: earlier.id, reused: true });
+        continue;
+      }
+
+      const meta = { graphRunId: runId, graphNodeId: node.id, graphHash: hash };
+      const texts = (port: string) => inputs[port]?.map(({ value }) => (value.kind === "text" ? value.text : "")) ?? [];
+      const character = inputs.character?.[0]?.value;
+      const characterId = character?.kind === "character" ? character.characterId : undefined;
+      const pendingOf = (v: Value, idx: number, what: string): PendingOutput | null =>
+        v.kind === "job" ? { sourceGenerationId: v.generationId, outputIndex: idx, failMessage: `${what} failed, so node "${node.id}" wasn't run` } : null;
+
+      let generationId: string;
+      try {
+        if (node.type === "image") {
+          const known: string[] = [];
+          const pending: PendingOutput[] = [];
+          for (const { edge, value } of inputs.images ?? []) {
+            const p = pendingOf(value, outputIndex(edge.sourceHandle), `The image from node "${edge.source}"`);
+            if (p) pending.push(p);
+            else if (value.kind === "asset") known.push(value.assetId);
+          }
+          const gen = await createImageGeneration(
+            user,
+            {
+              modelId: node.data.modelId,
+              prompt: joinText(node.data.prompt, ...texts("prompt")),
+              numImages: node.data.numImages,
+              aspectRatio: node.data.aspectRatio,
+              imageSize: node.data.imageSize,
+              characterId,
+              inputImageAssetIds: known.length ? known : undefined,
+            },
+            { enqueue: false, meta, pendingImages: pending },
+          );
+          generationId = gen.id;
+        } else if (node.type === "video") {
+          const start = inputs.start?.[0];
+          const startFrom = start ? pendingOf(start.value, outputIndex(start.edge.sourceHandle), `The start frame from node "${start.edge.source}"`) : null;
+          const gen = await createVideoGeneration(
+            user,
+            {
+              modelId: node.data.modelId,
+              prompt: joinText(node.data.prompt, ...texts("prompt")),
+              duration: node.data.duration,
+              resolution: node.data.resolution,
+              ratio: node.data.ratio,
+              generateAudio: node.data.generateAudio,
+              startAssetId: start && start.value.kind === "asset" ? start.value.assetId : undefined,
+              characterId,
+            },
+            { enqueue: false, meta, startFrom: startFrom ?? undefined },
+          );
+          generationId = gen.id;
+        } else {
+          const face = inputs.face?.[0];
+          const faceFrom = face ? pendingOf(face.value, outputIndex(face.edge.sourceHandle), `The face from node "${face.edge.source}"`) : null;
+          const gen = await createTalkGeneration(
+            user,
+            {
+              talkModelId: node.data.talkModelId,
+              script: joinText(node.data.script, ...texts("script")),
+              voiceModelId: node.data.voiceModelId,
+              voice: node.data.voice,
+              imageAssetId: face && face.value.kind === "asset" ? face.value.assetId : undefined,
+            },
+            { enqueue: false, meta, faceFrom: faceFrom ?? undefined },
+          );
+          generationId = gen.id;
+        }
+      } catch (e) {
+        if (e instanceof InputError) throw new InputError(`Node "${node.id}": ${e.message}`);
+        throw e;
+      }
+      out.set(node.id, [{ kind: "job", generationId, hash }]);
+      results.push({ nodeId: node.id, generationId, reused: false });
+    }
+  } catch (e) {
+    // Release whatever this run already reserved; nothing has started yet.
+    await db()
+      .update(generations)
+      .set({ status: "failed", error: "Cancelled: another node on the board couldn't start", completedAt: new Date() })
+      .where(and(sql`${generations.inputs}->>'graphRunId' = ${runId}`, eq(generations.status, "queued")));
+    throw e;
+  }
+
+  // Start every job whose inputs are ready (keyframes and voice tracks made inside a node included).
+  const created = await db()
+    .select({ id: generations.id })
+    .from(generations)
+    .where(sql`${generations.inputs}->>'graphRunId' = ${runId}`);
+  await enqueueReady(created.map((g) => g.id));
+  return { runId, nodes: results };
+}
+
+/** What running the board would cost: each job it would start, and the nodes it would reuse. */
+export async function quoteGraph(user: User, raw: unknown): Promise<{ parts: QuotePart[]; reusedNodeIds: string[]; totalMicros: number }> {
+  let reused: string[] = [];
+  const parts = await quoteDryRun(async () => {
+    const r = await runGraph(user, raw);
+    reused = r.nodes.filter((n) => n.reused).map((n) => n.nodeId);
+  });
+  return { parts, reusedNodeIds: reused, totalMicros: parts.reduce((s, p) => s + p.estCostMicros, 0) };
+}

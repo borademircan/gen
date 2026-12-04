@@ -10,6 +10,7 @@ import { estimateImageMicros, estimateVideoMicros, IMAGE_SIZES, MICROS, type Ima
 import { getProvider } from "@/lib/providers";
 import { enqueueSubmit } from "@/lib/queue";
 import { publicUrl } from "@/lib/storage";
+import { addWaits, type Wait } from "@/lib/waits";
 
 const { generations, models, assets, users, folderGenerations } = schema;
 
@@ -76,30 +77,39 @@ const imageInput = z.object({
   inputImageAssetIds: z.array(z.string().uuid()).max(4).nullish(),
 });
 
-/** Extra fields stored on a generation (e.g. which app run made it). */
+/** Extra fields stored on a generation (e.g. which app run or canvas node made it). */
 type Meta = Record<string, string | number | null>;
+
+/** An input that is another job's output, not ready yet (the job waits for it). */
+export type PendingOutput = { sourceGenerationId: string; outputIndex?: number; failMessage?: string };
 
 export async function createImageGeneration(
   user: User,
   raw: unknown,
-  opts: { parentId?: string; enqueue?: boolean; meta?: Meta } = {},
+  /** pendingImages: input images still being made; they follow the ones in inputImageAssetIds. */
+  opts: { parentId?: string; enqueue?: boolean; meta?: Meta; pendingImages?: PendingOutput[] } = {},
 ) {
   const parsed = imageInput.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
   const { modelId, prompt, imageSize, aspectRatio, numImages, characterId } = parsed.data;
   const inputImageAssetIds = parsed.data.inputImageAssetIds ?? [];
+  const pending = opts.pendingImages ?? [];
+  const imageCount = inputImageAssetIds.length + pending.length;
   const model = await loadModel(modelId, "image");
   const caps = model.capabilities;
-  if (inputImageAssetIds.length) {
+  if (imageCount > 4) throw new InputError("Use at most 4 input images");
+  if (imageCount) {
     if (!caps.supportsReferences) throw new InputError(`${model.name} can't edit images`);
     if (characterId) throw new InputError("Use either a character or input images, not both");
+  }
+  if (inputImageAssetIds.length) {
     const found = await db().select().from(assets).where(inArray(assets.id, inputImageAssetIds));
     if (found.length !== new Set(inputImageAssetIds).size || found.some((a) => a.type !== "image" || !START_IMAGE_TYPES.includes(a.contentType))) {
       throw new InputError("Input images must be PNG, JPEG or WebP images from the library");
     }
   }
   // "auto" (keep the input's shape) is only valid on edit endpoints, i.e. with input images.
-  const autoAspect = aspectRatio === "auto" && inputImageAssetIds.length > 0;
+  const autoAspect = aspectRatio === "auto" && imageCount > 0;
   if (caps.requiresLora && !characterId) throw new InputError(`${model.name} needs a character with a trained LoRA`);
   if (characterId && !caps.supportsReferences && !caps.supportsLora) {
     throw new InputError(`${model.name} can't use a character. Pick a model that takes reference photos (Nano Banana).`);
@@ -127,7 +137,9 @@ export async function createImageGeneration(
     inputs = { prompt, imageSize, numImages };
   }
   if (numImages > (caps.maxImages ?? 4)) throw new InputError(`This model makes at most ${caps.maxImages} images at once`);
-  inputs = { ...inputs, ...character, ...(inputImageAssetIds.length ? { inputImageAssetIds } : {}), ...opts.meta };
+  // Pending images get placeholder slots after the known ones, filled in as their jobs finish.
+  const imageSlots = [...inputImageAssetIds, ...pending.map(() => null)];
+  inputs = { ...inputs, ...character, ...(imageCount ? { inputImageAssetIds: imageSlots } : {}), ...opts.meta };
 
   const gen = await reserveAndCreateGeneration({
     userId: user.id,
@@ -137,7 +149,14 @@ export async function createImageGeneration(
     estCostMicros: estimateImageMicros(model.pricing, (inputs.imageSize as ImageSize) ?? null, numImages),
     parentId: opts.parentId,
   });
-  if (opts.enqueue !== false) await enqueueOrRelease(gen);
+  const waits: Wait[] = pending.map((p, i) => ({
+    slot: `inputImageAssetIds.${inputImageAssetIds.length + i}`,
+    sourceGenerationId: p.sourceGenerationId,
+    outputIndex: p.outputIndex,
+    failMessage: p.failMessage ?? "An input image failed, so this image wasn't made",
+  }));
+  await addWaits(gen.id, waits);
+  if (opts.enqueue !== false && !waits.length) await enqueueOrRelease(gen);
   return gen;
 }
 
@@ -181,13 +200,17 @@ const videoInput = z.object({
 export async function createVideoGeneration(
   user: User,
   raw: unknown,
-  /** waitFor: an image job whose output becomes the first frame (one-click apps). */
-  opts: { parentId?: string; enqueue?: boolean; meta?: Meta; waitFor?: string } = {},
+  /**
+   * startFrom: a job whose output becomes the first frame (canvas nodes, one-click apps).
+   * waitFor: shorthand for startFrom with that job's first output.
+   */
+  opts: { parentId?: string; enqueue?: boolean; meta?: Meta; waitFor?: string; startFrom?: PendingOutput } = {},
 ) {
   const parsed = videoInput.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
   const { modelId, prompt, duration, generateAudio, startAssetId, characterId } = parsed.data;
-  if (opts.waitFor && (startAssetId || characterId)) throw new InputError("A chained video step can't also have a start frame");
+  const startFrom = opts.startFrom ?? (opts.waitFor ? { sourceGenerationId: opts.waitFor } : null);
+  if (startFrom && (startAssetId || characterId)) throw new InputError("A chained video step can't also have a start frame");
   const model = await loadModel(modelId, "video");
   const caps = model.capabilities;
   // Seedance refuses uploaded photos of real people, so a character video there sends the
@@ -209,8 +232,8 @@ export async function createVideoGeneration(
     }
   }
   // A character video (or a chained app step) starts from an image, so it follows the start-image rules.
-  const fromImage = Boolean(startAssetId || (characterId && !seedanceAssets) || opts.waitFor);
-  if (opts.waitFor && !caps.supportsStartImage) throw new InputError(`${model.name} can't start from an image`);
+  const fromImage = Boolean(startAssetId || (characterId && !seedanceAssets) || startFrom);
+  if (startFrom && !caps.supportsStartImage) throw new InputError(`${model.name} can't start from an image`);
 
   const resolution = caps.resolutions ? parsed.data.resolution : null;
   if (caps.resolutions && (!resolution || !caps.resolutions.includes(resolution))) {
@@ -272,12 +295,22 @@ export async function createVideoGeneration(
       duration,
       generateAudio,
       startAssetId: startAssetId ?? null,
-      ...(opts.waitFor ? { keyframeGenerationId: opts.waitFor } : {}),
+      // Shown on the library page as "first frame from"; the wait itself is a generation_waits row.
+      ...(startFrom ? { keyframeGenerationId: startFrom.sourceGenerationId } : {}),
       ...opts.meta,
     };
     const gen = await reserveAndCreateGeneration({ userId: user.id, model, kind: "video", inputs, estCostMicros, parentId: opts.parentId });
-    // A chained step is started by the worker once the step it waits for is done.
-    if (opts.enqueue !== false && !opts.waitFor) await enqueueOrRelease(gen);
+    if (startFrom) {
+      // A chained step is started by the worker once the image it starts from exists.
+      await addWaits(gen.id, [
+        {
+          slot: "startAssetId",
+          sourceGenerationId: startFrom.sourceGenerationId,
+          outputIndex: startFrom.outputIndex,
+          failMessage: startFrom.failMessage ?? "The image this video starts from failed, so the video wasn't made",
+        },
+      ]);
+    } else if (opts.enqueue !== false) await enqueueOrRelease(gen);
     return gen;
   }
 
@@ -292,7 +325,7 @@ export async function createVideoGeneration(
   const keyframe = await createImageGeneration(
     user,
     { modelId: kfModel.id, prompt: `Opening frame of a video: ${prompt}`, numImages: 1, characterId, ...shape },
-    { enqueue: false },
+    { enqueue: false, meta: opts.meta },
   );
   let gen: Generation;
   try {
@@ -309,10 +342,14 @@ export async function createVideoGeneration(
         startAssetId: null,
         keyframeGenerationId: keyframe.id,
         ...(await characterSnapshot(characterId)),
+        ...opts.meta,
       },
       estCostMicros,
       parentId: opts.parentId,
     });
+    await addWaits(gen.id, [
+      { slot: "startAssetId", sourceGenerationId: keyframe.id, failMessage: "The keyframe image failed, so the video wasn't made" },
+    ]);
   } catch (e) {
     await db()
       .update(generations)
@@ -320,7 +357,7 @@ export async function createVideoGeneration(
       .where(eq(generations.id, keyframe.id));
     throw e;
   }
-  await enqueueOrRelease(keyframe);
+  if (opts.enqueue !== false) await enqueueOrRelease(keyframe);
   return gen;
 }
 
@@ -333,7 +370,7 @@ const TALK_ESTIMATE_MARGIN = 1.15;
 
 const talkInput = z.object({
   talkModelId: z.string().min(1),
-  imageAssetId: z.string().uuid({ message: "Pick a face image" }),
+  imageAssetId: z.string().uuid({ message: "Pick a face image" }).nullish(),
   script: z.string().trim().max(5000, "The script is too long").nullish(),
   voiceModelId: z.string().nullish(),
   voice: z.string().nullish(),
@@ -353,16 +390,35 @@ function talkCostMicros(model: Model, seconds: number) {
  * A talking clip: a face image + a voice track → lip-synced video. The voice is either an
  * uploaded track, or generated from a script (a speech job the clip then waits for).
  */
-export async function createTalkGeneration(user: User, raw: unknown, opts: { parentId?: string } = {}) {
+export async function createTalkGeneration(
+  user: User,
+  raw: unknown,
+  /** faceFrom: a job whose output becomes the face (canvas nodes); then imageAssetId is left out. */
+  opts: { parentId?: string; enqueue?: boolean; meta?: Meta; faceFrom?: PendingOutput } = {},
+) {
   const parsed = talkInput.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
   const p = parsed.data;
   const talkModel = await loadModel(p.talkModelId, "lipsync");
   const maxSeconds = Math.min(talkModel.capabilities.maxSeconds ?? MAX_TALK_SECONDS, MAX_TALK_SECONDS);
 
-  const [face] = await db().select().from(assets).where(eq(assets.id, p.imageAssetId));
-  if (!face || face.type !== "image") throw new InputError("Face image not found");
-  if (!START_IMAGE_TYPES.includes(face.contentType)) throw new InputError("The face image must be PNG, JPEG or WebP");
+  let faceId: string | null = null;
+  const faceWait: Wait[] = [];
+  if (opts.faceFrom) {
+    if (p.imageAssetId) throw new InputError("Use either a face image or a connected image, not both");
+    faceWait.push({
+      slot: "imageAssetId",
+      sourceGenerationId: opts.faceFrom.sourceGenerationId,
+      outputIndex: opts.faceFrom.outputIndex,
+      failMessage: opts.faceFrom.failMessage ?? "The face image failed, so the clip wasn't made",
+    });
+  } else {
+    if (!p.imageAssetId) throw new InputError("Pick a face image");
+    const [face] = await db().select().from(assets).where(eq(assets.id, p.imageAssetId));
+    if (!face || face.type !== "image") throw new InputError("Face image not found");
+    if (!START_IMAGE_TYPES.includes(face.contentType)) throw new InputError("The face image must be PNG, JPEG or WebP");
+    faceId = face.id;
+  }
 
   let avatar: { avatarId: string; avatarName: string } | Record<string, never> = {};
   if (p.avatarId) {
@@ -380,11 +436,12 @@ export async function createTalkGeneration(user: User, raw: unknown, opts: { par
       userId: user.id,
       model: talkModel,
       kind: "lipsync",
-      inputs: { imageAssetId: face.id, audioAssetId: track.id, script: p.script ?? null, ...avatar },
+      inputs: { imageAssetId: faceId, audioAssetId: track.id, script: p.script ?? null, ...avatar, ...opts.meta },
       estCostMicros: talkCostMicros(talkModel, track.durationS),
       parentId: opts.parentId,
     });
-    await enqueueOrRelease(gen);
+    await addWaits(gen.id, faceWait);
+    if (opts.enqueue !== false && !faceWait.length) await enqueueOrRelease(gen);
     return gen;
   }
 
@@ -405,7 +462,7 @@ export async function createTalkGeneration(user: User, raw: unknown, opts: { par
     userId: user.id,
     model: voiceModel,
     kind: "tts",
-    inputs: { text: script, voice: p.voice, speed: p.speed ?? 1 },
+    inputs: { text: script, voice: p.voice, speed: p.speed ?? 1, ...opts.meta },
     estCostMicros: ttsCostMicros(voiceModel, script),
   });
   let gen: Generation;
@@ -414,10 +471,14 @@ export async function createTalkGeneration(user: User, raw: unknown, opts: { par
       userId: user.id,
       model: talkModel,
       kind: "lipsync",
-      inputs: { imageAssetId: face.id, audioAssetId: null, audioGenerationId: speech.id, script, ...avatar },
+      inputs: { imageAssetId: faceId, audioAssetId: null, audioGenerationId: speech.id, script, ...avatar, ...opts.meta },
       estCostMicros: talkCostMicros(talkModel, seconds * TALK_ESTIMATE_MARGIN),
       parentId: opts.parentId,
     });
+    await addWaits(gen.id, [
+      ...faceWait,
+      { slot: "audioAssetId", sourceGenerationId: speech.id, failMessage: "The voice track failed, so the clip wasn't made" },
+    ]);
   } catch (e) {
     await db()
       .update(generations)
@@ -425,7 +486,7 @@ export async function createTalkGeneration(user: User, raw: unknown, opts: { par
       .where(eq(generations.id, speech.id));
     throw e;
   }
-  await enqueueOrRelease(speech);
+  if (opts.enqueue !== false) await enqueueOrRelease(speech);
   return gen;
 }
 
