@@ -187,6 +187,43 @@ Built: recipe engine (apps/*.json, validated on seed: inputs image/choice/text; 
 
 Built: an Assistant button on every screen opens a chat drawer (chats are saved). Claude Opus 5.5 runs through Claude Code on your Claude plan (Agent SDK; no built-in tools, none of your Claude Code settings, plugins or MCP servers) with this app's tools: list_models, list_characters, list_avatars, list_apps, search_library, get_generation, quote_image, quote_video, quote_talking_clip, quote_app, run_quote. Paid work is only *quoted*: a quote is a dry run of the real create function (same checks, nothing created), shown as a card with an Approve button. run_quote works only for a quote from the same chat, under an hour old, not yet used, and only if you sent a message after it (tool results don't count). Each chat continues its own Claude Code session. Claude's usage is on your plan, so it isn't in the spend ledger. Tested without Claude calls: tools, quotes and the approval rules against mock models. **Not done:** a real chat through Claude Code; replies arrive whole, not streamed.
 
+### Phase 6: Node canvas (planned 2026-12-04)
+A drag-and-drop canvas like Figma Weave, Flora, Krea Nodes or Higgsfield's own AI Canvas: boxes for prompts, images and models, wired together into a reusable pipeline. Research, 2026-12-04: the hosted leaders are Figma Weave (formerly Weavy), Flora, Krea Nodes, Freepik Spaces and Higgsfield AI Canvas; the open-source ones are ComfyUI, InvokeAI, NodeTool, SwarmUI and Vibe Workflow (MIT, but tied to MuAPI rather than fal, so we borrow ideas, not code).
+
+**What you get**
+- A Canvas page: an infinite board where you drop nodes, connect their ports, and see each node's result as a thumbnail on the node itself
+- Nodes built from what Gen already has, so every model and feature appears on the canvas with no new providers:
+
+  | Group | Nodes | Ports (in → out) |
+  |---|---|---|
+  | Inputs | Text prompt, Image (upload or from the library), Character, Avatar, Voice choice | → text / image / character / voice |
+  | Generate | Image (any image model; edit when images come in), Video (text- or image-to-video, Seedance assets for characters), Voice (TTS), Talking clip (lipsync) | text, image ×4, character, audio → image / video / audio |
+  | Helpers | Prompt writer (Claude, on your plan: turns notes into a model prompt), Combine text, Pick one (choose one image of several) | text, image → text / image |
+  | Output | Results go to the Library automatically; an Output node only marks what an app shows | — |
+
+- **Run** one node, a node and everything after it, or the whole board. Before anything paid starts, a quote shows each job's model and estimated cost and the total, and nothing runs until you confirm. These are the same dry-run estimates the assistant uses.
+- **No paying twice:** a node whose settings and inputs haven't changed keeps its earlier result. Only changed nodes and what comes after them run again.
+- **Save as app:** mark some input nodes as "asked when run" and the board becomes a one-click app with a simple form. The 8 existing apps become canvases too, so there's one system, not two.
+- Boards are saved automatically. You can duplicate them, and they start from templates: the 8 apps, character video, avatar post.
+
+**How it works (technical)**
+- **Editor:** React Flow (`@xyflow/react`, MIT, v13.0.3, checked 2026-12-04) in a client component. Each node type is a React component with typed ports; connections only snap between matching port types (image→image and so on), and a cycle is refused.
+- **Storage:** a new `canvases` table (id, name, graph jsonb `{nodes, edges, viewport}`, updated_at), plus `canvas_runs` (canvas, started_at, total estimate). Generations get `inputs.canvasId` / `canvasNodeId` / `canvasRunId`, like apps' `appRunId` today. A node remembers a hash of its settings and inputs, and the generation id of its last result: that's the "no paying twice" check.
+- **Engine change (the core work):** today a job can wait for only one earlier job, through one of two fixed keys (`keyframeGenerationId` → `startAssetId`, `audioGenerationId` → `audioAssetId` in the worker's `DEPENDENCIES`). The canvas needs any job to wait for several, filling any input. New table `generation_waits` (generationId, sourceGenerationId, slot such as `startAssetId` or `inputImageAssetIds[2]`). When a job finishes, the worker fills that slot in each waiting job, and submits a job once all its slots are filled. If a source fails, everything after it fails with a clear reason and is never charged. The two existing chains (character keyframe, talking-clip voice) move onto this, so there's one mechanism.
+- **Running a board:** sort the graph, reuse unchanged nodes, then create every job with the existing `create*Generation` functions in one go (waiting jobs stay queued, as app steps do now). The quote is the same calls inside `quoteDryRun`. Live status reuses the generation status stream (`/api/generations/[id]/events`).
+- **Apps:** recipes gain a graph format; `runApp` runs the graph; the 8 JSON recipes are converted and checked against their current behaviour.
+- **Assistant:** new tools `list_canvases`, `quote_canvas`, run via the existing quote-then-approve. Later, the assistant can build or edit a board for you (like Flora's FAUNA).
+
+**Milestones** (rough sizes for planning, not measurements)
+1. **Engine** (~3–4 days): `generation_waits`, multi-input release in the worker, existing chains moved onto it; graph runner and quote from JSON; tests with the mock models (fan-out, fan-in, a failure halfway, unchanged nodes reused).
+2. **Editor** (~4–5 days): Canvas page, the node types above, typed connections, autosave, run and quote dialog, live thumbnails and status on nodes.
+3. **Apps on canvases** (~2 days): graph recipes, the 8 apps converted, "save board as app", templates.
+4. **Assistant** (~1–2 days): canvas tools; then optionally the assistant building boards.
+
+**Done when** a board that chains character image → two edits → a video with audio runs from one Run button: quoted first, and each node shows its result as it finishes. Changing only the video's prompt and running again re-runs (and charges) only the video. The 8 apps still work, now as canvases.
+
+**Not in this phase:** real-time drawing (Krea-style), 3D, sharing boards with other people, custom code nodes.
+
 **Total: about 6–8 weeks** of focused work for one developer. This is an estimate for planning, not a measurement. Sign-in and VPS deployment added about a week to the earlier 5–7.
 
 ## Cross-cutting
