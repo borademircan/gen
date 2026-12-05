@@ -3,16 +3,23 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { getAvatar } from "@/lib/avatars";
 import { listGenerations, listModels } from "@/lib/generations";
+import { listRecentImages } from "@/lib/uploads";
 import type { ModelOption } from "../../create-image";
 import { TalkForm } from "../../talk/talk-form";
 import { DeleteAvatar } from "./delete-avatar";
+import { EditAvatar } from "./edit-avatar";
 
 export default async function AvatarPage({ params }: PageProps<"/avatars/[id]">) {
   await requireUser();
   const { id } = await params;
   const a = await getAvatar(id);
   if (!a) notFound();
-  const [talkModels, clips] = await Promise.all([listModels("lipsync"), listGenerations({ kind: "lipsync", avatarId: a.id, limit: 48 })]);
+  const [talkModels, clips, voiceModels, portraits] = await Promise.all([
+    listModels("lipsync"),
+    listGenerations({ kind: "lipsync", avatarId: a.id, limit: 48 }),
+    listModels("tts"),
+    listRecentImages(24),
+  ]);
   const option = (m: (typeof talkModels)[number]): ModelOption => ({
     id: m.id,
     name: m.name,
@@ -38,7 +45,14 @@ export default async function AvatarPage({ params }: PageProps<"/avatars/[id]">)
             {a.style ? ` · Style: ${a.style}` : ""}
           </p>
         </div>
-        <DeleteAvatar id={a.id} name={a.name} />
+        <div className="flex gap-2">
+          <EditAvatar
+            avatar={a}
+            portraits={portraits}
+            voiceModels={voiceModels.map((m) => ({ id: m.id, name: m.name, voices: m.capabilities.voices ?? [] }))}
+          />
+          <DeleteAvatar id={a.id} name={a.name} />
+        </div>
       </div>
       <h3 className="font-medium">New post</h3>
       <TalkForm

@@ -19,7 +19,8 @@ const avatarInput = z.object({
   style: z.string().trim().max(300).nullish(),
 });
 
-export async function createAvatar(user: User, raw: unknown) {
+/** Checks a create or edit request: the portrait must be an image and the voice one the model offers. */
+async function checkAvatar(raw: unknown) {
   const parsed = avatarInput.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
   const a = parsed.data;
@@ -31,20 +32,33 @@ export async function createAvatar(user: User, raw: unknown) {
   if (!voiceModel) throw new InputError("That voice model isn't available");
   const voices = voiceModel.capabilities.voices ?? [];
   if (voices.length && !voices.some((v) => v.id === a.voice)) throw new InputError("That voice isn't offered by this model");
+  return {
+    name: a.name,
+    portraitAssetId: portrait.id,
+    voiceModelId: voiceModel.id,
+    voice: a.voice,
+    bio: a.bio || null,
+    tone: a.tone || null,
+    style: a.style || null,
+  };
+}
+
+const characterOf = (raw: unknown) => avatarInput.shape.characterId.safeParse((raw as { characterId?: unknown } | null)?.characterId).data ?? null;
+
+export async function createAvatar(user: User, raw: unknown) {
+  const values = await checkAvatar(raw);
   const [row] = await db()
     .insert(avatars)
-    .values({
-      name: a.name,
-      portraitAssetId: portrait.id,
-      characterId: a.characterId ?? null,
-      voiceModelId: voiceModel.id,
-      voice: a.voice,
-      bio: a.bio || null,
-      tone: a.tone || null,
-      style: a.style || null,
-      createdBy: user.id,
-    })
+    .values({ ...values, characterId: characterOf(raw), createdBy: user.id })
     .returning();
+  return row;
+}
+
+/** Changes an avatar's name, portrait, voice and notes. Clips already made keep what they were made with. */
+export async function updateAvatar(id: string, raw: unknown) {
+  const values = await checkAvatar(raw);
+  const [row] = await db().update(avatars).set(values).where(eq(avatars.id, id)).returning();
+  if (!row) throw new InputError("Avatar not found");
   return row;
 }
 
