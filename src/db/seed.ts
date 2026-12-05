@@ -127,6 +127,20 @@ const LORA_MODELS: NewModel[] = [
     priceSource: "fal.ai/models/fal-ai/flux-lora — $0.035/MP, rounded up per image (checked 2026-12-01)",
     sortOrder: 16,
   },
+  {
+    // Same LoRA weights, run on Replicate with its safety checker off (fal moderates every prompt).
+    id: "flux-lora-replicate",
+    provider: "replicate",
+    endpoint: "black-forest-labs/flux-dev-lora",
+    kind: "image",
+    name: "FLUX + character LoRA (Replicate, no filter)",
+    description: "FLUX dev with the character's trained weights, run on Replicate with no safety filter. $0.032 per image.",
+    tier: "budget",
+    pricing: { unit: "image", usd: 0.032 },
+    capabilities: { imageSizes: ALL_SIZES, maxImages: 4, supportsLora: true, requiresLora: true },
+    priceSource: "replicate.com/black-forest-labs/flux-dev-lora — $0.032 per output image (checked 2026-12-04)",
+    sortOrder: 17,
+  },
 ];
 
 // ---------- Voices and talking clips (fal), Phase 3. Prices/fields checked 2026-12-01. ----------

@@ -87,7 +87,7 @@ export type ModelCapabilities = {
 
 export const models = pgTable("models", {
   id: text("id").primaryKey(), // our id, e.g. "flux-schnell"
-  provider: text("provider", { enum: ["fal", "byteplus", "elevenlabs", "claude", "mock"] }).notNull(),
+  provider: text("provider", { enum: ["fal", "byteplus", "elevenlabs", "claude", "replicate", "mock"] }).notNull(),
   endpoint: text("endpoint").notNull(), // provider endpoint id, e.g. "fal-ai/flux/schnell"
   kind: text("kind", { enum: ["image", "video", "lipsync", "tts", "train", "llm"] }).notNull(),
   name: text("name").notNull(),

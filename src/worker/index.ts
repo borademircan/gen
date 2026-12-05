@@ -186,7 +186,8 @@ async function handleSubmit(job: Job<SubmitJob>) {
   const { gen, model } = row;
   if (await hasUnfilledWaits(gen.id)) return; // started once the jobs it waits on are done
   const provider = getProvider(model.provider);
-  if (model.provider === "fal" && (gen.inputs as ImageInputs).loraUrl) await ensureLoraUrl(gen);
+  // Replicate fetches the same fal-hosted weights, so a stale link is re-uploaded for it too.
+  if ((model.provider === "fal" || model.provider === "replicate") && (gen.inputs as ImageInputs).loraUrl) await ensureLoraUrl(gen);
   if (!provider.configured()) {
     // The key may have just been saved on the Keys page; re-read before giving up.
     await refreshSecrets(true);

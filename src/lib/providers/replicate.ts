@@ -1,0 +1,91 @@
+import type { ImageSize } from "@/lib/pricing";
+import { secret } from "@/lib/secrets";
+import { promptWithCharacter, type ImageInputs, type ModelProvider, type ProviderResult } from "./types";
+
+// Replicate predictions API, used for FLUX dev with a character's LoRA weights.
+// Model: replicate.com/black-forest-labs/flux-dev-lora (inputs checked 2026-12-04).
+// lora_weights takes any .safetensors URL, so weights trained on fal work as they are.
+// The owner asked for no safety filter: disable_safety_checker is sent on every request.
+
+const API = "https://api.replicate.com/v1";
+
+type Prediction = {
+  id: string;
+  status: "starting" | "processing" | "succeeded" | "failed" | "canceled";
+  output?: string[] | string | null;
+  error?: string | null;
+};
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API}${path}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${secret("REPLICATE_API_TOKEN")}`, "Content-Type": "application/json", ...init?.headers },
+  });
+  const text = await res.text();
+  let body: { detail?: string; title?: string } & Record<string, unknown> = {};
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // not JSON; the status line is the message
+  }
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) throw new Error("Replicate rejected the API token. Check it on the Keys page.");
+    if (res.status === 402) throw new Error("Replicate needs billing set up or more credit on the account.");
+    throw new Error(`Replicate: ${body.detail ?? body.title ?? `${res.status} ${res.statusText}`}`);
+  }
+  return body as T;
+}
+
+/** fal-style size presets (what the image form offers) → Replicate's aspect ratio and megapixels. */
+const SIZES: Record<ImageSize, { aspect_ratio: string; megapixels: "1" | "0.25" }> = {
+  square_hd: { aspect_ratio: "1:1", megapixels: "1" },
+  square: { aspect_ratio: "1:1", megapixels: "0.25" },
+  portrait_4_3: { aspect_ratio: "3:4", megapixels: "1" },
+  portrait_16_9: { aspect_ratio: "9:16", megapixels: "1" },
+  landscape_4_3: { aspect_ratio: "4:3", megapixels: "1" },
+  landscape_16_9: { aspect_ratio: "16:9", megapixels: "1" },
+};
+
+export function toReplicateInput(i: ImageInputs) {
+  if (!i.loraUrl) throw new Error("No LoRA weights for this character");
+  const size = SIZES[(i.imageSize ?? "square_hd") as ImageSize] ?? SIZES.square_hd;
+  return {
+    prompt: promptWithCharacter(i),
+    ...size,
+    num_outputs: i.numImages,
+    lora_weights: i.loraUrl,
+    lora_scale: i.loraScale ?? 1,
+    num_inference_steps: 28,
+    go_fast: false, // go_fast quantizes the model and multiplies lora_scale by 1.5
+    output_format: "png",
+    disable_safety_checker: true,
+  };
+}
+
+export const replicateProvider: ModelProvider = {
+  name: "Replicate",
+  configured: () => Boolean(secret("REPLICATE_API_TOKEN")),
+
+  async submit(model, inputs) {
+    if (model.kind !== "image") throw new Error(`Replicate here only runs image models, not ${model.kind}`);
+    const p = await call<Prediction>(`/models/${model.endpoint}/predictions`, {
+      method: "POST",
+      body: JSON.stringify({ input: toReplicateInput(inputs as ImageInputs) }),
+    });
+    return { jobId: p.id };
+  },
+
+  async check(_model, jobId) {
+    const p = await call<Prediction>(`/predictions/${encodeURIComponent(jobId)}`);
+    if (p.status === "succeeded") return { state: "done" };
+    if (p.status === "failed" || p.status === "canceled") return { state: "failed", error: p.error ? `Replicate: ${p.error}` : `Replicate ${p.status} the job` };
+    return { state: "pending" };
+  },
+
+  async result(_model, jobId): Promise<ProviderResult> {
+    const p = await call<Prediction>(`/predictions/${encodeURIComponent(jobId)}`);
+    const urls = Array.isArray(p.output) ? p.output : p.output ? [p.output] : [];
+    if (!urls.length) throw new Error("Replicate returned no images");
+    return { outputs: urls.map((url) => ({ url, contentType: "image/png" })) };
+  },
+};

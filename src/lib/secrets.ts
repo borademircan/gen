@@ -23,6 +23,10 @@ export const SECRET_DEFS = {
     label: "ElevenLabs API key",
     help: "Voices straight from your ElevenLabs account, including voices you clone there. From elevenlabs.io → Developers → API keys.",
   },
+  REPLICATE_API_TOKEN: {
+    label: "Replicate API token",
+    help: "FLUX with a character's LoRA and no safety filter. From replicate.com → Account settings → API tokens.",
+  },
   SMTP_URL: {
     label: "Email (SMTP URL)",
     help: "Sends sign-in links. Format: smtps://<user>:<your password>@<smtp host>:465",
