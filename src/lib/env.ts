@@ -16,6 +16,7 @@ const schema = z.object({
   // These can also be saved (encrypted) on the Keys page, which takes precedence.
   FAL_KEY: z.string().optional(),
   REPLICATE_API_TOKEN: z.string().optional(),
+  CIVITAI_API_TOKEN: z.string().optional(),
   BYTEPLUS_API_KEY: z.string().optional(),
   BYTEPLUS_BASE_URL: z.string().url().default("https://ark.ap-southeast.bytepluses.com/api/v3"),
   ELEVENLABS_API_KEY: z.string().optional(),

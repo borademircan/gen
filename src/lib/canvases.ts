@@ -179,9 +179,9 @@ export async function resultViews(results: Record<string, string>): Promise<Reco
 
 // ---------- Boards built by the assistant ----------
 
-const agentNode = z.object({ id: z.string().min(1).max(64), type: z.enum(["text", "image-asset", "character", "image", "video", "talk", "read"]), data: z.record(z.string(), z.unknown()) });
+const agentNode = z.object({ id: z.string().min(1).max(64), type: z.enum(["text", "image-asset", "character", "lora", "image", "video", "talk", "read"]), data: z.record(z.string(), z.unknown()) });
 const agentEdge = z.object({ source: z.string(), sourceHandle: z.string().nullish(), target: z.string(), targetHandle: z.string() });
-const OUTPUT_HANDLE: Record<string, string> = { text: "text", "image-asset": "image", character: "character", image: "image", video: "video", talk: "video", read: "text" };
+const OUTPUT_HANDLE: Record<string, string> = { text: "text", "image-asset": "image", character: "character", lora: "lora", image: "image", video: "video", talk: "video", read: "text" };
 
 /**
  * A new board from nodes and connections (no positions needed: nodes are laid out left to

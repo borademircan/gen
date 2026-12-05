@@ -8,6 +8,8 @@ import { getAvatar, listAvatars } from "@/lib/avatars";
 import { quoteDryRun, type QuotePart } from "@/lib/budget";
 import { createBoardFromNodes, getCanvas, listCanvases, quoteCanvas, resultViews, runCanvas, type SavedGraph } from "@/lib/canvases";
 import { listCharacters } from "@/lib/characters";
+import { lookupLoraLink, searchLoras, type LoraHit } from "@/lib/loras";
+import { refreshSecrets } from "@/lib/secrets";
 import { runClaude } from "@/lib/claude-cli";
 import {
   createImageGeneration,
@@ -63,7 +65,8 @@ Boards (the Canvas): a board is a pipeline of connected nodes. Look at them with
   - text: { text }. Output "text"; connect to a prompt or script input.
   - image-asset: { assetId } (a library image), or { ask: true, label } to leave it for the person to pick. Output "image".
   - character: { characterId }. Output "character".
-  - image: { modelId, prompt, numImages, aspectRatio OR imageSize (whichever the model takes) }. Inputs: prompt (text, up to 8), images (image, up to 4: the model edits/combines them; needs a model that edits images), character. Output "image".
+  - lora: { url, name, triggerWords, scale } from search_loras (scale 0.4–1.2, default 0.8; lower keeps a character's face). A style or concept LoRA from Civitai / Hugging Face. Output "lora"; connect to an image node's loras input.
+  - image: { modelId, prompt, numImages, aspectRatio OR imageSize (whichever the model takes) }. Inputs: prompt (text, up to 8), images (image, up to 4: the model edits/combines them; needs a model that edits images), character, loras (lora, up to 4; only models with takesLoras (the "FLUX + character LoRA" ones, which also work with no character): fal stacks up to 4 LoRAs in all, the Replicate one 2, a character's own LoRA counted). Output "image".
   - video: { modelId, prompt, duration, resolution, ratio, generateAudio }. Inputs: prompt, start (image: first frame), character. Output "video".
   - talk: { talkModelId, script, voiceModelId, voice }. Inputs: script (text), face (image). Output "video".
   - read: { prompt } (what to write from the image, e.g. "Describe the outfit in one sentence" or "Write a video prompt for this scene"). Claude reads the connected image and writes it, on the person's Claude plan: no charge, no model to pick. Inputs: image (image, exactly 1), prompt (text, up to 8). Output "text"; connect it to an image or video prompt, or another read's prompt. Not to a talk script unless the read has already run (a clip is priced by its script). Not to the prompt of a video that also has a character connected.
@@ -87,6 +90,15 @@ const TOOLS = {
     },
   },
   get_generation: { description: "Gets one generation: its status, settings, cost and output assets.", shape: { id } },
+  search_loras: {
+    description:
+      "Searches Civitai or Hugging Face for FLUX.1 dev LoRAs (styles, looks, concepts), most downloaded first, or looks up a pasted link. Returns url, name and triggerWords for a lora node. Adult ones are included and marked nsfw.",
+    shape: {
+      source: z.enum(["civitai", "huggingface"]).optional(),
+      query: z.string().max(100).optional().describe("Words to search for"),
+      url: z.string().optional().describe("A Civitai / Hugging Face model link the person gave, instead of a search"),
+    },
+  },
   quote_image: {
     description:
       "Prices an image job without starting it. Models take either aspectRatio (e.g. Nano Banana) or imageSize (FLUX); see list_models. Returns a quote_id for run_quote.",
@@ -142,10 +154,10 @@ const TOOLS = {
     shape: {
       name: z.string().max(80),
       nodes: z
-        .array(z.object({ id: z.string().describe("Short id, e.g. img1"), type: z.enum(["text", "image-asset", "character", "image", "video", "talk", "read"]), data: z.record(z.string(), z.unknown()) }))
+        .array(z.object({ id: z.string().describe("Short id, e.g. img1"), type: z.enum(["text", "image-asset", "character", "lora", "image", "video", "talk", "read"]), data: z.record(z.string(), z.unknown()) }))
         .min(1)
         .max(40),
-      edges: z.array(z.object({ source: z.string(), target: z.string(), targetHandle: z.string().describe("The target's input: prompt, images, character, start, script, face or image (read)") })).max(120),
+      edges: z.array(z.object({ source: z.string(), target: z.string(), targetHandle: z.string().describe("The target's input: prompt, images, character, loras, start, script, face or image (read)") })).max(120),
     },
   },
   quote_board: {
@@ -181,6 +193,7 @@ function summarizeModel(m: Awaited<ReturnType<typeof listModels>>[number]) {
       supportsAudio: c.supportsAudio,
       supportsStartImage: c.supportsStartImage,
       takesCharacter: c.supportsReferences || c.supportsLora || undefined,
+      takesLoras: c.supportsLora,
       editsImages: c.supportsReferences,
       requiresLora: c.requiresLora,
       rejectsFaces: c.rejectsFaces,
@@ -380,6 +393,13 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
             assets: g.assets.map((a) => ({ assetId: a.id, type: a.type, contentType: a.contentType, width: a.width, height: a.height })),
           })),
         );
+      }
+      case "search_loras": {
+        await refreshSecrets();
+        const slim = (h: LoraHit) => ({ name: h.name, url: h.url, triggerWords: h.triggerWords, page: h.pageUrl, downloads: h.downloads, nsfw: h.nsfw || undefined });
+        if (typeof input.url === "string" && input.url) return json(slim(await lookupLoraLink(input.url)));
+        const page = await searchLoras(input.source === "huggingface" ? "huggingface" : "civitai", String(input.query ?? ""), null, 10);
+        return json(page.items.map(slim));
       }
       case "get_generation": {
         const g = await getGenerationView(String(input.id ?? ""));

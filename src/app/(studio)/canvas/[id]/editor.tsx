@@ -30,7 +30,7 @@ import { defaultData, NODE_LABELS, type CanvasModels, type CharacterOpt, type No
 type Saved = { nodes: Node<NodeData>[]; edges: Edge[]; viewport?: { x: number; y: number; zoom: number } };
 type Scope = { mode: "all" } | { mode: RunMode; nodeId: string };
 type Quote = { parts: QuotePart[]; reusedNodeIds: string[]; totalMicros: number };
-const PALETTE: NodeType[] = ["text", "image-asset", "character", "image", "read", "video", "talk"];
+const PALETTE: NodeType[] = ["text", "image-asset", "character", "lora", "image", "read", "video", "talk"];
 const TERMINAL = new Set(["succeeded", "failed"]);
 const DRAG_TYPE = "application/gen-node";
 

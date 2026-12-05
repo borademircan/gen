@@ -11,7 +11,8 @@ import { enqueuePoll, QUEUE_NAME, redisConnection, type PollJob, type SubmitJob 
 import { zipSync } from "fflate";
 import { loadAllPhotos, loadReferenceImages } from "@/lib/characters";
 import { uploadToFal } from "@/lib/providers/fal";
-import { refreshSecrets } from "@/lib/secrets";
+import { needsRehost } from "@/lib/loras";
+import { refreshSecrets, secret } from "@/lib/secrets";
 import { audioDurationSeconds } from "@/lib/audio";
 import type { ImageInputs, StartImage, TalkInputs, TrainingInputs, TtsInputs, VideoInputs } from "@/lib/providers/types";
 import { deleteObject, extForContentType, putObject, readObject } from "@/lib/storage";
@@ -141,6 +142,51 @@ async function ensureLoraUrl(gen: Generation) {
   console.info(`[worker] ${gen.id} re-uploaded LoRA for character ${c.id}`);
 }
 
+const MAX_LORA_BYTES = 1536 * 1024 * 1024; // FLUX LoRAs are usually 20–600 MB
+const LORA_CACHE_DAYS = 30;
+let loraCache: ReturnType<typeof redisConnection> | undefined;
+
+/** fal re-host of a Civitai LoRA: reused while the link still answers, else downloaded again. */
+async function rehostedLora(url: string): Promise<string> {
+  loraCache ??= redisConnection();
+  const key = `lora:fal:${createHash("sha1").update(url).digest("hex")}`;
+  const cached = await loraCache.get(key);
+  if (cached) {
+    const ok = await fetch(cached, { method: "HEAD", signal: AbortSignal.timeout(15_000) })
+      .then((r) => r.ok)
+      .catch(() => false);
+    if (ok) return cached;
+  }
+  const token = secret("CIVITAI_API_TOKEN");
+  const res = await fetch(url, { headers: token ? { authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(10 * 60_000) });
+  const type = res.headers.get("content-type") ?? "";
+  if (res.status === 401 || res.status === 403 || type.includes("text/html")) {
+    throw new Error(
+      token ? "Civitai refused the download (the LoRA may be removed or limited to some accounts)" : "Civitai needs an account to download this LoRA. Add a Civitai API key on the Keys page.",
+    );
+  }
+  if (!res.ok) throw new Error(`Civitai download failed: HTTP ${res.status}`);
+  if (Number(res.headers.get("content-length") ?? 0) > MAX_LORA_BYTES) throw new Error("That LoRA file is too large (over 1.5 GB)");
+  const data = Buffer.from(await res.arrayBuffer());
+  if (data.length > MAX_LORA_BYTES) throw new Error("That LoRA file is too large (over 1.5 GB)");
+  const name = `civitai-${new URL(url).pathname.split("/").pop() ?? "lora"}.safetensors`;
+  const hosted = await uploadToFal({ data, contentType: "application/octet-stream" }, name);
+  await loraCache.set(key, hosted, "EX", LORA_CACHE_DAYS * 86_400);
+  console.info(`[worker] re-hosted Civitai LoRA ${url} (${Math.round(data.length / 1048576)} MB)`);
+  return hosted;
+}
+
+/**
+ * Inputs as sent to the provider: Civitai LoRA links swapped for fal-hosted copies. The stored
+ * inputs keep the Civitai link, so a re-run works after the fal copy expires.
+ */
+async function withHostedLoras(inputs: Generation["inputs"]): Promise<Generation["inputs"]> {
+  const extras = (inputs as ImageInputs).extraLoras;
+  if (!extras?.some((l) => needsRehost(l.url))) return inputs;
+  const resolved = await Promise.all(extras.map(async (l) => (needsRehost(l.url) ? { ...l, url: await rehostedLora(l.url) } : l)));
+  return { ...inputs, extraLoras: resolved };
+}
+
 /** Stores trained weights and switches the character to use them. */
 async function finalizeTraining(gen: Generation, model: Model, res: ProviderResult) {
   const t = gen.inputs as TrainingInputs;
@@ -196,7 +242,8 @@ async function handleSubmit(job: Job<SubmitJob>) {
     await markFailed(gen.id, `No ${provider.name} API key is set. An owner can add one on the Keys page.`);
     return;
   }
-  const { jobId } = await provider.submit(model, gen.inputs, {
+  const inputs = model.kind === "image" ? await withHostedLoras(gen.inputs) : gen.inputs;
+  const { jobId } = await provider.submit(model, inputs, {
     webhookUrl: webhookUrlFor(model.provider),
     endUserId: createHash("sha256").update(gen.userId).digest("hex"),
     startImage: await loadStartImage(gen),

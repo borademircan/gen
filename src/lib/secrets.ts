@@ -27,6 +27,10 @@ export const SECRET_DEFS = {
     label: "Replicate API token",
     help: "FLUX with a character's LoRA and no safety filter. From replicate.com → Account settings → API tokens.",
   },
+  CIVITAI_API_TOKEN: {
+    label: "Civitai API key",
+    help: "Optional. Lets the LoRA node download Civitai LoRAs that need a signed-in account. From civitai.com → Account settings → API keys.",
+  },
   SMTP_URL: {
     label: "Email (SMTP URL)",
     help: "Sends sign-in links. Format: smtps://<user>:<your password>@<smtp host>:465",

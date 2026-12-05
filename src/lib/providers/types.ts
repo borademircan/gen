@@ -21,7 +21,12 @@ export type ImageInputs = {
   loraSubject?: string | null;
   /** How strongly the LoRA is applied (likeness strength); 1 when unset. */
   loraScale?: number | null;
+  /** LoRAs from Civitai / Hugging Face (canvas LoRA nodes), applied on top of the character's. */
+  extraLoras?: ExtraLora[] | null;
 };
+
+/** A LoRA added from elsewhere: its weights link, strength, and the words that switch it on. */
+export type ExtraLora = { url: string; scale: number; name?: string | null; triggerWords?: string | null };
 
 /** Text-to-speech. */
 export type TtsInputs = {
@@ -55,18 +60,24 @@ export type TrainingInputs = {
 /** Likeness strength for trained LoRAs: the range accepted, and the choices the UI offers. */
 export const LORA_SCALE = { min: 0.5, max: 1.5 } as const;
 export const LORA_SCALE_CHOICES = [0.8, 0.9, 1, 1.1, 1.2, 1.3] as const;
+/** Strength for added (style) LoRAs: usually below 1, so they don't swamp the character. */
+export const EXTRA_LORA_SCALE = { min: 0, max: 2 } as const;
+export const EXTRA_LORA_SCALE_CHOICES = [0.4, 0.6, 0.7, 0.8, 0.9, 1, 1.2] as const;
 
 /** The prompt actually sent when a character is used. */
 export function promptWithCharacter(i: ImageInputs): string {
-  if (!i.characterId) return i.prompt;
+  // Added LoRAs only work when their trigger words are in the prompt; they go right after the person.
+  const extra = (i.extraLoras ?? []).map((l) => l.triggerWords?.trim()).filter(Boolean).join(", ");
+  const prompt = extra ? `${extra}, ${i.prompt}` : i.prompt;
+  if (!i.characterId) return prompt;
   if (i.loraUrl && i.triggerWord) {
     // The LoRA learned the person under the trigger word, so the prompt must contain it. Naming
     // what they are ("photo of <trigger> woman") ties the word to a person, which holds the face better.
     const lead = i.loraSubject ? `photo of ${i.triggerWord} ${i.loraSubject}` : i.triggerWord;
-    return `${lead}, ${i.prompt}${i.characterNote ? ` (${i.characterNote})` : ""}`;
+    return `${lead}, ${prompt}${i.characterNote ? ` (${i.characterNote})` : ""}`;
   }
   const note = i.characterNote ? ` (${i.characterNote})` : "";
-  return `${i.prompt}\n\nThe main person is the same person shown in the reference images${note}. Keep their face and identity the same.`;
+  return `${prompt}\n\nThe main person is the same person shown in the reference images${note}. Keep their face and identity the same.`;
 }
 
 export type VideoInputs = {

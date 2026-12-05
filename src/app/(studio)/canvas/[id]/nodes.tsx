@@ -6,7 +6,8 @@ import { createContext, useContext, useRef, useState } from "react";
 import { INPUTS, OUTPUT, type NodeType, type PortType } from "@/lib/graph-ports";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { formatUsd, IMAGE_ASPECT_LABELS, IMAGE_SIZE_LABELS, type ImageSize } from "@/lib/pricing";
-import { LORA_SCALE_CHOICES } from "@/lib/providers/types";
+import type { LoraHit, LoraSource } from "@/lib/loras";
+import { EXTRA_LORA_SCALE_CHOICES, LORA_SCALE_CHOICES } from "@/lib/providers/types";
 import { durationOptions, imageSettings, NODE_LABELS, videoSettings, type CanvasModels, type CharacterOpt, type NodeData } from "./types";
 
 // ---------- Shared state for every node ----------
@@ -34,6 +35,7 @@ export const PORT_COLORS: Record<PortType, string> = {
   image: "#38bdf8",
   video: "#a78bfa",
   character: "#34d399",
+  lora: "#f472b6",
 };
 
 const field = "nodrag w-full rounded-md border border-white/15 bg-black/40 px-2 py-1 text-xs text-white";
@@ -273,6 +275,177 @@ export function CharacterNode({ id, data }: P) {
   );
 }
 
+/** Picks a LoRA: search Civitai or Hugging Face, or paste a link. Feeds an Image model node. */
+export function LoraNode({ id, data }: P) {
+  const { update } = useCanvas();
+  const [picking, setPicking] = useState(!data.url);
+  const [source, setSource] = useState<LoraSource>(data.source === "huggingface" ? "huggingface" : "civitai");
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<LoraHit[] | null>(null);
+  const [next, setNext] = useState<string | null>(null);
+  const [link, setLink] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function call(params: Record<string, string>) {
+    setLoading(true);
+    setError(null);
+    const res = await fetch(`/api/loras?${new URLSearchParams(params)}`);
+    const body = (await res.json().catch(() => ({}))) as { items?: LoraHit[]; next?: string | null; item?: LoraHit; error?: string };
+    setLoading(false);
+    if (!res.ok) {
+      setError(body.error ?? "Search failed");
+      return null;
+    }
+    return body;
+  }
+
+  async function search(more = false, src = source) {
+    const body = await call({ source: src, q, ...(more && next ? { cursor: next } : {}) });
+    if (!body) return;
+    setHits((h) => (more && h ? [...h, ...(body.items ?? [])] : (body.items ?? [])));
+    setNext(body.next ?? null);
+  }
+
+  function choose(h: LoraHit) {
+    update(id, { url: h.url, name: h.name, triggerWords: h.triggerWords, source: h.source, pageUrl: h.pageUrl, preview: h.preview });
+    setPicking(false);
+  }
+
+  async function addLink() {
+    const body = await call({ url: link });
+    if (body?.item) {
+      choose(body.item);
+      setLink("");
+    }
+  }
+
+  const tab = (src: LoraSource, label: string) => (
+    <button
+      type="button"
+      onClick={() => (setSource(src), setHits(null), setNext(null), void search(false, src))}
+      className={`nodrag flex-1 rounded px-2 py-1 text-[10px] ${source === src ? "bg-white text-black" : "text-white/60 hover:bg-white/10"}`}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <Shell id={id} type="lora">
+      {data.url && !picking ? (
+        <div className="space-y-2">
+          <div className="flex gap-2">
+            {typeof data.preview === "string" && data.preview && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={data.preview} alt="" className="size-16 shrink-0 rounded bg-black object-cover" />
+            )}
+            <div className="min-w-0 space-y-0.5">
+              <p className="truncate text-xs font-medium" title={String(data.name ?? "")}>
+                {String(data.name || "LoRA")}
+              </p>
+              <p className="text-[10px] text-white/40">{data.source === "civitai" ? "Civitai" : data.source === "huggingface" ? "Hugging Face" : "Link"}</p>
+              <div className="flex gap-2 text-[10px]">
+                {typeof data.pageUrl === "string" && data.pageUrl && (
+                  <a href={data.pageUrl} target="_blank" rel="noreferrer" className="nodrag text-white/60 underline hover:text-white">
+                    Page
+                  </a>
+                )}
+                <button type="button" onClick={() => setPicking(true)} className="nodrag text-white/60 underline hover:text-white">
+                  Change
+                </button>
+              </div>
+            </div>
+          </div>
+          <label className="block space-y-0.5 text-[10px] text-white/50">
+            <span>Trigger words (added to the prompt)</span>
+            <textarea value={String(data.triggerWords ?? "")} onChange={(e) => update(id, { triggerWords: e.target.value })} rows={2} placeholder="None" className={area} />
+          </label>
+          <select
+            value={Number(data.scale ?? 0.8)}
+            onChange={(e) => update(id, { scale: Number(e.target.value) })}
+            className={field}
+            title="How strongly the LoRA is applied. Lower it if it changes the character's face."
+          >
+            {EXTRA_LORA_SCALE_CHOICES.map((v) => (
+              <option key={v} value={v}>
+                Strength {v.toFixed(1)}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <div className="flex gap-1 rounded-md border border-white/15 p-0.5">
+            {tab("civitai", "Civitai")}
+            {tab("huggingface", "Hugging Face")}
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void search();
+            }}
+            className="flex gap-1"
+          >
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search FLUX LoRAs, e.g. film grain" className={field} />
+            <button disabled={loading} className="nodrag rounded-md border border-white/15 px-2 text-[10px] hover:bg-white/10 disabled:opacity-40">
+              Search
+            </button>
+          </form>
+          {hits && (
+            <div className="nodrag nowheel max-h-64 space-y-1 overflow-y-auto" data-testid="lora-results">
+              {hits.map((h) => (
+                <button key={h.id} type="button" onClick={() => choose(h)} className="flex w-full gap-2 rounded p-1 text-left hover:bg-white/10">
+                  {h.preview ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={h.preview} alt="" loading="lazy" className="size-12 shrink-0 rounded bg-black object-cover" />
+                  ) : (
+                    <span className="size-12 shrink-0 rounded bg-white/5" />
+                  )}
+                  <span className="min-w-0 text-[10px]">
+                    <span className="block truncate text-xs text-white">{h.name}</span>
+                    <span className="block truncate text-white/40">
+                      {h.author ?? ""}
+                      {h.downloads != null ? ` · ${h.downloads.toLocaleString()} downloads` : ""}
+                      {h.sizeMB ? ` · ${h.sizeMB} MB` : ""}
+                    </span>
+                    {h.nsfw && <span className="text-pink-300">Adult</span>}
+                  </span>
+                </button>
+              ))}
+              {hits.length === 0 && <p className="text-[10px] text-white/40">Nothing found.</p>}
+              {next && (
+                <button type="button" onClick={() => void search(true)} disabled={loading} className="w-full rounded py-1 text-[10px] text-white/60 hover:bg-white/10 disabled:opacity-40">
+                  More
+                </button>
+              )}
+            </div>
+          )}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void addLink();
+            }}
+            className="flex gap-1"
+          >
+            <input value={link} onChange={(e) => setLink(e.target.value)} placeholder="…or paste a Civitai / Hugging Face link" className={field} />
+            <button disabled={loading || !link.trim()} className="nodrag rounded-md border border-white/15 px-2 text-[10px] hover:bg-white/10 disabled:opacity-40">
+              Use
+            </button>
+          </form>
+          {loading && <p className="text-[10px] text-white/40">Loading…</p>}
+          {Boolean(data.url) && (
+            <button type="button" onClick={() => setPicking(false)} className="nodrag text-[10px] text-white/50 underline hover:text-white">
+              Keep {String(data.name || "the current LoRA")}
+            </button>
+          )}
+        </div>
+      )}
+      {error && <p className="text-[10px] text-red-400">{error}</p>}
+      <p className="text-[10px] text-white/40">Connect to an Image model node set to a “FLUX + character LoRA” model (works without a character too).</p>
+    </Shell>
+  );
+}
+
 export function ImageNode({ id, data }: P) {
   const { models, update } = useCanvas();
   const m = models.image.find((x) => x.id === data.modelId);
@@ -415,6 +588,7 @@ export const NODE_TYPES = {
   text: TextNode,
   "image-asset": ImageAssetNode,
   character: CharacterNode,
+  lora: LoraNode,
   image: ImageNode,
   video: VideoNode,
   talk: TalkNode,

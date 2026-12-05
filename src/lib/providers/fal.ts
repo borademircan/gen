@@ -115,12 +115,17 @@ export function toFalInput(
   }
   if (f === "flux-lora") {
     const i = inputs as ImageInputs;
-    if (!i.loraUrl) throw new Error("No LoRA weights for this character");
+    // The character's own LoRA first, then any added from Civitai / Hugging Face.
+    const loras = [
+      ...(i.loraUrl ? [{ path: i.loraUrl, scale: i.loraScale ?? 1 }] : []),
+      ...(i.extraLoras ?? []).map((l) => ({ path: l.url, scale: l.scale })),
+    ];
+    if (!loras.length) throw new Error("No LoRA weights for this image");
     return {
       prompt: promptWithCharacter(i),
       image_size: i.imageSize,
       num_images: i.numImages,
-      loras: [{ path: i.loraUrl, scale: i.loraScale ?? 1 }],
+      loras,
       // Off at the owner's request: fal's checker blacks out flagged images (and still bills them).
       enable_safety_checker: false,
     };
@@ -167,14 +172,17 @@ export function toFalInput(
 }
 
 /** Uploads bytes to fal's storage and returns a URL fal's models can read. */
-export async function uploadToFal(file: StartImage): Promise<string> {
-  return uploadStartImage(file);
+export async function uploadToFal(file: StartImage, name?: string): Promise<string> {
+  return uploadStartImage(file, name);
 }
 
-async function uploadStartImage(img: StartImage): Promise<string> {
+async function uploadStartImage(img: StartImage, name?: string): Promise<string> {
   // fal's own storage gives the model a URL it can fetch, without exposing our server.
   // Wrapped so a refusal says why (e.g. an exhausted balance) instead of just "Forbidden".
-  return withFalErrors(() => fal().storage.upload(new Blob([new Uint8Array(img.data)], { type: img.contentType })));
+  // A name keeps the file's extension in the link (some loaders go by it, e.g. .safetensors).
+  const bytes = [new Uint8Array(img.data)];
+  const file = name ? new File(bytes, name, { type: img.contentType }) : new Blob(bytes, { type: img.contentType });
+  return withFalErrors(() => fal().storage.upload(file));
 }
 
 /**
@@ -212,7 +220,7 @@ export const falProvider: ModelProvider = {
 
   async submit(model, inputs, { webhookUrl, startImage, referenceImages, trainingArchive, audio }) {
     const startUrl = startImage ? await uploadStartImage(startImage) : undefined;
-    const refUrls = referenceImages ? await Promise.all(referenceImages.map(uploadStartImage)) : undefined;
+    const refUrls = referenceImages ? await Promise.all(referenceImages.map((img) => uploadStartImage(img))) : undefined;
     const archiveUrl = trainingArchive ? await uploadStartImage(trainingArchive) : undefined;
     const audioUrl = audio ? await uploadStartImage(audio) : undefined;
     const res = await withFalErrors(() =>

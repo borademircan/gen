@@ -11,6 +11,7 @@ export const NODE_LABELS: Record<NodeType, string> = {
   text: "Text",
   "image-asset": "Image (library)",
   character: "Character",
+  lora: "LoRA",
   image: "Image model",
   video: "Video model",
   talk: "Talking clip",
@@ -62,6 +63,8 @@ export function defaultData(type: NodeType, models: CanvasModels): NodeData {
       return { assetId: "" };
     case "character":
       return { characterId: "" };
+    case "lora":
+      return { url: "", name: "", triggerWords: "", scale: 0.8 };
     case "image": {
       const m = pick(models.image);
       return { modelId: m?.id ?? "", prompt: "", numImages: 1, ...imageSettings(m) };

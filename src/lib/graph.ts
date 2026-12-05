@@ -13,6 +13,7 @@ import {
   type PendingOutput,
 } from "@/lib/generations";
 import { INPUTS, OUTPUT, outputIndex } from "@/lib/graph-ports";
+import type { ExtraLora } from "@/lib/providers/types";
 import { enqueueReady } from "@/lib/waits";
 
 // Node graphs (the canvas, Phase 6): a board is a JSON graph of nodes and edges. Running it
@@ -29,6 +30,20 @@ const NODE_DEFS = z.discriminatedUnion("type", [
   z.object({ id: nodeId, type: z.literal("text"), data: z.object({ text: z.string().max(2000) }) }),
   z.object({ id: nodeId, type: z.literal("image-asset"), data: z.object({ assetId: z.string().uuid() }) }),
   z.object({ id: nodeId, type: z.literal("character"), data: z.object({ characterId: z.string().uuid() }) }),
+  /** A LoRA from Civitai / Hugging Face (or a .safetensors link), fed into an Image model node. */
+  z.object({
+    id: nodeId,
+    type: z.literal("lora"),
+    data: z.object({
+      url: z.string().max(2000),
+      name: z.string().max(200).default(""),
+      triggerWords: z.string().max(500).default(""),
+      scale: z.number().default(0.8),
+      source: z.string().max(20).nullish(),
+      pageUrl: z.string().max(2000).nullish(),
+      preview: z.string().max(2000).nullish(),
+    }),
+  }),
   z.object({
     id: nodeId,
     type: z.literal("image"),
@@ -131,6 +146,7 @@ type Value =
   | { kind: "text"; text: string }
   | { kind: "character"; characterId: string }
   | { kind: "asset"; assetId: string }
+  | { kind: "lora"; lora: ExtraLora }
   | { kind: "job"; generationId: string; hash: string };
 
 export type NodeResult = { nodeId: string; generationId: string | null; reused: boolean };
@@ -178,6 +194,7 @@ export async function runGraph(
   const fingerprint = (e: GraphEdge, v: Value) => {
     const upstream = hashes.get(e.source);
     if (upstream) return `node:${upstream}:${outputIndex(e.sourceHandle)}`;
+    if (v.kind === "lora") return `lora:${v.lora.url}:${v.lora.scale}:${v.lora.triggerWords ?? ""}`;
     return v.kind === "asset" ? `asset:${v.assetId}` : v.kind === "text" ? `text:${v.text}` : v.kind === "character" ? `char:${v.characterId}` : `job:${v.generationId}`;
   };
 
@@ -193,6 +210,12 @@ export async function runGraph(
       }
       if (node.type === "character") {
         out.set(node.id, [{ kind: "character", characterId: node.data.characterId }]);
+        continue;
+      }
+      if (node.type === "lora") {
+        if (!node.data.url) throw new InputError(`Node "${node.id}": pick a LoRA`);
+        const { url, scale, name, triggerWords } = node.data;
+        out.set(node.id, [{ kind: "lora", lora: { url, scale, name: name || null, triggerWords: triggerWords || null } }]);
         continue;
       }
 
@@ -266,6 +289,7 @@ export async function runGraph(
               imageSize: node.data.imageSize,
               loraScale: node.data.loraScale,
               characterId,
+              extraLoras: (inputs.loras ?? []).flatMap(({ value }) => (value.kind === "lora" ? [value.lora] : [])),
               inputImageAssetIds: known.length ? known : undefined,
             },
             { enqueue: false, meta, pendingImages: pending, pendingPrompt: pendingTexts("prompt") },

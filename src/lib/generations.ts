@@ -8,7 +8,8 @@ import { characterSnapshot, getCharacter } from "@/lib/characters";
 import { refreshSecrets } from "@/lib/secrets";
 import { estimateImageMicros, estimateVideoMicros, IMAGE_SIZES, MICROS, type ImageSize } from "@/lib/pricing";
 import { getProvider } from "@/lib/providers";
-import { LORA_SCALE } from "@/lib/providers/types";
+import { checkLoraUrl } from "@/lib/loras";
+import { EXTRA_LORA_SCALE, LORA_SCALE } from "@/lib/providers/types";
 import { withLiveVoices } from "@/lib/providers/elevenlabs";
 import { enqueueSubmit } from "@/lib/queue";
 import { publicUrl } from "@/lib/storage";
@@ -81,6 +82,18 @@ const imageInput = z.object({
   inputImageAssetIds: z.array(z.string().uuid()).max(4).nullish(),
   /** Likeness strength for a trained LoRA (1 = as trained). */
   loraScale: z.number().min(LORA_SCALE.min, `Likeness strength must be at least ${LORA_SCALE.min}`).max(LORA_SCALE.max, `Likeness strength must be at most ${LORA_SCALE.max}`).nullish(),
+  /** LoRAs from Civitai / Hugging Face (canvas LoRA nodes). */
+  extraLoras: z
+    .array(
+      z.object({
+        url: z.string().max(2000).refine((u) => !checkLoraUrl(u), "A LoRA link must be an https:// Civitai, Hugging Face or .safetensors link"),
+        scale: z.number().min(EXTRA_LORA_SCALE.min, `LoRA strength must be at least ${EXTRA_LORA_SCALE.min}`).max(EXTRA_LORA_SCALE.max, `LoRA strength must be at most ${EXTRA_LORA_SCALE.max}`),
+        name: z.string().max(200).nullish(),
+        triggerWords: z.string().max(500).nullish(),
+      }),
+    )
+    .max(4, "Use at most 4 LoRAs")
+    .nullish(),
 });
 
 /** Extra fields stored on a generation (e.g. which app run or canvas node made it). */
@@ -129,7 +142,17 @@ export async function createImageGeneration(
   }
   // "auto" (keep the input's shape) is only valid on edit endpoints, i.e. with input images.
   const autoAspect = aspectRatio === "auto" && imageCount > 0;
-  if (caps.requiresLora && !characterId) throw new InputError(`${model.name} needs a character with a trained LoRA`);
+  const extraLoras = parsed.data.extraLoras ?? [];
+  if (extraLoras.length) {
+    if (!caps.supportsLora) throw new InputError(`${model.name} can't use LoRAs. Pick a "FLUX + character LoRA" model.`);
+    // fal's FLUX LoRA endpoint stacks several; Replicate's takes two in all (main + extra).
+    const max = model.provider === "replicate" ? 2 : 4;
+    const total = extraLoras.length + (characterId ? 1 : 0);
+    if (total > max) throw new InputError(`${model.name} takes at most ${max} LoRAs in all${characterId ? ", the character's included" : ""}`);
+  }
+  if (caps.requiresLora && !characterId && !extraLoras.length) {
+    throw new InputError(`${model.name} needs a character with a trained LoRA, or a LoRA node`);
+  }
   if (characterId && !caps.supportsReferences && !caps.supportsLora) {
     throw new InputError(`${model.name} can't use a character. Pick a model that takes reference photos (Nano Banana).`);
   }
@@ -159,7 +182,13 @@ export async function createImageGeneration(
   if (numImages > (caps.maxImages ?? 4)) throw new InputError(`This model makes at most ${caps.maxImages} images at once`);
   // Pending images get placeholder slots after the known ones, filled in as their jobs finish.
   const imageSlots = [...inputImageAssetIds, ...pending.map(() => null)];
-  inputs = { ...inputs, ...character, ...(imageCount ? { inputImageAssetIds: imageSlots } : {}), ...opts.meta };
+  inputs = {
+    ...inputs,
+    ...character,
+    ...(extraLoras.length ? { extraLoras } : {}),
+    ...(imageCount ? { inputImageAssetIds: imageSlots } : {}),
+    ...opts.meta,
+  };
 
   const gen = await reserveAndCreateGeneration({
     userId: user.id,

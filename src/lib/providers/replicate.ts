@@ -47,14 +47,18 @@ const SIZES: Record<ImageSize, { aspect_ratio: string; megapixels: "1" | "0.25" 
 };
 
 export function toReplicateInput(i: ImageInputs) {
-  if (!i.loraUrl) throw new Error("No LoRA weights for this character");
+  // Two LoRA slots: the character's (or the first added one) and one extra.
+  const loras = [...(i.loraUrl ? [{ url: i.loraUrl, scale: i.loraScale ?? 1 }] : []), ...(i.extraLoras ?? [])];
+  if (!loras.length) throw new Error("No LoRA weights for this image");
+  if (loras.length > 2) throw new Error("Replicate's FLUX LoRA model takes at most 2 LoRAs");
   const size = SIZES[(i.imageSize ?? "square_hd") as ImageSize] ?? SIZES.square_hd;
   return {
     prompt: promptWithCharacter(i),
     ...size,
     num_outputs: i.numImages,
-    lora_weights: i.loraUrl,
-    lora_scale: i.loraScale ?? 1,
+    lora_weights: loras[0].url,
+    lora_scale: loras[0].scale,
+    ...(loras[1] ? { extra_lora: loras[1].url, extra_lora_scale: loras[1].scale } : {}),
     num_inference_steps: 28,
     go_fast: false, // go_fast quantizes the model and multiplies lora_scale by 1.5
     output_format: "png",
