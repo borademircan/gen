@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { listTemplates } from "@/lib/apps";
 import { listCanvases } from "@/lib/canvases";
+import { DeleteBoardButton } from "./delete-board-button";
 import { NewBoardButton } from "./new-board-button";
 
 export default async function CanvasListPage() {
@@ -24,13 +25,14 @@ export default async function CanvasListPage() {
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {boards.map((b) => (
-            <li key={b.id}>
-              <Link href={`/canvas/${b.id}`} className="block space-y-1 rounded-xl border border-white/10 bg-white/5 p-4 hover:border-white/30">
+            <li key={b.id} className="space-y-3 rounded-xl border border-white/10 bg-white/5 p-4 hover:border-white/30">
+              <Link href={`/canvas/${b.id}`} className="block space-y-1">
                 <p className="font-medium">{b.name}</p>
                 <p className="text-xs text-white/40">
                   {b.graph.nodes.length} node{b.graph.nodes.length === 1 ? "" : "s"} · edited {b.updatedAt.toLocaleString()}
                 </p>
               </Link>
+              <DeleteBoardButton id={b.id} name={b.name} className="!px-2 !py-1 !text-xs" />
             </li>
           ))}
         </ul>

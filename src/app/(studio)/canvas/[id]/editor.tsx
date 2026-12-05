@@ -23,6 +23,7 @@ import type { QuotePart } from "@/lib/budget";
 import { INPUTS, OUTPUT, type NodeType } from "@/lib/graph-ports";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
+import { DeleteBoardButton } from "../delete-board-button";
 import { EDGE_TYPES } from "./edges";
 import { CanvasContext, NODE_TYPES, PORT_COLORS, type RunMode } from "./nodes";
 import { defaultData, NODE_LABELS, type CanvasModels, type CharacterOpt, type NodeData } from "./types";
@@ -242,6 +243,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
             {saveState === "saving" ? "Saving…" : saveState === "error" ? "Not saved" : "Saved"}
             {running ? ` · ${running} running` : ""}
           </span>
+          <DeleteBoardButton id={id} name={name} leave />
           <button
             onClick={() => setAppDialog({ name, description: "", busy: false, error: null, slug: null })}
             disabled={nodes.length === 0}
