@@ -11,7 +11,7 @@ import { enqueuePoll, QUEUE_NAME, redisConnection, type PollJob, type SubmitJob 
 import { zipSync } from "fflate";
 import { loadAllPhotos, loadReferenceImages } from "@/lib/characters";
 import { uploadToFal } from "@/lib/providers/fal";
-import { needsRehost } from "@/lib/loras";
+import { needsRehost, singleLayoutLora } from "@/lib/loras";
 import { refreshSecrets, secret } from "@/lib/secrets";
 import { audioDurationSeconds } from "@/lib/audio";
 import type { ImageInputs, StartImage, TalkInputs, TrainingInputs, TtsInputs, VideoInputs } from "@/lib/providers/types";
@@ -149,7 +149,8 @@ let loraCache: ReturnType<typeof redisConnection> | undefined;
 /** fal re-host of a Civitai LoRA: reused while the link still answers, else downloaded again. */
 async function rehostedLora(url: string): Promise<string> {
   loraCache ??= redisConnection();
-  const key = `lora:fal:${createHash("sha1").update(url).digest("hex")}`;
+  // v2: copies are cleaned to one key layout first (see singleLayoutLora), so older raw copies aren't reused.
+  const key = `lora:fal:v2:${createHash("sha1").update(url).digest("hex")}`;
   const cached = await loraCache.get(key);
   if (cached) {
     const ok = await fetch(cached, { method: "HEAD", signal: AbortSignal.timeout(15_000) })
@@ -167,8 +168,10 @@ async function rehostedLora(url: string): Promise<string> {
   }
   if (!res.ok) throw new Error(`Civitai download failed: HTTP ${res.status}`);
   if (Number(res.headers.get("content-length") ?? 0) > MAX_LORA_BYTES) throw new Error("That LoRA file is too large (over 1.5 GB)");
-  const data = Buffer.from(await res.arrayBuffer());
-  if (data.length > MAX_LORA_BYTES) throw new Error("That LoRA file is too large (over 1.5 GB)");
+  const raw = Buffer.from(await res.arrayBuffer());
+  if (raw.length > MAX_LORA_BYTES) throw new Error("That LoRA file is too large (over 1.5 GB)");
+  const { data, kept, dropped } = singleLayoutLora(raw);
+  if (kept) console.info(`[worker] ${url} mixed several LoRA layouts: kept ${kept}, dropped ${dropped.join(", ")} (${Math.round(raw.length / 1048576)} → ${Math.round(data.length / 1048576)} MB)`);
   const name = `civitai-${new URL(url).pathname.split("/").pop() ?? "lora"}.safetensors`;
   const hosted = await uploadToFal({ data, contentType: "application/octet-stream" }, name);
   await loraCache.set(key, hosted, "EX", LORA_CACHE_DAYS * 86_400);

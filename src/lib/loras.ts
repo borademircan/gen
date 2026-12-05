@@ -231,6 +231,60 @@ export async function lookupLoraLink(raw: string): Promise<LoraHit> {
   throw new InputError("Paste a Civitai or Hugging Face model link, or a link to a .safetensors file");
 }
 
+// ---------- Mixed files ----------
+
+/** Key layouts LoRA files come in; a loader expects one per file. */
+function layoutOf(key: string): string {
+  if (key.startsWith("transformer.") || key.startsWith("text_encoder.")) return "diffusers";
+  if (key.startsWith("lora_unet_") || key.startsWith("lora_te")) return "kohya";
+  if (key.startsWith("diffusion_model.")) return "comfy";
+  if (key.startsWith("base_model.model.")) return "peft";
+  return "other";
+}
+
+/**
+ * Some Civitai files pack several LoRAs, each saved in a different key layout, into one
+ * .safetensors. Replicate refuses those ("Incompatible keys detected"). This keeps only the
+ * layout holding the most weights (a whole LoRA in itself) and drops the rest. Files in one
+ * layout come back unchanged.
+ */
+export function singleLayoutLora(file: Buffer): { data: Buffer; kept: string | null; dropped: string[] } {
+  const unchanged = { data: file, kept: null, dropped: [] };
+  if (file.length < 8) return unchanged;
+  const n = Number(file.readBigUInt64LE(0));
+  if (n <= 0 || 8 + n > file.length) return unchanged;
+  let header: Record<string, { dtype: string; shape: number[]; data_offsets: [number, number] }>;
+  try {
+    header = JSON.parse(file.subarray(8, 8 + n).toString("utf8"));
+  } catch {
+    return unchanged;
+  }
+  const { __metadata__: meta, ...tensors } = header as Record<string, unknown> as typeof header & { __metadata__?: unknown };
+  const bytes = new Map<string, number>();
+  for (const [k, t] of Object.entries(tensors)) bytes.set(layoutOf(k), (bytes.get(layoutOf(k)) ?? 0) + t.data_offsets[1] - t.data_offsets[0]);
+  const layouts = [...bytes.keys()].filter((l) => l !== "other");
+  if (layouts.length < 2) return unchanged;
+  const kept = layouts.sort((a, b) => bytes.get(b)! - bytes.get(a)!)[0];
+
+  const base = 8 + n;
+  const out: Record<string, unknown> = meta ? { __metadata__: meta } : {};
+  const parts: Buffer[] = [];
+  let offset = 0;
+  for (const [k, t] of Object.entries(tensors)) {
+    if (layoutOf(k) !== kept) continue;
+    const [s, e] = t.data_offsets;
+    parts.push(file.subarray(base + s, base + e));
+    out[k] = { dtype: t.dtype, shape: t.shape, data_offsets: [offset, offset + e - s] };
+    offset += e - s;
+  }
+  // The header is padded with spaces to a multiple of 8 bytes, as safetensors writers do.
+  let json = JSON.stringify(out);
+  json += " ".repeat((8 - (Buffer.byteLength(json) % 8)) % 8);
+  const len = Buffer.alloc(8);
+  len.writeBigUInt64LE(BigInt(Buffer.byteLength(json)));
+  return { data: Buffer.concat([len, Buffer.from(json, "utf8"), ...parts]), kept, dropped: layouts.filter((l) => l !== kept) };
+}
+
 /** Civitai's download links need an account token and answer with a redirect, so the worker re-hosts them on fal. */
 export function needsRehost(url: string): boolean {
   try {
