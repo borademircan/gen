@@ -173,7 +173,8 @@ export async function uploadToFal(file: StartImage): Promise<string> {
 
 async function uploadStartImage(img: StartImage): Promise<string> {
   // fal's own storage gives the model a URL it can fetch, without exposing our server.
-  return fal().storage.upload(new Blob([new Uint8Array(img.data)], { type: img.contentType }));
+  // Wrapped so a refusal says why (e.g. an exhausted balance) instead of just "Forbidden".
+  return withFalErrors(() => fal().storage.upload(new Blob([new Uint8Array(img.data)], { type: img.contentType })));
 }
 
 /**
