@@ -1,0 +1,126 @@
+import { z } from "zod";
+
+// Studio's timeline: the scenes in order, a transition between each pair, and the output size.
+// Pure (no server imports): the editor, the API and the renderer all use it.
+
+export const FPS = 30;
+export const MIN_SCENE_S = 0.5;
+export const MAX_SCENE_S = 60;
+export const MAX_SCENES = 100;
+
+/** Transitions offered, and the ffmpeg xfade transition each renders with (null = a plain cut). */
+export const TRANSITIONS = [
+  { name: "Cut", xfade: null },
+  { name: "Crossfade", xfade: "fade" },
+  { name: "Fade to black", xfade: "fadeblack" },
+  { name: "Fade to white", xfade: "fadewhite" },
+  { name: "Slide left", xfade: "slideleft" },
+  { name: "Push up", xfade: "slideup" },
+  { name: "Wipe left", xfade: "wipeleft" },
+  { name: "Circle open", xfade: "circleopen" },
+  { name: "Zoom in", xfade: "zoomin" },
+  { name: "Dissolve", xfade: "dissolve" },
+  { name: "Pixelize", xfade: "pixelize" },
+  { name: "Clock wipe", xfade: "radial" },
+] as const;
+export type TransitionName = (typeof TRANSITIONS)[number]["name"];
+const TRANSITION_NAMES = TRANSITIONS.map((t) => t.name) as [TransitionName, ...TransitionName[]];
+
+export const RATIOS = ["16:9", "9:16", "1:1"] as const;
+export const RESOLUTIONS = ["720p", "1080p"] as const;
+const SIZES: Record<(typeof RESOLUTIONS)[number], Record<(typeof RATIOS)[number], [number, number]>> = {
+  "720p": { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [720, 720] },
+  "1080p": { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080] },
+};
+
+const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Colors are #rrggbb");
+const length = z.number().min(MIN_SCENE_S).max(MAX_SCENE_S);
+const base = { id: z.string().min(1).max(64), name: z.string().max(80), d: length };
+
+export const sceneSchema = z.discriminatedUnion("type", [
+  /** A library video, from `inS` seconds in. If it's shorter than the scene, its last frame holds. */
+  z.object({ ...base, type: z.literal("video"), assetId: z.string().uuid(), inS: z.number().min(0).max(3600) }),
+  z.object({ ...base, type: z.literal("image"), assetId: z.string().uuid() }),
+  z.object({ ...base, type: z.literal("color"), color: hex }),
+  z.object({ ...base, type: z.literal("text"), color: hex, textColor: hex, text: z.string().max(200) }),
+]);
+export type Scene = z.infer<typeof sceneSchema>;
+
+export const transitionSchema = z.object({ name: z.enum(TRANSITION_NAMES), d: z.number().min(0).max(2) });
+export type Transition = z.infer<typeof transitionSchema>;
+
+export const timelineSchema = z
+  .object({
+    ratio: z.enum(RATIOS),
+    resolution: z.enum(RESOLUTIONS),
+    scenes: z.array(sceneSchema).max(MAX_SCENES, `A video can have at most ${MAX_SCENES} scenes`),
+    transitions: z.array(transitionSchema),
+  })
+  .refine((t) => t.transitions.length === Math.max(0, t.scenes.length - 1), "There must be one transition between each pair of scenes");
+export type Timeline = z.infer<typeof timelineSchema>;
+
+export const emptyTimeline = (): Timeline => ({ ratio: "16:9", resolution: "1080p", scenes: [], transitions: [] });
+
+export function outputSize(t: Pick<Timeline, "ratio" | "resolution">): [number, number] {
+  return SIZES[t.resolution][t.ratio];
+}
+
+export function xfadeName(name: TransitionName): string | null {
+  return TRANSITIONS.find((t) => t.name === name)?.xfade ?? null;
+}
+
+/**
+ * How long transition i really lasts: 0 for a cut, and never more than half of either scene it
+ * joins, so overlaps can't run into each other.
+ */
+export function overlap(t: Pick<Timeline, "scenes" | "transitions">, i: number): number {
+  const tr = t.transitions[i];
+  if (!tr || tr.name === "Cut") return 0;
+  return Math.max(0, Math.min(tr.d, t.scenes[i].d / 2, t.scenes[i + 1].d / 2));
+}
+
+/** When each scene starts. A transition overlaps the end of one scene with the start of the next. */
+export function sceneStarts(t: Pick<Timeline, "scenes" | "transitions">): number[] {
+  const out: number[] = [];
+  let at = 0;
+  t.scenes.forEach((s, i) => {
+    out.push(at);
+    at += s.d - overlap(t, i);
+  });
+  return out;
+}
+
+export function totalLength(t: Pick<Timeline, "scenes" | "transitions">): number {
+  if (!t.scenes.length) return 0;
+  const starts = sceneStarts(t);
+  return starts[starts.length - 1] + t.scenes[t.scenes.length - 1].d;
+}
+
+/** The scene showing at a moment: during a transition, the one that is ending. */
+export function sceneAt(t: Pick<Timeline, "scenes" | "transitions">, at: number): number {
+  const starts = sceneStarts(t);
+  for (let i = t.scenes.length - 1; i >= 0; i--) if (at >= starts[i] + overlap(t, i - 1) || i === 0) return i;
+  return 0;
+}
+
+/** m:ss:ff at FPS frames a second. */
+export function timecode(s: number): string {
+  const f = Math.round(s * FPS);
+  const whole = Math.floor(f / FPS);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}:${String(f % FPS).padStart(2, "0")}`;
+}
+
+export const snapToFrame = (s: number) => Math.round(s * FPS) / FPS;
+export const round1 = (v: number) => Math.round(v * 10) / 10;
+
+/** Title cards: text centered on a color. Font size is a share of the frame's height. */
+export const TITLE_FONT = "600 {size} system-ui, -apple-system, 'Segoe UI', 'Noto Sans', 'Open Sans', sans-serif";
+export const TITLE_SIZE = 0.09;
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** The page the renderer photographs for a title card (the editor draws the same with CSS). */
+export function titleCardHtml(s: { color: string; textColor: string; text: string }, width: number, height: number): string {
+  const font = TITLE_FONT.replace("{size}", `${Math.round(height * TITLE_SIZE)}px`);
+  return `<!doctype html><html><body style="margin:0;width:${width}px;height:${height}px;background:${s.color};display:flex;align-items:center;justify-content:center;overflow:hidden"><div style="color:${s.textColor};font:${font};line-height:1.15;text-align:center;padding:0 8%;white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(s.text)}</div></body></html>`;
+}

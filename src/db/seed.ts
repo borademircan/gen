@@ -460,6 +460,20 @@ const FAL_VIDEO_MODELS: NewModel[] = [
     priceSource: "Runs on your Claude plan and this server: no per-video charge. Voice-over: ElevenLabs speech per 1,000 characters. Music: ElevenLabs Music through fal, $0.60 per started minute",
     sortOrder: 51,
   },
+  {
+    // Studio's render: the worker joins the timeline's scenes with ffmpeg. Never offered as a model.
+    id: "studio-render",
+    provider: "studio",
+    endpoint: "ffmpeg",
+    kind: "video",
+    name: "Studio",
+    description: "A video edited in Studio from library clips, images, color screens and title cards.",
+    tier: "budget",
+    pricing: { unit: "second", usd: 0 },
+    capabilities: { hidden: true },
+    priceSource: "Rendered on this server with ffmpeg: no charge",
+    sortOrder: 52,
+  },
 ];
 
 // ---------- Video (BytePlus direct): Seedance. USD per million tokens, no input video. ----------

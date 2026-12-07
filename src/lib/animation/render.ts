@@ -21,6 +21,31 @@ function chromePath(): string {
   return process.platform === "darwin" ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "/usr/bin/chromium-browser";
 }
 
+function launchOptions() {
+  return {
+    executablePath: chromePath(),
+    headless: true,
+    // The worker runs as an unprivileged user in Docker, where Chromium's sandbox can't start.
+    args: ["--hide-scrollbars", "--mute-audio", "--font-render-hinting=none", ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : [])],
+  };
+}
+
+/** A still PNG of a self-contained page (Studio's title cards). The page gets no network. */
+export async function snapshotHtml(html: string, width: number, height: number): Promise<Buffer> {
+  const { default: puppeteer } = await import("puppeteer-core");
+  const browser = await puppeteer.launch(launchOptions());
+  try {
+    const tab = await browser.newPage();
+    await tab.setViewport({ width, height, deviceScaleFactor: 1 });
+    await tab.setRequestInterception(true);
+    tab.on("request", (r) => (r.url().startsWith("data:") || r.url() === "about:blank" ? r.continue() : r.abort()));
+    await tab.setContent(html, { waitUntil: "load", timeout: 30_000 });
+    return Buffer.from(await tab.screenshot({ type: "png" }));
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
 /** Browser tabs per render: more is faster, up to the CPU count. */
 const TABS = Math.max(1, Number(process.env.ANIMATION_TABS) || 4);
 
@@ -55,12 +80,7 @@ async function render(o: RenderOptions): Promise<Buffer> {
   // wait on each other (each screenshot brings its tab to the front) and stall.
   const browsers: Awaited<ReturnType<typeof puppeteer.launch>>[] = [];
   const launch = async () => {
-    const b = await puppeteer.launch({
-      executablePath: chromePath(),
-      headless: true,
-      // The worker runs as an unprivileged user in Docker, where Chromium's sandbox can't start.
-      args: ["--hide-scrollbars", "--mute-audio", "--font-render-hinting=none", ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : [])],
-    });
+    const b = await puppeteer.launch(launchOptions());
     browsers.push(b);
     return b;
   };

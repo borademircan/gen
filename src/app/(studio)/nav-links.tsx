@@ -17,6 +17,7 @@ const ICONS = {
   apps: "M13 3 5 14h6l-1 7 8-11h-6z",
   avatar: "M4 4h16v16H4z M12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M7 20c.8-2.5 2.7-4 5-4s4.2 1.5 5 4",
   canvas: "M3 5h6v5H3z M15 4h6v5h-6z M15 15h6v5h-6z M9 7.5h3v9h3 M12 6.5h3",
+  studio: "M3 6h18v12H3z M3 10h18 M8 6v4 M13 6v4 M10 13v3l3-1.5z",
 };
 
 const GROUPS: { title: string; items: NavItem[] }[] = [
@@ -27,6 +28,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
       { href: "/video", label: "Video", icon: ICONS.video },
       { href: "/apps", label: "Apps", icon: ICONS.apps },
       { href: "/canvas", label: "Canvas", icon: ICONS.canvas },
+      { href: "/studio", label: "Studio", icon: ICONS.studio },
       { href: "/characters", label: "Characters", icon: ICONS.character },
       { href: "/talk", label: "Talk", icon: ICONS.talk },
       { href: "/avatars", label: "Avatars", icon: ICONS.avatar },

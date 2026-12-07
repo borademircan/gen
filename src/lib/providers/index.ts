@@ -6,6 +6,7 @@ import { elevenlabsProvider } from "./elevenlabs";
 import { falProvider } from "./fal";
 import { mockProvider } from "./mock";
 import { replicateProvider } from "./replicate";
+import { studioProvider } from "./studio";
 import type { ModelProvider } from "./types";
 
 const providers: Record<Model["provider"], ModelProvider> = {
@@ -15,6 +16,7 @@ const providers: Record<Model["provider"], ModelProvider> = {
   claude: claudeProvider,
   replicate: replicateProvider,
   animation: animationProvider,
+  studio: studioProvider,
   mock: mockProvider,
 };
 

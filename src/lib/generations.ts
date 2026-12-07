@@ -43,7 +43,7 @@ export async function listModels(kind: Model["kind"], opts: { withInpaint?: bool
     .orderBy(models.sortOrder);
   return Promise.all(
     rows
-      .filter((m) => getProvider(m.provider).configured() && (opts.withInpaint || (!m.capabilities.requiresMask && !m.capabilities.editOnly)))
+      .filter((m) => !m.capabilities.hidden && getProvider(m.provider).configured() && (opts.withInpaint || (!m.capabilities.requiresMask && !m.capabilities.editOnly)))
       .map(withLiveVoices),
   );
 }
@@ -54,7 +54,8 @@ async function loadModel(id: string, kind: Model["kind"]): Promise<Model> {
     .select()
     .from(models)
     .where(and(eq(models.id, id), eq(models.enabled, true), eq(models.kind, kind)));
-  if (!model) throw new InputError("Unknown model");
+  // Hidden models (Studio's render) are only started by their own feature.
+  if (!model || model.capabilities.hidden) throw new InputError("Unknown model");
   if (!getProvider(model.provider).configured()) {
     throw new InputError(`${model.name} isn't set up on this server (missing API key).`);
   }
@@ -889,6 +890,11 @@ export async function rerunGeneration(user: User, id: string) {
     if (!src) throw new InputError("The video this edit changed has been deleted");
     return editAnimation(user, src, (gen.inputs.editScene as EditScene | null) ?? null, String(gen.inputs.prompt));
   }
+  if (gen.modelId === "studio-render") {
+    // The same timeline as rendered then, not the project as it is now.
+    const { rerenderStudio } = await import("@/lib/studio");
+    return rerenderStudio(user, gen);
+  }
   const raw = { ...gen.inputs, modelId: gen.modelId };
   if (gen.kind === "image") return createImageGeneration(user, raw, { parentId: gen.id });
   if (gen.kind === "video") return createVideoGeneration(user, raw, { parentId: gen.id });
@@ -967,6 +973,8 @@ export type LibraryFilters = {
   editOf?: string;
   /** Versions made by editing this image (Edit image page). */
   revisionOf?: string;
+  /** Renders of this Studio project. */
+  studioProjectId?: string;
   limit?: number;
 };
 
@@ -986,6 +994,7 @@ export async function listGenerations(f: LibraryFilters = {}): Promise<Generatio
   if (f.ids) where.push(inArray(generations.id, f.ids));
   if (f.editOf) where.push(sql`${generations.inputs}->>'editOf' = ${f.editOf}`);
   if (f.revisionOf) where.push(sql`${generations.inputs}->>'revisionOf' = ${f.revisionOf}`);
+  if (f.studioProjectId) where.push(sql`${generations.inputs}->>'studioProjectId' = ${f.studioProjectId}`);
   if (f.folderId) {
     const inFolder = db()
       .select({ id: folderGenerations.generationId })

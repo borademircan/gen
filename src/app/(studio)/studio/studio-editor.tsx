@@ -1,0 +1,926 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import type { AssetView, GenerationView } from "@/lib/generations";
+import type { MediaItem, StudioProject } from "@/lib/studio";
+import {
+  FPS,
+  MAX_SCENE_S,
+  MIN_SCENE_S,
+  RATIOS,
+  RESOLUTIONS,
+  TITLE_FONT,
+  TITLE_SIZE,
+  TRANSITIONS,
+  outputSize,
+  overlap,
+  sceneAt,
+  sceneStarts,
+  snapToFrame,
+  timecode,
+  totalLength,
+  type Scene,
+  type Timeline,
+} from "@/lib/studio-timeline";
+import { GenerationCard } from "../generation-card";
+import { postGeneration, useGenerationStreams } from "../use-generation-streams";
+import { Icon, IconButton, TransitionIcon, tipAt, type IconName } from "./studio-icons";
+
+type Sel = { k: "s" | "t"; i: number } | null;
+type Modal = null | { step: "menu" } | { step: "pick"; type: "video" | "image"; replace?: number };
+
+const newId = () => crypto.randomUUID().slice(0, 13);
+const clampLen = (v: number) => Math.min(MAX_SCENE_S, Math.max(MIN_SCENE_S, snapToFrame(v)));
+const thumb = (m: MediaItem | undefined) => (m ? (m.url.startsWith("/media/") ? `${m.url}?w=800` : m.type === "image" ? m.url : undefined) : undefined);
+const TYPE_LABEL: Record<Scene["type"], string> = { video: "Video", image: "Image", color: "Color screen", text: "Title card" };
+const TYPE_ICON: Record<Scene["type"], IconName> = { video: "video", image: "image", color: "color", text: "text" };
+const isTyping = (el: EventTarget | null) => el instanceof HTMLElement && !!el.closest("input, textarea, select, [contenteditable=true]");
+const assetOf = (s: Scene) => (s.type === "video" || s.type === "image" ? s.assetId : undefined);
+
+/** Studio: scenes on a timeline, transitions between them, trim to the frame, render with the worker. */
+export function StudioEditor({ project, media, renders }: { project: StudioProject; media: MediaItem[]; renders: GenerationView[] }) {
+  const router = useRouter();
+  const [name, setName] = useState(project.name);
+  const [tl, setTl] = useState<Timeline>(project.timeline);
+  const [uploaded, setUploaded] = useState<MediaItem[]>([]);
+  const [t, setT] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [view, setView] = useState<"cards" | "time">("time");
+  const [px, setPx] = useState(40);
+  const [sel, setSel] = useState<Sel>(project.timeline.scenes.length ? { k: "s", i: 0 } : null);
+  const [modal, setModal] = useState<Modal>(null);
+  const [save, setSave] = useState<{ state: "saved" | "saving" | "error"; error?: string }>({ state: "saved" });
+  const [note, setNote] = useState<string | null>(null);
+  const [renderBusy, setRenderBusy] = useState(false);
+  const [renderError, setRenderError] = useState<string | null>(null);
+  const { items: renderItems, add: addRender } = useGenerationStreams(renders);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  const allMedia = useMemo(() => [...uploaded, ...media.filter((m) => !uploaded.some((u) => u.id === m.id))], [uploaded, media]);
+  const byId = useMemo(() => new Map(allMedia.map((m) => [m.id, m])), [allMedia]);
+  const itemOf = (s: Scene) => {
+    const id = assetOf(s);
+    return id ? byId.get(id) : undefined;
+  };
+  const starts = useMemo(() => sceneStarts(tl), [tl]);
+  const total = useMemo(() => totalLength(tl), [tl]);
+  const [W, H] = outputSize(tl);
+
+  // ---------- Saving: shortly after each change, and right before a render ----------
+  const latest = useRef({ name, tl });
+  useEffect(() => {
+    latest.current = { name, tl };
+  }, [name, tl]);
+  const timer = useRef<number | undefined>(undefined);
+  const first = useRef(true);
+  const saveNow = useCallback(async (): Promise<boolean> => {
+    window.clearTimeout(timer.current);
+    setSave({ state: "saving" });
+    const res = await fetch(`/api/studio/${project.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: latest.current.name.trim() || "Untitled video", timeline: latest.current.tl }),
+    }).catch(() => null);
+    if (res?.ok) {
+      setSave({ state: "saved" });
+      return true;
+    }
+    const data = (await res?.json().catch(() => ({}))) as { error?: string } | undefined;
+    setSave({ state: "error", error: data?.error ?? "Couldn't save. Check your connection." });
+    return false;
+  }, [project.id]);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => void saveNow(), 700);
+  }, [name, tl, saveNow]);
+
+  // ---------- Time ----------
+  const tRef = useRef(t);
+  const totalRef = useRef(total);
+  useEffect(() => {
+    tRef.current = t;
+    totalRef.current = total;
+  }, [t, total]);
+  const shownT = Math.min(t, total);
+
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const next = tRef.current + (now - last) / 1000;
+      last = now;
+      if (next >= totalRef.current) {
+        tRef.current = totalRef.current;
+        setT(totalRef.current);
+        setPlaying(false);
+        return;
+      }
+      tRef.current = next;
+      setT(next);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing]);
+
+  function togglePlay() {
+    if (!tl.scenes.length) return;
+    if (playing) {
+      setPlaying(false);
+      setT(snapToFrame(tRef.current));
+    } else {
+      if (tRef.current >= total - 1 / FPS) {
+        tRef.current = 0;
+        setT(0);
+      }
+      setPlaying(true);
+    }
+  }
+
+  function seek(to: number) {
+    const v = snapToFrame(Math.max(0, Math.min(totalRef.current, to)));
+    tRef.current = v;
+    setT(v);
+  }
+
+  function stepFrames(n: number) {
+    setPlaying(false);
+    const next = snapToFrame(Math.max(0, Math.min(total, tRef.current + n / FPS)));
+    tRef.current = next;
+    setT(next);
+    if (sel?.k === "s" && tl.scenes.length) setSel({ k: "s", i: sceneAt(tl, next) });
+  }
+
+  // Keep the playhead in view on the timeline.
+  useEffect(() => {
+    const el = scroller.current;
+    if (view !== "time" || !el) return;
+    const x = shownT * px;
+    if (x < el.scrollLeft + 24 || x > el.scrollLeft + el.clientWidth - 24) el.scrollLeft = x - el.clientWidth / 2;
+  }, [shownT, px, view]);
+
+  // ---------- Zoom ----------
+  const setZoom = useCallback((v: number) => setPx(Math.min(400, Math.max(8, v))), []);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      setPx((p) => Math.min(400, Math.max(8, p * (e.deltaY < 0 ? 1.12 : 1 / 1.12))));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [view]);
+  const fit = () => {
+    if (scroller.current && total > 0) setZoom((scroller.current.clientWidth - 90) / total);
+  };
+
+  // ---------- Editing ----------
+  function apply(fn: (d: Timeline) => void): Timeline {
+    const d = structuredClone(tl);
+    fn(d);
+    setTl(d);
+    setNote(null);
+    return d;
+  }
+
+  function addScene(scene: Scene) {
+    const next = apply((d) => {
+      if (d.scenes.length) d.transitions.push({ name: "Crossfade", d: 0.8 });
+      d.scenes.push(scene);
+    });
+    const i = next.scenes.length - 1;
+    setSel({ k: "s", i });
+    seekAfter(sceneStarts(next)[i], totalLength(next));
+    setModal(null);
+  }
+
+  function seekAfter(to: number, newTotal: number) {
+    totalRef.current = newTotal;
+    seek(to);
+  }
+
+  function sceneFor(m: MediaItem): Scene {
+    const label = m.label.slice(0, 80);
+    return m.type === "video"
+      ? { id: newId(), type: "video", name: label, assetId: m.id, inS: 0, d: clampLen(m.durationS ?? 5) }
+      : { id: newId(), type: "image", name: label, assetId: m.id, d: 3 };
+  }
+
+  function pick(m: MediaItem) {
+    if (modal?.step === "pick" && modal.replace != null) {
+      const i = modal.replace;
+      apply((d) => {
+        const old = d.scenes[i];
+        const label = m.label.slice(0, 80);
+        d.scenes[i] =
+          m.type === "video"
+            ? { id: old.id, type: "video", name: label, assetId: m.id, inS: 0, d: old.d }
+            : { id: old.id, type: "image", name: label, assetId: m.id, d: old.d };
+      });
+      setModal(null);
+      return;
+    }
+    addScene(sceneFor(m));
+  }
+
+  function remove(i: number) {
+    apply((d) => {
+      d.scenes.splice(i, 1);
+      if (d.transitions.length) d.transitions.splice(Math.min(i, d.transitions.length - 1), 1);
+    });
+    setSel(tl.scenes.length > 1 ? { k: "s", i: Math.max(0, i - 1) } : null);
+  }
+
+  function duplicate(i: number) {
+    apply((d) => {
+      d.scenes.splice(i + 1, 0, { ...d.scenes[i], id: newId(), name: `${d.scenes[i].name} copy`.slice(0, 80) });
+      d.transitions.splice(i, 0, { name: "Cut", d: 0 });
+    });
+    setSel({ k: "s", i: i + 1 });
+  }
+
+  function move(i: number, dir: -1 | 1) {
+    const j = i + dir;
+    if (j < 0 || j >= tl.scenes.length) return;
+    apply((d) => {
+      [d.scenes[i], d.scenes[j]] = [d.scenes[j], d.scenes[i]];
+    });
+    setSel({ k: "s", i: j });
+  }
+
+  function split() {
+    if (!tl.scenes.length) return;
+    const i = sceneAt(tl, tRef.current);
+    const s = tl.scenes[i];
+    const local = snapToFrame(tRef.current - starts[i]);
+    if (local < MIN_SCENE_S || s.d - local < MIN_SCENE_S) {
+      setNote(`To split, put the playhead at least ${MIN_SCENE_S} s inside a scene.`);
+      return;
+    }
+    apply((d) => {
+      const a = { ...s, d: local } as Scene;
+      const b = { ...s, id: newId(), name: `${s.name} (2)`.slice(0, 80), d: snapToFrame(s.d - local) } as Scene;
+      if (b.type === "video" && s.type === "video") b.inS = snapToFrame(s.inS + local);
+      d.scenes.splice(i, 1, a, b);
+      d.transitions.splice(i, 0, { name: "Cut", d: 0 });
+    });
+    setSel({ k: "s", i: i + 1 });
+  }
+
+  function setLength(i: number, v: number) {
+    apply((d) => {
+      d.scenes[i].d = clampLen(v);
+    });
+  }
+
+  function update(i: number, patch: Partial<Scene>) {
+    apply((d) => {
+      d.scenes[i] = { ...d.scenes[i], ...patch } as Scene;
+    });
+  }
+
+  async function upload(file: File) {
+    const body = new FormData();
+    body.append("file", file);
+    const res = await fetch("/api/uploads", { method: "POST", body }).catch(() => null);
+    const data = (await res?.json().catch(() => ({}))) as { asset?: AssetView; error?: string } | undefined;
+    if (!res?.ok || !data?.asset) {
+      setNote(data?.error ?? "The image couldn't be uploaded");
+      return;
+    }
+    const a = data.asset;
+    setUploaded((u) => [{ id: a.id, type: "image", url: a.url, label: file.name.replace(/\.[^.]+$/, "") || "Upload", durationS: null, width: a.width ?? null, height: a.height ?? null }, ...u]);
+  }
+
+  async function render() {
+    setRenderError(null);
+    setRenderBusy(true);
+    setPlaying(false);
+    if (!(await saveNow())) {
+      setRenderBusy(false);
+      setRenderError("Save failed, so nothing was rendered. Try again.");
+      return;
+    }
+    const res = await postGeneration(`/api/studio/${project.id}/render`);
+    setRenderBusy(false);
+    if (!res.ok) return setRenderError(res.error);
+    addRender(res.generation);
+  }
+
+  async function deleteProject() {
+    if (!window.confirm(`Delete “${name}”? Its renders stay in the library.`)) return;
+    window.clearTimeout(timer.current);
+    const res = await fetch(`/api/studio/${project.id}`, { method: "DELETE" }).catch(() => null);
+    if (res?.ok) router.push("/studio");
+    else setNote("Couldn't delete the project");
+  }
+
+  // ---------- Keys: Space play/pause, ←/→ a frame (Shift: 10), S split, Esc closes the picker ----------
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {});
+  useEffect(() => {
+    keys.current = (e: KeyboardEvent) => {
+      if (isTyping(e.target)) return;
+      if (modal) {
+        if (e.key === "Escape") setModal(null);
+        return;
+      }
+      const handled = e.key === " " || e.key === "ArrowRight" || e.key === "ArrowLeft" || ((e.key === "s" || e.key === "S") && !e.metaKey && !e.ctrlKey && !e.altKey);
+      if (!handled) return;
+      e.preventDefault();
+      // A focused button would also "click" on Space; let go of it so only the shortcut runs.
+      if (e.target instanceof HTMLElement && e.target.closest("button")) e.target.blur();
+      if (e.key === " ") togglePlay();
+      else if (e.key === "ArrowRight" || e.key === "ArrowLeft") stepFrames((e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 10 : 1));
+      else split();
+    };
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keys.current(e);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // ---------- Timeline (to scale) ----------
+  function onTrackDown(e: ReactPointerEvent<HTMLDivElement>) {
+    const target = e.target as HTMLElement;
+    if (target.closest("[data-add]")) return setModal({ step: "menu" });
+    const tr = target.closest<HTMLElement>("[data-tr]");
+    if (tr) return setSel({ k: "t", i: Number(tr.dataset.tr) });
+    const rect = e.currentTarget.getBoundingClientRect();
+    const handle = target.closest<HTMLElement>("[data-handle]");
+    if (handle) {
+      const i = Number(handle.dataset.i);
+      const edge = handle.dataset.handle;
+      const o = tl.scenes[i];
+      const x0 = e.clientX;
+      setSel({ k: "s", i });
+      setPlaying(false);
+      const mv = (ev: PointerEvent) => {
+        const dx = (ev.clientX - x0) / px;
+        setTl((prev) => {
+          const d = structuredClone(prev);
+          const s = d.scenes[i];
+          if (!s) return prev;
+          if (edge === "r") s.d = clampLen(o.d + dx);
+          else if (s.type === "video" && o.type === "video") {
+            // Trimming the start of a clip starts it later in the source.
+            const delta = snapToFrame(Math.max(-o.inS, Math.min(dx, o.d - MIN_SCENE_S)));
+            s.inS = snapToFrame(o.inS + delta);
+            s.d = clampLen(o.d - delta);
+          } else s.d = clampLen(o.d - dx);
+          return d;
+        });
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", mv);
+        window.removeEventListener("pointerup", up);
+      };
+      window.addEventListener("pointermove", mv);
+      window.addEventListener("pointerup", up);
+      return;
+    }
+    const block = target.closest<HTMLElement>("[data-scene]");
+    if (block) setSel({ k: "s", i: Number(block.dataset.scene) });
+    setPlaying(false);
+    const scrub = (ev: { clientX: number }) => seek((ev.clientX - rect.left) / px);
+    scrub(e);
+    const up = () => {
+      window.removeEventListener("pointermove", scrub);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", scrub);
+    window.addEventListener("pointerup", up);
+  }
+
+  const major = [0.5, 1, 2, 5, 10, 15, 30, 60].find((s) => s * px >= 70) ?? 60;
+  const minor = px / FPS >= 6 ? 1 / FPS : major / (major * px >= 200 ? 5 : 2);
+  const ticks: { x: number; kind: "major" | "whole" | "minor"; label?: string }[] = [];
+  const tickCount = Math.min(5000, Math.floor(total / minor + 1e-6));
+  for (let k = 0; k <= tickCount; k++) {
+    const s = k * minor;
+    const isMajor = Math.abs(s / major - Math.round(s / major)) < 1e-6;
+    const whole = Math.abs(s - Math.round(s)) < 1e-6;
+    ticks.push({ x: s * px, kind: isMajor ? "major" : whole ? "whole" : "minor", label: isMajor ? (major < 1 ? s.toFixed(1) : String(Math.round(s))) + "s" : undefined });
+  }
+
+  // ---------- Preview ----------
+  const current = tl.scenes.length ? sceneAt(tl, shownT) : -1;
+  const nextIn = current >= 0 && current + 1 < tl.scenes.length && overlap(tl, current) > 0 && shownT >= starts[current + 1] ? current + 1 : -1;
+  const nextOpacity = nextIn >= 0 ? Math.min(1, (shownT - starts[nextIn]) / overlap(tl, current)) : 0;
+  const s = sel?.k === "s" ? tl.scenes[sel.i] : undefined;
+  const tr = sel?.k === "t" ? tl.transitions[sel.i] : undefined;
+  const sMedia = s ? itemOf(s) : undefined;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Link href="/studio" aria-label="All Studio videos" data-tip="All Studio videos" className={`${tipAt("bottom")} inline-flex size-8 items-center justify-center rounded-md text-white/70 hover:bg-white/10 hover:text-white`}>
+          <Icon name="back" />
+        </Link>
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value.slice(0, 80))}
+          aria-label="Video name"
+          className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-lg font-semibold outline-none hover:border-white/15 focus:border-white/30"
+        />
+        <span className={`text-xs ${save.state === "error" ? "text-red-400" : "text-white/40"}`} role="status">
+          {save.state === "saving" ? "Saving…" : save.state === "error" ? save.error : "Saved"}
+        </span>
+        <select
+          value={tl.ratio}
+          onChange={(e) => apply((d) => void (d.ratio = e.target.value as Timeline["ratio"]))}
+          aria-label="Shape"
+          className="rounded-md border border-white/15 bg-black/30 px-2 py-1.5 text-sm"
+        >
+          {RATIOS.map((r) => (
+            <option key={r}>{r}</option>
+          ))}
+        </select>
+        <select
+          value={tl.resolution}
+          onChange={(e) => apply((d) => void (d.resolution = e.target.value as Timeline["resolution"]))}
+          aria-label="Resolution"
+          className="rounded-md border border-white/15 bg-black/30 px-2 py-1.5 text-sm"
+        >
+          {RESOLUTIONS.map((r) => (
+            <option key={r}>{r}</option>
+          ))}
+        </select>
+        <IconButton icon="trash" label="Delete this project" tip="bottom" variant="danger" onClick={deleteProject} />
+        <IconButton icon="render" label={renderBusy ? "Starting the render…" : "Render video"} tip="bottom" variant="primary" onClick={render} disabled={renderBusy || !tl.scenes.length} />
+      </div>
+      {renderError && (
+        <p role="alert" className="text-sm text-red-400">
+          {renderError}
+        </p>
+      )}
+
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_16rem]">
+        <div className="min-w-0 space-y-3">
+          {/* Preview */}
+          <div className="relative mx-auto overflow-hidden rounded-xl bg-black" style={{ aspectRatio: `${W} / ${H}`, width: "100%", maxWidth: `calc(52vh * ${W / H})`, containerType: "size" }}>
+            {current < 0 ? (
+              <button type="button" onClick={() => setModal({ step: "menu" })} className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-white/60 hover:text-white">
+                <Icon name="plus" className="size-8" />
+                <span className="text-sm">Add your first screen</span>
+              </button>
+            ) : (
+              <>
+                <SceneLayer key={tl.scenes[current].id} scene={tl.scenes[current]} item={itemOf(tl.scenes[current])} local={shownT - starts[current]} playing={playing} />
+                {nextIn >= 0 && (
+                  <div className="absolute inset-0" style={{ opacity: nextOpacity }}>
+                    <SceneLayer key={tl.scenes[nextIn].id} scene={tl.scenes[nextIn]} item={itemOf(tl.scenes[nextIn])} local={shownT - starts[nextIn]} playing={playing} />
+                  </div>
+                )}
+                <span className="absolute right-2 bottom-2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-xs text-white">{timecode(shownT)}</span>
+              </>
+            )}
+          </div>
+
+          {/* Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <IconButton icon={playing ? "pause" : "play"} label={playing ? "Pause (Space)" : "Play (Space)"} onClick={togglePlay} disabled={!tl.scenes.length} />
+              <span className="font-mono text-sm tabular-nums">
+                {timecode(shownT)} / {timecode(total)}
+              </span>
+              {current >= 0 && (
+                <span className="text-xs text-white/45">
+                  scene {current + 1}, frame {Math.round((shownT - starts[current]) * FPS)}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {view === "time" && (
+                <>
+                  <IconButton icon="zoomOut" label="Zoom out" onClick={() => setZoom(px / 1.4)} />
+                  <input type="range" min={8} max={400} step={1} value={Math.round(px)} onChange={(e) => setZoom(Number(e.target.value))} aria-label="Zoom" className="w-20" />
+                  <IconButton icon="zoomIn" label="Zoom in" onClick={() => setZoom(px * 1.4)} />
+                  <IconButton icon="fit" label="Fit to width" onClick={fit} disabled={!total} />
+                </>
+              )}
+              <IconButton icon="cut" label="Split at playhead (S)" onClick={split} disabled={!tl.scenes.length} />
+              <div className="flex rounded-md border border-white/15" role="group" aria-label="View">
+                <button type="button" aria-label="Scenes view" data-tip="Scenes view" onClick={() => setView("cards")} className={`${tipAt("top")} inline-flex size-8 items-center justify-center ${view === "cards" ? "bg-white/15 text-white" : "text-white/60 hover:text-white"}`}>
+                  <Icon name="grid" />
+                </button>
+                <button type="button" aria-label="Timeline view" data-tip="Timeline view" onClick={() => setView("time")} className={`${tipAt("end")} inline-flex size-8 items-center justify-center ${view === "time" ? "bg-white/15 text-white" : "text-white/60 hover:text-white"}`}>
+                  <Icon name="timeline" />
+                </button>
+              </div>
+            </div>
+          </div>
+          {note && <p className="text-xs text-amber-200">{note}</p>}
+
+          {/* Timeline or scene cards */}
+          {view === "time" ? (
+            <div ref={scroller} className="relative overflow-x-auto rounded-lg border border-white/10 bg-white/[0.02] px-2 pt-1 select-none">
+              <div className="relative h-[100px] shrink-0 cursor-text" style={{ width: total * px + 70 }} onPointerDown={onTrackDown}>
+                {ticks.map((k, n) => (
+                  <div key={n} className="pointer-events-none absolute border-l border-white/30" style={{ left: k.x, top: k.kind === "major" ? 4 : k.kind === "whole" ? 9 : 11, height: k.kind === "major" ? 10 : k.kind === "whole" ? 5 : 3 }}>
+                    {k.label && <span className="absolute -top-0.5 left-1 text-[10px] text-white/45">{k.label}</span>}
+                  </div>
+                ))}
+                {tl.scenes.map((sc, i) => {
+                  const left = starts[i] * px;
+                  const w = sc.d * px;
+                  const img = thumb(itemOf(sc));
+                  const on = sel?.k === "s" && sel.i === i;
+                  const bg: CSSProperties =
+                    sc.type === "color" || sc.type === "text"
+                      ? { background: sc.color }
+                      : img
+                        ? { backgroundColor: "#222", backgroundImage: `url("${img}")`, backgroundSize: "auto 100%", backgroundRepeat: "repeat-x" }
+                        : { background: "#3C3489" };
+                  return (
+                    <div key={sc.id}>
+                      <div
+                        data-scene={i}
+                        title={sc.name}
+                        className={`absolute top-[20px] flex h-[52px] items-center overflow-hidden rounded-md ${on ? "ring-2 ring-sky-400" : "ring-1 ring-black/40"}`}
+                        style={{ left, width: Math.max(4, w - 1), zIndex: on ? 20 : i + 1, ...bg }}
+                      >
+                        {sc.type === "text" && (
+                          <span className="truncate px-3 text-xs" style={{ color: sc.textColor }}>
+                            {sc.text}
+                          </span>
+                        )}
+                        {!img && (sc.type === "video" || sc.type === "image") && <span className="px-3 text-xs text-white/70">Missing</span>}
+                        <span data-handle="l" data-i={i} title="Drag to trim the start" className={`absolute inset-y-0 left-0 w-2 cursor-ew-resize ${on ? "bg-white/70" : "bg-white/25"}`} />
+                        <span data-handle="r" data-i={i} title="Drag to make shorter or longer" className={`absolute inset-y-0 right-0 w-2 cursor-ew-resize ${on ? "bg-white/70" : "bg-white/25"}`} />
+                      </div>
+                      <div className="pointer-events-none absolute top-[76px] truncate text-[11px] text-white/50" style={{ left: left + 2, width: Math.max(0, w - (i < tl.transitions.length ? overlap(tl, i) * px : 0) - 6) }}>
+                        {i + 1}. {sc.name} · {sc.d.toFixed(1)}s
+                      </div>
+                    </div>
+                  );
+                })}
+                {tl.transitions.map((x, i) => {
+                  const o = overlap(tl, i);
+                  const cx = (starts[i + 1] + o / 2) * px;
+                  const on = sel?.k === "t" && sel.i === i;
+                  // The tooltip classes set `relative`, so the positioning lives on an outer wrapper.
+                  return (
+                    <div key={`t${i}`} className="absolute top-[33px] z-30 w-7" style={{ left: cx - 14 }}>
+                      <div
+                        data-tr={i}
+                        data-tip={`${x.name}${o ? ` · ${o.toFixed(1)}s` : ""}`}
+                        className={`${tipAt("top")} block cursor-pointer rounded ${on ? "ring-2 ring-sky-400" : "ring-1 ring-neutral-900"}`}
+                      >
+                        <TransitionIcon name={x.name} width={28} />
+                      </div>
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  data-add
+                  aria-label="Add a screen"
+                  title="Add a screen"
+                  className="absolute top-[20px] flex h-[52px] w-11 items-center justify-center rounded-md border border-dashed border-white/30 text-white/60 hover:bg-white/10 hover:text-white"
+                  style={{ left: total * px + 10 }}
+                >
+                  <Icon name="plus" className="size-5" />
+                </button>
+                <div className="pointer-events-none absolute top-[12px] bottom-1 z-40 w-0.5 -translate-x-1/2 bg-red-500" style={{ left: shownT * px }}>
+                  <span className="absolute -top-1.5 -left-1 size-2.5 rounded-full bg-red-500" />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 overflow-x-auto pb-1">
+              {tl.scenes.map((sc, i) => {
+                const img = thumb(itemOf(sc));
+                const on = sel?.k === "s" && sel.i === i;
+                return (
+                  <div key={sc.id} className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSel({ k: "s", i });
+                        seek(starts[i]);
+                      }}
+                      className={`w-24 rounded-lg border p-1 text-left ${on ? "border-sky-400" : "border-white/15 hover:border-white/40"}`}
+                    >
+                      <span
+                        className="flex h-12 items-center justify-center overflow-hidden rounded bg-cover bg-center text-white/80"
+                        style={sc.type === "color" || sc.type === "text" ? { background: sc.color } : img ? { backgroundImage: `url("${img}")` } : { background: "#3C3489" }}
+                      >
+                        {sc.type === "text" ? (
+                          <span className="truncate px-1 text-[10px]" style={{ color: sc.textColor }}>
+                            {sc.text}
+                          </span>
+                        ) : (
+                          !img && <Icon name={TYPE_ICON[sc.type]} />
+                        )}
+                      </span>
+                      <span className="mt-1 block truncate text-xs">
+                        {i + 1}. {sc.name}
+                      </span>
+                      <span className="block text-[11px] text-white/40">{sc.d.toFixed(1)}s</span>
+                    </button>
+                    {i < tl.transitions.length && (
+                      <button
+                        type="button"
+                        aria-label={tl.transitions[i].name}
+                        data-tip={tl.transitions[i].name}
+                        onClick={() => setSel({ k: "t", i })}
+                        className={`${tipAt("top")} rounded p-0.5 ${sel?.k === "t" && sel.i === i ? "ring-2 ring-sky-400" : ""}`}
+                      >
+                        <TransitionIcon name={tl.transitions[i].name} width={36} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setModal({ step: "menu" })}
+                aria-label="Add a screen"
+                data-tip="Add a screen"
+                className={`${tipAt("top")} flex h-[86px] w-12 shrink-0 items-center justify-center rounded-lg border border-dashed border-white/30 text-white/60 hover:bg-white/10 hover:text-white`}
+              >
+                <Icon name="plus" className="size-5" />
+              </button>
+            </div>
+          )}
+          <p className="text-xs text-white/40">
+            <Kbd>Space</Kbd> play or pause · <Kbd>←</Kbd> <Kbd>→</Kbd> one frame · <Kbd>Shift</Kbd> + <Kbd>←</Kbd> <Kbd>→</Kbd> ten frames · <Kbd>S</Kbd> split ·{" "}
+            {view === "time" ? "drag a scene's edges to trim it · Ctrl or ⌘ + scroll zooms" : "click a transition to change it"}
+          </p>
+        </div>
+
+        {/* Sidebar */}
+        <aside className="rounded-xl border border-white/10 bg-white/[0.03] p-3 lg:sticky lg:top-6">
+          {s && sel ? (
+            <div className="space-y-3 text-sm">
+              <div>
+                <p className="font-medium">
+                  Scene {sel.i + 1} · {TYPE_LABEL[s.type]}
+                </p>
+                <p className="font-mono text-[11px] text-white/45">
+                  {timecode(starts[sel.i])} – {timecode(starts[sel.i] + s.d)}
+                </p>
+              </div>
+              <label className="flex flex-col gap-1 text-xs text-white/60">
+                Name
+                <input value={s.name} onChange={(e) => update(sel.i, { name: e.target.value.slice(0, 80) })} className="rounded-md border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white" />
+              </label>
+              <div className="flex flex-col gap-1 text-xs text-white/60">
+                Length
+                <div className="flex items-center gap-1">
+                  <IconButton icon="minus" label="Shorten by half a second" onClick={() => setLength(sel.i, s.d - 0.5)} />
+                  <input
+                    type="number"
+                    min={MIN_SCENE_S}
+                    max={MAX_SCENE_S}
+                    step={0.1}
+                    value={Number(s.d.toFixed(2))}
+                    onChange={(e) => Number(e.target.value) > 0 && setLength(sel.i, Number(e.target.value))}
+                    aria-label="Length in seconds"
+                    className="w-20 rounded-md border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white"
+                  />
+                  <span>s</span>
+                  <IconButton icon="plus" label="Lengthen by half a second" tip="end" onClick={() => setLength(sel.i, s.d + 0.5)} />
+                </div>
+              </div>
+              {s.type === "video" && (
+                <label className="flex flex-col gap-1 text-xs text-white/60">
+                  Starts this far into the clip (s)
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.1}
+                    value={Number(s.inS.toFixed(2))}
+                    onChange={(e) => update(sel.i, { inS: snapToFrame(Math.max(0, Number(e.target.value) || 0)) })}
+                    className="w-24 rounded-md border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white"
+                  />
+                  {sMedia?.durationS != null && s.inS + s.d > sMedia.durationS && <span className="text-amber-200">The clip is {sMedia.durationS} s long; its last frame holds after that.</span>}
+                </label>
+              )}
+              {s.type === "text" && (
+                <label className="flex flex-col gap-1 text-xs text-white/60">
+                  Title
+                  <textarea value={s.text} onChange={(e) => update(sel.i, { text: e.target.value.slice(0, 200) })} rows={2} className="resize-y rounded-md border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white" />
+                </label>
+              )}
+              {(s.type === "color" || s.type === "text") && (
+                <div className="flex gap-3 text-xs text-white/60">
+                  <label className="flex flex-col gap-1">
+                    Background
+                    <input type="color" value={s.color} onChange={(e) => update(sel.i, { color: e.target.value })} className="h-8 w-14 rounded border border-white/15 bg-transparent" />
+                  </label>
+                  {s.type === "text" && (
+                    <label className="flex flex-col gap-1">
+                      Text
+                      <input type="color" value={s.textColor} onChange={(e) => update(sel.i, { textColor: e.target.value })} className="h-8 w-14 rounded border border-white/15 bg-transparent" />
+                    </label>
+                  )}
+                </div>
+              )}
+              {/* One line, always: small icon buttons that never wrap. */}
+              <div className="flex flex-nowrap items-center justify-between gap-1 border-t border-white/10 pt-3">
+                <IconButton icon="cut" label="Split at playhead (S)" onClick={split} />
+                {(s.type === "video" || s.type === "image") && (
+                  <IconButton icon="replace" label={`Replace the ${s.type}`} onClick={() => setModal({ step: "pick", type: s.type as "video" | "image", replace: sel.i })} />
+                )}
+                <IconButton icon="left" label="Move earlier" onClick={() => move(sel.i, -1)} disabled={sel.i === 0} />
+                <IconButton icon="right" label="Move later" onClick={() => move(sel.i, 1)} disabled={sel.i === tl.scenes.length - 1} />
+                <IconButton icon="copy" label="Duplicate" tip="end" onClick={() => duplicate(sel.i)} />
+                <IconButton icon="trash" label="Remove" tip="end" variant="danger" onClick={() => remove(sel.i)} />
+              </div>
+            </div>
+          ) : tr && sel ? (
+            <div className="space-y-3 text-sm">
+              <div>
+                <p className="font-medium">
+                  Transition: scene {sel.i + 1} → {sel.i + 2}
+                </p>
+                <p className="text-xs text-white/45">{tr.name}</p>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {TRANSITIONS.map((x, k) => (
+                  <button
+                    key={x.name}
+                    type="button"
+                    aria-label={x.name}
+                    data-tip={x.name}
+                    onClick={() => apply((d) => void (d.transitions[sel.i] = { name: x.name, d: x.name === "Cut" ? 0 : d.transitions[sel.i].d || 0.8 }))}
+                    className={`${tipAt(k % 3 === 2 ? "end" : "top")} flex justify-center rounded-md border p-1 ${x.name === tr.name ? "border-sky-400" : "border-white/10 hover:border-white/40"}`}
+                  >
+                    <TransitionIcon name={x.name} width={56} />
+                  </button>
+                ))}
+              </div>
+              {tr.name !== "Cut" && (
+                <label className="flex flex-col gap-1 text-xs text-white/60">
+                  Length: {tr.d.toFixed(1)} s{overlap(tl, sel.i) < tr.d && ` (${overlap(tl, sel.i).toFixed(1)} s fits these scenes)`}
+                  <input type="range" min={0.2} max={2} step={0.1} value={tr.d} onChange={(e) => apply((d) => void (d.transitions[sel.i].d = Number(e.target.value)))} />
+                </label>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-white/50">Select a scene or a transition to edit it. Add screens with the + at the end of the timeline.</p>
+          )}
+        </aside>
+      </div>
+
+      <div className="space-y-2">
+        <p className="text-sm text-white/60">Renders</p>
+        {renderItems.length === 0 ? (
+          <p className="text-sm text-white/40">None yet. Render to make the video; it&apos;s also saved to the library.</p>
+        ) : (
+          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {renderItems.map((g) => (
+              <GenerationCard key={g.id} g={g} />
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {modal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Add a screen" onPointerDown={(e) => e.target === e.currentTarget && setModal(null)}>
+          {modal.step === "menu" ? (
+            <div className="space-y-3 rounded-xl border border-white/15 bg-neutral-900 p-4">
+              <div className="flex items-center justify-between gap-6">
+                <p className="font-medium">Add a screen</p>
+                <IconButton icon="x" label="Close (Esc)" tip="bottom" variant="ghost" onClick={() => setModal(null)} />
+              </div>
+              <div className="flex gap-2">
+                <MenuTile icon="video" label="Video from your library" onClick={() => setModal({ step: "pick", type: "video" })} />
+                <MenuTile icon="image" label="Image from your library" onClick={() => setModal({ step: "pick", type: "image" })} />
+                <MenuTile icon="color" label="Color screen" onClick={() => addScene({ id: newId(), type: "color", name: "Color", color: "#111111", d: 1 })} />
+                <MenuTile icon="text" label="Title card" onClick={() => addScene({ id: newId(), type: "text", name: "Title", color: "#1b1740", textColor: "#ffffff", text: "Your title", d: 2 })} />
+                <a
+                  href="/video"
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="Generate a clip (opens Video)"
+                  data-tip="Generate a clip (opens Video)"
+                  className={`${tipAt("end")} flex size-16 items-center justify-center rounded-lg border border-white/15 text-white/80 hover:bg-white/10 hover:text-white`}
+                >
+                  <Icon name="sparkles" className="size-6" />
+                </a>
+              </div>
+              <p className="text-xs text-white/40">Added at the end. Generated clips show up under Video once they finish.</p>
+            </div>
+          ) : (
+            <MediaPicker
+              type={modal.type}
+              items={allMedia.filter((m) => m.type === modal.type)}
+              replacing={modal.replace != null}
+              onPick={pick}
+              onBack={() => setModal(modal.replace != null ? null : { step: "menu" })}
+              onRefresh={() => router.refresh()}
+              onUpload={upload}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Kbd({ children }: { children: ReactNode }) {
+  return <kbd className="rounded border border-white/20 bg-white/5 px-1 font-mono text-[10px] text-white/70">{children}</kbd>;
+}
+
+function MenuTile({ icon, label, onClick }: { icon: IconName; label: string; onClick: () => void }) {
+  return (
+    <button type="button" aria-label={label} data-tip={label} onClick={onClick} className={`${tipAt("top")} flex size-16 items-center justify-center rounded-lg border border-white/15 text-white/80 hover:bg-white/10 hover:text-white`}>
+      <Icon name={icon} className="size-6" />
+    </button>
+  );
+}
+
+function MediaPicker({
+  type,
+  items,
+  replacing,
+  onPick,
+  onBack,
+  onRefresh,
+  onUpload,
+}: {
+  type: "video" | "image";
+  items: MediaItem[];
+  replacing: boolean;
+  onPick: (m: MediaItem) => void;
+  onBack: () => void;
+  onRefresh: () => void;
+  onUpload: (f: File) => void;
+}) {
+  const file = useRef<HTMLInputElement>(null);
+  return (
+    <div className="flex max-h-[85vh] w-full max-w-3xl flex-col gap-3 rounded-xl border border-white/15 bg-neutral-900 p-4">
+      <div className="flex items-center gap-2">
+        <IconButton icon="back" label={replacing ? "Close" : "Back"} tip="bottom" variant="ghost" onClick={onBack} />
+        <p className="flex-1 font-medium">{replacing ? `Replace with ${type === "image" ? "an image" : "a video"}` : `Add ${type === "image" ? "an image" : "a video"}`}</p>
+        {type === "image" && (
+          <>
+            <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])} />
+            <IconButton icon="upload" label="Upload an image" tip="bottom" onClick={() => file.current?.click()} />
+          </>
+        )}
+        <IconButton icon="refresh" label="Refresh the library" tip="bottom" onClick={onRefresh} />
+      </div>
+      {items.length === 0 ? (
+        <p className="text-sm text-white/50">No {type}s in the library yet.</p>
+      ) : (
+        <ul className="grid grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-4">
+          {items.map((m) => (
+            <li key={m.id}>
+              <button type="button" onClick={() => onPick(m)} className="w-full space-y-1 rounded-lg border border-white/10 p-1 text-left hover:border-white/40">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={thumb(m) ?? m.url} alt="" loading="lazy" className="aspect-video w-full rounded bg-black object-cover" />
+                <span className="line-clamp-1 text-xs text-white/70">{m.label}</span>
+                {m.durationS != null && <span className="text-[11px] text-white/40">{m.durationS}s</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** One scene in the preview at `local` seconds into it; videos follow the playhead. */
+function SceneLayer({ scene, item, local, playing }: { scene: Scene; item: MediaItem | undefined; local: number; playing: boolean }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const inS = scene.type === "video" ? scene.inS : 0;
+  useEffect(() => {
+    const v = video.current;
+    if (!v) return;
+    const want = inS + Math.max(0, local);
+    if (playing) {
+      if (v.paused) void v.play().catch(() => {});
+      if (Math.abs(v.currentTime - want) > 0.25) v.currentTime = want;
+    } else {
+      if (!v.paused) v.pause();
+      if (Math.abs(v.currentTime - want) > 0.01) v.currentTime = want;
+    }
+  }, [inS, local, playing]);
+  if (scene.type === "color") return <div className="absolute inset-0" style={{ background: scene.color }} />;
+  if (scene.type === "text")
+    return (
+      <div className="absolute inset-0 flex items-center justify-center overflow-hidden" style={{ background: scene.color }}>
+        <div className="px-[8%] text-center break-words whitespace-pre-wrap" style={{ color: scene.textColor, font: TITLE_FONT.replace("{size}", `${TITLE_SIZE * 100}cqh`), lineHeight: 1.15 }}>
+          {scene.text}
+        </div>
+      </div>
+    );
+  if (!item) return <div className="absolute inset-0 flex items-center justify-center text-sm text-white/50">This {scene.type} is no longer in the library</div>;
+  if (scene.type === "image")
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={item.url} alt="" className="absolute inset-0 h-full w-full object-contain" />;
+  return <video ref={video} src={item.url} playsInline preload="auto" className="absolute inset-0 h-full w-full object-contain" />;
+}

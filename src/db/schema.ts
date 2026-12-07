@@ -83,6 +83,8 @@ export type ModelCapabilities = {
   requiresMask?: boolean;
   /** Only edits an existing image (Edit image's Revise); hidden from model pickers. */
   editOnly?: boolean;
+  /** Internal models (Studio's render): never offered in model pickers. */
+  hidden?: boolean;
   /** Training models: allowed step counts. */
   trainingSteps?: number[];
   /** Text-to-speech models: voices on offer. */
@@ -95,7 +97,7 @@ export type ModelCapabilities = {
 
 export const models = pgTable("models", {
   id: text("id").primaryKey(), // our id, e.g. "flux-schnell"
-  provider: text("provider", { enum: ["fal", "byteplus", "elevenlabs", "claude", "replicate", "animation", "mock"] }).notNull(),
+  provider: text("provider", { enum: ["fal", "byteplus", "elevenlabs", "claude", "replicate", "animation", "studio", "mock"] }).notNull(),
   endpoint: text("endpoint").notNull(), // provider endpoint id, e.g. "fal-ai/flux/schnell"
   kind: text("kind", { enum: ["image", "video", "lipsync", "tts", "train", "llm"] }).notNull(),
   name: text("name").notNull(),
@@ -336,6 +338,19 @@ export const canvases = pgTable("canvases", {
   name: text("name").notNull().default("Untitled board"),
   graph: jsonb("graph").$type<{ nodes: unknown[]; edges: unknown[]; viewport?: unknown }>().notNull().default({ nodes: [], edges: [] }),
   results: jsonb("results").$type<Record<string, string>>().notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Studio: a video edited from library clips, images, color screens and title cards, with transitions
+// between them. `timeline` is the editor's state (lib/studio-timeline.ts); rendering it makes a video job.
+export const studioProjects = pgTable("studio_projects", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull().default("Untitled video"),
+  timeline: jsonb("timeline").$type<Record<string, unknown>>().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
