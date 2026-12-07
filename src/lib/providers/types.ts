@@ -94,6 +94,9 @@ export type VideoInputs = {
   characterName?: string | null;
   /** Animation: your own voice-over lines (one per line) instead of Claude's. */
   voiceScript?: string | null;
+  /** Animation: which parts of the sound are on (both when unset). */
+  voiceOver?: boolean;
+  music?: boolean;
 };
 
 export type ProviderOutput = {

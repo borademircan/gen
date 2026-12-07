@@ -38,8 +38,10 @@ const jobs = new Map<string, { done: false } | ({ done: true } & Made) | { done:
 async function make(i: VideoInputs): Promise<Made> {
   const [width, height] = SIZES[i.resolution ?? "720p"]?.[i.ratio ?? "16:9"] ?? [1280, 720];
   // With sound on, the voice-over and music are made first, so the animation can be timed to what is said.
-  const vo = i.generateAudio ? await makeVoiceOver(i.prompt, i.duration, i.voiceScript) : null;
-  const systemPrompt = [system(width, height, i.duration), vo ? voiceOverBrief(vo.lines) : ""].filter(Boolean).join("\n\n");
+  // Jobs from before the two switches only have generateAudio, which meant both.
+  const parts = { voice: i.voiceOver ?? i.generateAudio, music: i.music ?? i.generateAudio };
+  const vo = i.generateAudio && (parts.voice || parts.music) ? await makeVoiceOver(i.prompt, i.duration, i.voiceScript, parts) : null;
+  const systemPrompt = [system(width, height, i.duration), vo?.lines.length ? voiceOverBrief(vo.lines) : ""].filter(Boolean).join("\n\n");
   const { text } = await runClaude({ prompt: i.prompt, systemPrompt, maxTurns: 1, effort: "medium" });
   const html = extractHtml(text);
   if (!html) throw new Error("Claude didn't write an HTML page. Try again or reword the prompt.");

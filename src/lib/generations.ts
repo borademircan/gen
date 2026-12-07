@@ -247,6 +247,9 @@ const videoInput = z.object({
   characterId: z.string().uuid().nullish(),
   /** Animation: your own voice-over, one spoken line per line. */
   voiceScript: z.string().trim().max(3000, "Voice-over script is too long (3000 characters max)").nullish(),
+  /** Animation: voice-over and background music switch on and off separately (both follow generateAudio when unset). */
+  voiceOver: z.boolean().nullish(),
+  music: z.boolean().nullish(),
 });
 
 export async function createVideoGeneration(
@@ -260,7 +263,7 @@ export async function createVideoGeneration(
 ) {
   const parsed = (opts.pendingPrompt?.length ? videoInput.extend({ prompt: openPrompt }) : videoInput).safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
-  const { modelId, prompt, duration, generateAudio, startAssetId, characterId } = parsed.data;
+  const { modelId, prompt, duration, startAssetId, characterId } = parsed.data;
   const voiceScript = parsed.data.voiceScript || null;
   const startFrom = opts.startFrom ?? (opts.waitFor ? { sourceGenerationId: opts.waitFor } : null);
   if (startFrom && (startAssetId || characterId)) throw new InputError("A chained video step can't also have a start frame");
@@ -314,11 +317,16 @@ export async function createVideoGeneration(
   } else if (duration < (caps.minDuration ?? 1) || duration > (caps.maxDuration ?? 10)) {
     throw new InputError(`Duration must be ${caps.minDuration}–${caps.maxDuration} seconds`);
   }
+  // Animation splits sound into a voice-over and background music.
+  const split = Boolean(caps.supportsVoiceScript);
+  const voiceOver = split ? (parsed.data.voiceOver ?? parsed.data.generateAudio) : false;
+  const music = split ? (parsed.data.music ?? parsed.data.generateAudio) : false;
+  const generateAudio = split ? voiceOver || music : parsed.data.generateAudio;
   if (generateAudio && !caps.supportsAudio) throw new InputError("This model can't generate audio");
   if (voiceScript && !caps.supportsVoiceScript) throw new InputError(`${model.name} doesn't take a voice-over script`);
-  if (voiceScript && !generateAudio) throw new InputError("Turn Sound on to use a voice-over script");
+  if (voiceScript && !voiceOver) throw new InputError("Turn the voice on to use a voice-over script");
 
-  const estCostMicros = estimateVideoMicros(model.pricing, caps, { resolution, ratio, duration, audio: generateAudio });
+  const estCostMicros = estimateVideoMicros(model.pricing, caps, { resolution, ratio, duration, audio: split ? voiceOver : generateAudio, music });
 
   if (seedanceAssets) {
     const gen = await reserveAndCreateGeneration({
@@ -353,6 +361,7 @@ export async function createVideoGeneration(
       generateAudio,
       startAssetId: startAssetId ?? null,
       ...(voiceScript ? { voiceScript } : {}),
+      ...(split ? { voiceOver, music } : {}),
       // Shown on the library page as "first frame from"; the wait itself is a generation_waits row.
       ...(startFrom ? { keyframeGenerationId: startFrom.sourceGenerationId } : {}),
       ...opts.meta,

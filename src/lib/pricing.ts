@@ -126,6 +126,8 @@ export type VideoEstimateInput = {
   ratio?: string | null;
   duration: number;
   audio: boolean;
+  /** Animation's background music, switched separately from the voice (follows audio when unset). */
+  music?: boolean;
 };
 
 export function estimateVideoMicros(pricing: ModelPricing, caps: ModelCapabilities, v: VideoEstimateInput): number {
@@ -135,8 +137,9 @@ export function estimateVideoMicros(pricing: ModelPricing, caps: ModelCapabiliti
     return tokenCostMicros(pricing, tokens, { resolution: v.resolution });
   }
   if (pricing.unit === "second") {
-    const perMinute = pricing.perStartedMinute && (pricing.perStartedMinute.audio === undefined || pricing.perStartedMinute.audio === v.audio)
-      ? Math.ceil(v.duration / 60) * pricing.perStartedMinute.usd
+    const pm = pricing.perStartedMinute;
+    const perMinute = pm && (pm.audio === undefined || pm.audio === v.audio) && (pm.music === undefined || pm.music === (v.music ?? v.audio))
+      ? Math.ceil(v.duration / 60) * pm.usd
       : 0;
     return Math.round((rateFor(pricing, { resolution: v.resolution, audio: v.audio }) * v.duration + perMinute) * MICROS);
   }

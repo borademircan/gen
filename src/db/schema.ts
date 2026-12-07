@@ -41,7 +41,7 @@ export type ModelPricing = {
   // fal bills megapixels rounded up per image.
   roundUp?: boolean;
   /** Per-second video only: a charge per started minute on top (e.g. music billed by the minute), optionally only with audio. */
-  perStartedMinute?: { audio?: boolean; usd: number };
+  perStartedMinute?: { audio?: boolean; music?: boolean; usd: number };
 };
 
 export type ModelCapabilities = {
@@ -49,7 +49,7 @@ export type ModelCapabilities = {
   aspectRatios?: string[]; // image models that take aspect_ratio instead of image_size
   maxImages?: number;
   supportsAudio?: boolean;
-  /** Animation: with sound on, takes your own voice-over lines instead of writing them. */
+  /** Animation: sound is a voice-over (which can take your own lines) and background music, switched separately. */
   supportsVoiceScript?: boolean;
   // Video models
   resolutions?: string[];

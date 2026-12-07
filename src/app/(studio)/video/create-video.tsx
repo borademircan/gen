@@ -81,6 +81,7 @@ export function CreateVideo({
   const [duration, setDuration] = useState(() => snap(model).duration);
   const [audio, setAudio] = useState(true);
   const [voiceScript, setVoiceScript] = useState("");
+  const [music, setMusic] = useState(true);
   const [start, setStart] = useState<AssetView | null>(initialStart);
   const [picking, setPicking] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -112,13 +113,17 @@ export function CreateVideo({
   // With a character, the chosen ratio shapes the keyframe, which then sets the video's ratio.
   const ratioFromImage = useStart && caps.startImageForcesRatio;
   const effectiveRatio = ratioFromImage ? null : ratio;
-  const effectiveAudio = Boolean(caps.supportsAudio && audio);
-  const showScript = Boolean(caps.supportsVoiceScript && effectiveAudio);
+  // Animation: "Sound" becomes two switches, Voice (the audio state) and Music.
+  const split = Boolean(caps.supportsAudio && caps.supportsVoiceScript);
+  const voiceOn = Boolean(caps.supportsAudio && audio);
+  const musicOn = split && music;
+  const effectiveAudio = voiceOn || musicOn;
+  const showScript = split && voiceOn;
   let videoEstimate = 0;
   try {
     if (model) {
       const estRatio = characterId && !assetRefs && caps.startImageForcesRatio ? null : effectiveRatio;
-      videoEstimate = estimateVideoMicros(model.pricing, caps, { resolution, ratio: estRatio, duration, audio: effectiveAudio });
+      videoEstimate = estimateVideoMicros(model.pricing, caps, { resolution, ratio: estRatio, duration, audio: split ? voiceOn : effectiveAudio, music: musicOn });
     }
   } catch {
     videoEstimate = 0; // settings not ready yet (just switched model)
@@ -162,6 +167,7 @@ export function CreateVideo({
       startAssetId: useStart ? start!.id : null,
       characterId,
       voiceScript: showScript && voiceScript.trim() ? voiceScript : null,
+      ...(split ? { voiceOver: voiceOn, music: musicOn } : {}),
     });
     setSubmitting(false);
     if (res.ok) add(res.generation);
@@ -330,7 +336,13 @@ export function CreateVideo({
           {caps.supportsAudio && (
             <label className="flex items-center gap-2 pb-2 text-sm text-white/80">
               <input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} />
-              Sound
+              {split ? "Voice" : "Sound"}
+            </label>
+          )}
+          {split && (
+            <label className="flex items-center gap-2 pb-2 text-sm text-white/80">
+              <input type="checkbox" checked={music} onChange={(e) => setMusic(e.target.checked)} />
+              Music
             </label>
           )}
           <div className="ml-auto flex items-center gap-3">

@@ -21,43 +21,56 @@ const LEAD_IN = 0.4; // seconds of silence before the first line
 const GAP = 0.35; // between lines
 const WORDS_PER_SECOND = 2.3;
 const MUSIC_VOLUME = 0.18; // under the voice
+const MUSIC_ALONE_VOLUME = 0.8; // music only
 // fal's price for ElevenLabs Music: $0.60 per minute of output, rounded up to whole minutes.
 const MUSIC_USD_PER_MINUTE = 0.6;
 
 const maxLines = (seconds: number) => Math.min(12, Math.max(2, Math.ceil(seconds / 5)));
 
+export type SoundParts = { voice: boolean; music: boolean };
+
+const MUSIC_ASK = "describe instrumental background music that suits the video, in English, in one sentence: genre, mood, instruments, tempo. No lyrics, no artist names.";
+
 /**
- * Narration lines short enough to be spoken within the video, and a brief for the background music.
- * With your own script, its lines are used as they are and Claude only describes the music.
+ * Narration lines short enough to be spoken within the video, and a brief for the background music
+ * (each only when that part is on). Your own script's lines are used as they are.
  */
-async function writeNarration(brief: string, seconds: number, script?: string | null): Promise<{ lines: string[]; music: string }> {
+async function writeNarration(brief: string, seconds: number, script: string | null | undefined, parts: SoundParts): Promise<{ lines: string[]; music: string }> {
   const words = Math.max(6, Math.floor(seconds * WORDS_PER_SECOND * 0.8));
-  const own = script?.split("\n").map((l) => l.trim()).filter(Boolean) ?? [];
-  const system = own.length ? [
-    `Describe instrumental background music for a ${seconds}-second animated video, in English, in one sentence: genre, mood, instruments, tempo. No lyrics, no artist names.`,
-    `The video's voice-over says: ${JSON.stringify(own.join(" "))}`,
-    'Reply with JSON only, no code fence: {"music": "…"}',
-  ].join("\n") : [
-    `You write the voice-over for a ${seconds}-second animated video. It is spoken by one narrator.`,
-    `At most ${words} words in total, split into 1–${maxLines(seconds)} short lines; each line is one beat or scene of the video.`,
-    "Write in the same language as the brief. No stage directions, speaker names or sound effects.",
-    "Also describe instrumental background music that suits the video, in English, in one sentence: genre, mood, instruments, tempo. No lyrics, no artist names.",
-    'Reply with JSON only, no code fence: {"lines": ["…", "…"], "music": "…"}',
-  ].join("\n");
-  const { text } = await runClaude({ prompt: brief, systemPrompt: system, maxTurns: 1, effort: "low" });
-  const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
-  let lines: unknown;
+  const own = parts.voice ? (script?.split("\n").map((l) => l.trim()).filter(Boolean) ?? []) : [];
+  const writeLines = parts.voice && !own.length;
+  let lines: unknown = own;
   let music: unknown;
-  try {
-    ({ lines, music } = JSON.parse(json) as { lines?: unknown; music?: unknown });
-  } catch {
-    lines = null;
+  if (writeLines || parts.music) {
+    const system = writeLines
+      ? [
+          `You write the voice-over for a ${seconds}-second animated video. It is spoken by one narrator.`,
+          `At most ${words} words in total, split into 1–${maxLines(seconds)} short lines; each line is one beat or scene of the video.`,
+          "Write in the same language as the brief. No stage directions, speaker names or sound effects.",
+          ...(parts.music ? [`Also ${MUSIC_ASK}`] : []),
+          `Reply with JSON only, no code fence: {"lines": ["…", "…"]${parts.music ? ', "music": "…"' : ""}}`,
+        ]
+      : [
+          `For a ${seconds}-second animated video made from the brief, ${MUSIC_ASK}`,
+          ...(own.length ? [`The video's voice-over says: ${JSON.stringify(own.join(" "))}`] : []),
+          'Reply with JSON only, no code fence: {"music": "…"}',
+        ];
+    const { text } = await runClaude({ prompt: brief, systemPrompt: system.join("\n"), maxTurns: 1, effort: "low" });
+    try {
+      const out = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)) as { lines?: unknown; music?: unknown };
+      if (writeLines) lines = out.lines;
+      music = out.music;
+    } catch {
+      if (writeLines) lines = null;
+    }
   }
-  if (own.length) lines = own;
   const clean = Array.isArray(lines) ? lines.filter((l): l is string => typeof l === "string" && l.trim() !== "").map((l) => l.trim()) : [];
-  if (!clean.length) throw new Error("Claude didn't write a voice-over. Try again, or turn sound off.");
-  // Your own lines are all kept here; any that won't fit in the video are dropped when they're placed.
-  return { lines: own.length ? clean : clean.slice(0, maxLines(seconds)), music: typeof music === "string" && music.trim() ? music.trim() : "Calm, modern instrumental underscore" };
+  if (parts.voice && !clean.length) throw new Error("Claude didn't write a voice-over. Try again, or turn the voice off.");
+  return {
+    // Your own lines are all kept here; any that won't fit in the video are dropped when they're placed.
+    lines: own.length ? clean : clean.slice(0, maxLines(seconds)),
+    music: typeof music === "string" && music.trim() ? music.trim() : "Calm, modern instrumental underscore",
+  };
 }
 
 /** Instrumental music the length of the video (ElevenLabs Music through fal), or null when it can't be made. */
@@ -149,18 +162,26 @@ async function probeSeconds(audio: Buffer): Promise<number> {
 export type Music = { audio: Buffer; contentType: string };
 
 /**
- * Writes and speaks the narration and places the lines in time, and makes the background music.
- * Lines that wouldn't finish before the end are left out (the first one always stays).
- * Returns the lines, the music (null if it couldn't be made) and what both cost.
+ * The parts of the soundtrack that are on: the narration, spoken and placed in time (lines that
+ * wouldn't finish before the end are left out; the first one always stays), and the background music.
+ * Returns the lines (empty without a voice), the music (null when off, or if it couldn't be made
+ * alongside a voice) and what both cost.
  */
-export async function makeVoiceOver(brief: string, seconds: number, script?: string | null): Promise<{ lines: VoiceLine[]; music: Music | null; costMicros: number }> {
-  const { lines: texts, music: musicBrief } = await writeNarration(brief, seconds, script);
-  const musicJob = makeMusic(musicBrief, seconds);
-  const { model, voice } = await narrator();
+export async function makeVoiceOver(
+  brief: string,
+  seconds: number,
+  script: string | null | undefined,
+  parts: SoundParts,
+): Promise<{ lines: VoiceLine[]; music: Music | null; costMicros: number }> {
+  const { lines: texts, music: musicBrief } = await writeNarration(brief, seconds, script, parts);
+  const musicJob = parts.music ? makeMusic(musicBrief, seconds) : Promise.resolve(null);
   const lines: VoiceLine[] = [];
   let costMicros = 0;
   let t = LEAD_IN;
+  const speaker = texts.length ? await narrator() : null;
   for (const text of texts) {
+    if (!speaker) break;
+    const { model, voice } = speaker;
     const s = await speak(model, voice, text);
     costMicros += Math.round((text.length / 1000) * model.pricing.usd * MICROS);
     if (lines.length && t + s.seconds > seconds - 0.2) break;
@@ -168,6 +189,8 @@ export async function makeVoiceOver(brief: string, seconds: number, script?: str
     t += s.seconds + GAP;
   }
   const music = await musicJob;
+  // With music only, the music is the whole soundtrack, so the job fails without it.
+  if (!lines.length && !music) throw new Error("Couldn't make the background music. Try again, or turn the voice on.");
   return { lines, music: music && { audio: music.audio, contentType: music.contentType }, costMicros: costMicros + (music?.costMicros ?? 0) };
 }
 
@@ -202,7 +225,7 @@ export async function mixVoiceOver(video: Buffer, lines: VoiceLine[], music: Mus
       await writeFile(f, music.audio);
       inputs.push("-i", f);
       const fade = Math.max(0, seconds - 1.5).toFixed(2);
-      filters.push(`[${lines.length + 1}:a]volume=${MUSIC_VOLUME},afade=t=out:st=${fade}:d=1.5[m]`);
+      filters.push(`[${lines.length + 1}:a]volume=${lines.length ? MUSIC_VOLUME : MUSIC_ALONE_VOLUME},afade=t=out:st=${fade}:d=1.5[m]`);
       parts.push("[m]");
     }
     filters.push(`${parts.join("")}amix=inputs=${parts.length}:normalize=0,apad[aout]`);
