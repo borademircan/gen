@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { renderAnimation } from "@/lib/animation/render";
+import { makeVoiceOver, mixVoiceOver, voiceOverBrief } from "@/lib/animation/voice";
 import { runClaude } from "@/lib/claude-cli";
 import type { ModelProvider, ProviderResult, VideoInputs } from "./types";
 
@@ -31,15 +32,20 @@ function extractHtml(text: string): string | null {
   return end > start ? text.slice(start, end + 7) : text.slice(start);
 }
 
-const jobs = new Map<string, { done: false } | { done: true; video: Buffer; width: number; height: number; seconds: number } | { done: true; error: string }>();
+type Made = { video: Buffer; width: number; height: number; seconds: number; costMicros?: number };
+const jobs = new Map<string, { done: false } | ({ done: true } & Made) | { done: true; error: string }>();
 
-async function make(i: VideoInputs) {
+async function make(i: VideoInputs): Promise<Made> {
   const [width, height] = SIZES[i.resolution ?? "720p"]?.[i.ratio ?? "16:9"] ?? [1280, 720];
-  const { text } = await runClaude({ prompt: i.prompt, systemPrompt: system(width, height, i.duration), maxTurns: 1, effort: "medium" });
+  // With sound on, the voice-over is made first, so the animation can be timed to what is said.
+  const vo = i.generateAudio ? await makeVoiceOver(i.prompt, i.duration) : null;
+  const systemPrompt = [system(width, height, i.duration), vo ? voiceOverBrief(vo.lines) : ""].filter(Boolean).join("\n\n");
+  const { text } = await runClaude({ prompt: i.prompt, systemPrompt, maxTurns: 1, effort: "medium" });
   const html = extractHtml(text);
   if (!html) throw new Error("Claude didn't write an HTML page. Try again or reword the prompt.");
-  const video = await renderAnimation({ html, width, height, durationS: i.duration });
-  return { video, width, height, seconds: i.duration };
+  let video = await renderAnimation({ html, width, height, durationS: i.duration });
+  if (vo) video = await mixVoiceOver(video, vo.lines, i.duration);
+  return { video, width, height, seconds: i.duration, costMicros: vo?.costMicros };
 }
 
 export const animationProvider: ModelProvider = {
@@ -71,6 +77,9 @@ export const animationProvider: ModelProvider = {
     const r = jobs.get(jobId);
     jobs.delete(jobId);
     if (!r?.done || !("video" in r)) throw new Error("The animation is no longer available. Run it again.");
-    return { outputs: [{ data: r.video, contentType: "video/mp4", width: r.width, height: r.height, durationS: r.seconds }] };
+    return {
+      outputs: [{ data: r.video, contentType: "video/mp4", width: r.width, height: r.height, durationS: r.seconds }],
+      costMicros: r.costMicros,
+    };
   },
 };

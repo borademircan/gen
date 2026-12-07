@@ -392,17 +392,18 @@ const FAL_VIDEO_MODELS: NewModel[] = [
     endpoint: "claude+chromium",
     kind: "video",
     name: "Animation (Claude)",
-    description: "Motion graphics, titles and explainers that Claude designs and animates. No sound. Free on your Claude plan; takes a few minutes.",
+    description: "Motion graphics, titles and explainers that Claude designs and animates. Sound on adds a voice-over (ElevenLabs) that the animation is timed to. Free on your Claude plan apart from the voice; takes a few minutes.",
     tier: "budget",
-    pricing: { unit: "second", usd: 0 },
+    // The voice-over is charged at what its speech actually cost; this rate is only the estimate.
+    pricing: { unit: "second", usd: 0, rates: [{ audio: true, usd: 0.0015 }] },
     capabilities: {
       resolutions: ["720p", "1080p"],
       ratios: ["16:9", "9:16", "1:1"],
       durations: [5, 10, 15, 20, 30],
-      supportsAudio: false,
+      supportsAudio: true,
       supportsStartImage: false,
     },
-    priceSource: "Runs on your Claude plan and this server: no per-video charge",
+    priceSource: "Runs on your Claude plan and this server: no per-video charge. Voice-over: ElevenLabs speech per 1,000 characters",
     sortOrder: 51,
   },
 ];

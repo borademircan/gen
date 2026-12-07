@@ -110,6 +110,8 @@ export type ProviderResult = {
   billedTokens?: number;
   /** Images the provider's safety filter blacked out: left out of outputs, but still billed. */
   blocked?: number;
+  /** What the job actually cost, when the provider works it out itself (animation voice-over). */
+  costMicros?: number;
 };
 
 export type StartImage = { data: Buffer; contentType: string };

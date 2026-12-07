@@ -64,6 +64,7 @@ function webhookUrlFor(provider: Model["provider"]): string | undefined {
  * otherwise computes from the list price and the actual output size.
  */
 function actualCostMicros(gen: Generation, model: Model, res: ProviderResult, talkSeconds?: number | null): number {
+  if (res.costMicros != null) return res.costMicros;
   if (model.pricing.unit === "mtoken") {
     return res.billedTokens != null
       ? tokenCostMicros(model.pricing, res.billedTokens, { resolution: (gen.inputs as VideoInputs).resolution })
