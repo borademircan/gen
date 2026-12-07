@@ -63,10 +63,10 @@ export const elevenlabsProvider: ModelProvider = {
   },
 };
 
-// ---------- The account's voices (premade, cloned, designed…), cached for 10 minutes ----------
+// ---------- The account's voices (premade, cloned, designed…), cached for a minute ----------
 
 export type Voice = { id: string; label: string };
-const VOICES_TTL_MS = 10 * 60_000;
+const VOICES_TTL_MS = 60_000; // short, so a voice added in ElevenLabs shows up within a minute
 const g = globalThis as unknown as { __elevenVoices?: { at: number; key: string; voices: Voice[] } };
 
 type VoicesPage = {
