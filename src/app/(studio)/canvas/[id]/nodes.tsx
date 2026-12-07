@@ -3,7 +3,7 @@
 import { Handle, Position, useEdges, useNodes, useReactFlow, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import Link from "next/link";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { FIELD_TYPES, fieldTypeOf, fieldTypesFor, INPUTS, OUTPUT, outputOf, SET_PREFIX, SETTINGS, settingOf, type FieldType, type NodeType, type PortType, type SettingKind } from "@/lib/graph-ports";
+import { FIELD_TYPES, fieldTypeOf, fieldTypesFor, INPUTS, linesToOptions, sliderValues, OUTPUT, outputOf, SET_PREFIX, SETTINGS, settingOf, type FieldType, type NodeType, type PortType, type SettingKind } from "@/lib/graph-ports";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { formatUsd, IMAGE_ASPECT_LABELS, IMAGE_SIZE_LABELS, type ImageSize } from "@/lib/pricing";
 import type { LoraHit, LoraSource } from "@/lib/loras";
@@ -234,11 +234,18 @@ export function FieldNode({ id, data }: P) {
   const nodes = useNodes();
   const fieldType = fieldTypeOf(data);
   const isText = FIELD_TYPES[fieldType].text;
+  // "My own values": typed options or a slider range, put out as text instead of filling a setting.
+  const custom = data.custom === true && !isText;
   const out = outputOf("field", data);
+  const saved = Array.isArray(data.options) ? (data.options as Choice[]) : [];
+  const range = (data.range as { min: number; max: number; step: number } | undefined) ?? DEFAULT_RANGE;
+  // Typed options and range boxes keep what's typed (blank lines, a lone "-") until it makes sense.
+  const [draft, setDraft] = useState(() => saved.map((o) => o.label).join("\n"));
+  const [box, setBox] = useState(() => ({ min: String(range.min), max: String(range.max), step: String(range.step) }));
   const targets = edges.filter((e) => e.source === id && settingOf(e.targetHandle)).map((e) => ({ key: settingOf(e.targetHandle)!, node: nodes.find((x) => x.id === e.target) }));
   // Which types fit what's connected (a checkbox for on/off settings, a slider for numbers); all until connected.
   const kinds = targets.map(({ key, node }) => (node ? SETTINGS[node.type as NodeType]?.[key]?.kind : undefined)).filter((k): k is SettingKind => Boolean(k));
-  const allowed = kinds.length ? fieldTypesFor(kinds) : (Object.keys(FIELD_TYPES) as FieldType[]);
+  const allowed = custom ? fieldTypesFor([], true) : kinds.length ? fieldTypesFor(kinds) : (Object.keys(FIELD_TYPES) as FieldType[]);
   const misfit = !allowed.includes(fieldType);
   useEffect(() => {
     if (misfit) update(id, { fieldType: "dropdown" });
@@ -246,12 +253,42 @@ export function FieldNode({ id, data }: P) {
   // The output dot changes between "setting" and "text" with the type.
   useEffect(() => updateInternals(id), [out, id, updateInternals]);
 
+  /** Options and start value for a custom field of type t. */
+  function customValues(t: FieldType, r = range) {
+    const options = t === "slider" ? sliderValues(r) : linesToOptions(draft);
+    const value = options.some((o) => o.value === data.value) ? String(data.value) : (options[0]?.value ?? "");
+    return { options, value };
+  }
+
   function setType(t: FieldType) {
-    // Switching between a choice and text: the old connections no longer fit, so they go.
-    if (FIELD_TYPES[t].text !== isText) {
-      setEdges((es) => es.filter((e) => e.source !== id));
-      update(id, { fieldType: t, options: [], value: "" });
-    } else update(id, { fieldType: t });
+    const toText = FIELD_TYPES[t].text;
+    // Whether the field puts out text decides what its dot connects to; when that changes, the connections go.
+    if ((toText || custom) !== (isText || custom)) setEdges((es) => es.filter((e) => e.source !== id));
+    if (toText !== isText) update(id, { fieldType: t, options: [], value: "" });
+    else if (custom) update(id, { fieldType: t, ...(t === "slider" ? { range } : {}), ...customValues(t) });
+    else update(id, { fieldType: t });
+  }
+
+  function setCustom(on: boolean) {
+    // Settings and prompts take different dots, so switching drops the connections.
+    setEdges((es) => es.filter((e) => e.source !== id));
+    const t: FieldType = on && fieldType === "checkbox" ? "dropdown" : fieldType;
+    setDraft("");
+    update(id, { custom: on, fieldType: t, ...(on && t === "slider" ? { range, options: sliderValues(range), value: sliderValues(range)[0]?.value ?? "" } : { options: [], value: "" }) });
+  }
+
+  function setLines(text: string) {
+    setDraft(text);
+    const options = linesToOptions(text);
+    update(id, { options, value: options.some((o) => o.value === data.value) ? data.value : (options[0]?.value ?? "") });
+  }
+
+  function setRange(k: "min" | "max" | "step", v: string) {
+    const next = { ...box, [k]: v };
+    setBox(next);
+    const r = { min: Number(next.min), max: Number(next.max), step: Number(next.step) };
+    if (![r.min, r.max, r.step].every((n) => v.trim() !== "" && Number.isFinite(n)) || !(r.step > 0) || r.max < r.min) return;
+    update(id, { range: r, ...customValues("slider", r) });
   }
 
   const typePicker = (
@@ -272,11 +309,10 @@ export function FieldNode({ id, data }: P) {
   const own = targets[0]?.node ? String(targets[0].node.data[targets[0].key] ?? "") : "";
   // Connected to several settings: only the values all of them take.
   const choices = lists.length ? lists.reduce((a, b) => a.filter((x) => b.some((y) => y.value === x.value))) : [];
-  const saved = Array.isArray(data.options) ? (data.options as Choice[]) : [];
   const ticked = choices.filter((c) => saved.some((o) => o.value === c.value));
-  const offered = ticked.length ? ticked : choices; // a newly connected field offers everything
+  const offered = custom ? saved : ticked.length ? ticked : choices; // a newly connected field offers everything
   const value = offered.some((o) => o.value === data.value) ? String(data.value) : offered.some((o) => o.value === own) ? own : (offered[0]?.value ?? "");
-  const stale = choices.length > 0 && (JSON.stringify(offered) !== JSON.stringify(saved) || value !== data.value);
+  const stale = !custom && choices.length > 0 && (JSON.stringify(offered) !== JSON.stringify(saved) || value !== data.value);
   useEffect(() => {
     if (stale) update(id, { options: offered, value });
   }, [stale, id, offered, value, update]);
@@ -295,7 +331,7 @@ export function FieldNode({ id, data }: P) {
         {typePicker}
         <input value={String(data.placeholder ?? "")} onChange={(e) => update(id, { placeholder: e.target.value })} placeholder="Hint inside the box (optional)" maxLength={200} className={field} />
         <label className="block space-y-0.5 text-[10px] text-white/50">
-          <span>Starts with (also used when you run the board)</span>
+          <span>Starts with (the app&apos;s default; also used when you run the board)</span>
           {fieldType === "textarea" ? (
             <textarea value={String(data.value ?? "")} onChange={(e) => update(id, { value: e.target.value })} rows={3} maxLength={max} className={area} />
           ) : (
@@ -307,11 +343,52 @@ export function FieldNode({ id, data }: P) {
     );
   }
 
+  const startsWith = (
+    <label className="block space-y-0.5 text-[10px] text-white/50">
+      <span>Starts with (also used when you run the board)</span>
+      <select value={value} onChange={(e) => update(id, { value: e.target.value })} className={field}>
+        {offered.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
   return (
     <Shell id={id} type="field" out={out}>
       <input value={String(data.label ?? "")} onChange={(e) => update(id, { label: e.target.value })} placeholder="Label in the app, e.g. Aspect ratio" maxLength={60} className={field} />
       {typePicker}
-      {choices.length === 0 ? (
+      <label className="block space-y-0.5 text-[10px] text-white/50">
+        <span>Values</span>
+        <select value={custom ? "own" : "setting"} onChange={(e) => setCustom(e.target.value === "own")} className={field}>
+          <option value="setting">From a connected setting</option>
+          <option value="own">My own</option>
+        </select>
+      </label>
+      {custom ? (
+        <>
+          {fieldType === "slider" ? (
+            <div className="grid grid-cols-3 gap-1">
+              {(["min", "max", "step"] as const).map((k) => (
+                <label key={k} className="block space-y-0.5 text-[10px] capitalize text-white/50">
+                  <span>{k}</span>
+                  <input type="number" value={box[k]} onChange={(e) => setRange(k, e.target.value)} className={field} />
+                </label>
+              ))}
+            </div>
+          ) : (
+            <label className="block space-y-0.5 text-[10px] text-white/50">
+              <span>Options, one per line</span>
+              <textarea value={draft} onChange={(e) => setLines(e.target.value)} rows={4} placeholder={"Sunny beach\nRainy city\nSnowy forest"} className={`nodrag nowheel ${area}`} />
+            </label>
+          )}
+          {offered.length > 0 ? startsWith : <p className="text-[10px] text-amber-300/80">{fieldType === "slider" ? "Max must be at least min, and step above 0." : "Add at least one option."}</p>}
+          {fieldType === "slider" && offered.length === 100 && <p className="text-[10px] text-white/40">The slider stops at 100 notches.</p>}
+          <p className="text-[10px] leading-snug text-white/40">Connect the yellow dot on the right to a Prompt or Script. The pick goes in as text.</p>
+        </>
+      ) : choices.length === 0 ? (
         <p className="text-[10px] leading-snug text-white/40">
           Connect the orange dot on the right to a setting&apos;s orange dot (model, ratio, duration, voice…). When the board is saved as an app, the app asks for this choice.
         </p>
@@ -328,21 +405,14 @@ export function FieldNode({ id, data }: P) {
               </li>
             ))}
           </ul>
-          <label className="block space-y-0.5 text-[10px] text-white/50">
-            <span>Starts with (also used when you run the board)</span>
-            <select value={value} onChange={(e) => update(id, { value: e.target.value })} className={field}>
-              {offered.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          {startsWith}
         </>
       )}
     </Shell>
   );
 }
+
+const DEFAULT_RANGE = { min: 1, max: 10, step: 1 };
 
 type P = NodeProps & { data: NodeData };
 

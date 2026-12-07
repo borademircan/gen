@@ -102,24 +102,61 @@ export function isTextField(data: Record<string, unknown> | undefined): boolean 
   return FIELD_TYPES[fieldTypeOf(data)].text;
 }
 
-/** What a node puts out: as OUTPUT, except a Form field of a text type puts out text. */
+/**
+ * A choice field with its own values (typed options, or a slider range) instead of a setting's.
+ * Like a text field, it puts its pick out as text, for prompts and scripts.
+ */
+export function hasCustomValues(data: Record<string, unknown> | undefined): boolean {
+  return data?.custom === true && !isTextField(data) && fieldTypeOf(data) !== "checkbox";
+}
+
+/** Whether a Form field puts out text (text types and custom-value choices) rather than a setting. */
+export function fieldPutsOutText(data: Record<string, unknown> | undefined): boolean {
+  return isTextField(data) || hasCustomValues(data);
+}
+
+/** What a node puts out: as OUTPUT, except a Form field that puts out text. */
 export function outputOf(type: NodeType, data?: Record<string, unknown>): PortType {
-  return type === "field" && isTextField(data) ? "text" : OUTPUT[type];
+  return type === "field" && fieldPutsOutText(data) ? "text" : OUTPUT[type];
 }
 
 /**
  * The field types that suit what a Form field is connected to: a checkbox only for on/off settings,
- * a slider only for numbers. Text types always (switching to one disconnects the settings).
+ * a slider only for numbers. Text types always (switching to one disconnects the settings). With its
+ * own values: dropdown, buttons or slider (no checkbox).
  */
-export function fieldTypesFor(kinds: SettingKind[]): FieldType[] {
+export function fieldTypesFor(kinds: SettingKind[], custom = false): FieldType[] {
   return (Object.keys(FIELD_TYPES) as FieldType[]).filter(
     (t) =>
       FIELD_TYPES[t].text ||
       t === "dropdown" ||
       t === "buttons" ||
-      (t === "checkbox" && kinds.length > 0 && kinds.every((k) => k === "boolean")) ||
-      (t === "slider" && kinds.length > 0 && kinds.every((k) => k === "number")),
+      (custom ? t === "slider" : false) ||
+      (!custom && t === "checkbox" && kinds.length > 0 && kinds.every((k) => k === "boolean")) ||
+      (!custom && t === "slider" && kinds.length > 0 && kinds.every((k) => k === "number")),
   );
+}
+
+/** A custom slider's values: min to max in steps (at most 100 notches). */
+export function sliderValues(range: { min: number; max: number; step: number }): { value: string; label: string }[] {
+  const { min, max, step } = range;
+  if (!(step > 0) || !(max >= min)) return [];
+  const count = Math.min(100, Math.floor((max - min) / step + 1e-9) + 1);
+  return Array.from({ length: count }, (_, i) => {
+    const v = String(Number((min + i * step).toFixed(6)));
+    return { value: v, label: v };
+  });
+}
+
+/** One option per line (blank lines and repeats dropped), as Form field options. */
+export function linesToOptions(text: string): { value: string; label: string }[] {
+  const seen = new Set<string>();
+  return text
+    .split("\n")
+    .map((l) => l.trim().slice(0, 200))
+    .filter((l) => l && !seen.has(l) && seen.add(l))
+    .slice(0, 100)
+    .map((l) => ({ value: l, label: l }));
 }
 
 /** "set.duration" → "duration"; null for an ordinary input port. */

@@ -6,7 +6,7 @@ import type { Model, User } from "@/db/schema";
 import { getCharacter } from "@/lib/characters";
 import { estimateTalkMicros, InputError, listGenerations, listModels } from "@/lib/generations";
 import { runGraph, validateGraph } from "@/lib/graph";
-import { applyFields, fieldTypeOf, isTextField, settingOf, type NodeType } from "@/lib/graph-ports";
+import { applyFields, fieldPutsOutText, fieldTypeOf, hasCustomValues, isTextField, settingOf, type NodeType } from "@/lib/graph-ports";
 import { estimateImageMicros, estimateVideoMicros, type ImageSize } from "@/lib/pricing";
 
 // One-click apps (Phase 6, milestone 3): an app is a board graph plus the inputs a person fills in.
@@ -38,6 +38,8 @@ const inputDef = z.discriminatedUnion("type", [
     optional: z.boolean().default(false),
     /** A text area instead of a one-line box. */
     multiline: z.boolean().default(false),
+    /** What the box starts with (a text Form field's starting text). */
+    default: z.string().max(2000).optional(),
   }),
   /** One of the studio's characters, picked when the app runs. */
   z.object({ id, type: z.literal("character"), label: z.string(), help: z.string().optional() }),
@@ -266,7 +268,7 @@ async function appGraph(recipe: Recipe, values: Record<string, string>) {
   for (const n of applyFields(filled, recipe.graph.edges)) {
     if (n.type === "field") {
       // A text field's answer feeds prompts, so it runs as a Text node; a choice is already in its settings.
-      if (isTextField(n.data)) nodes.push({ id: n.id, type: "text", data: { text: String(n.data.value ?? "") } });
+      if (fieldPutsOutText(n.data)) nodes.push({ id: n.id, type: "text", data: { text: String(n.data.value ?? "") } });
       continue;
     }
     let data = n.data;
@@ -328,7 +330,7 @@ const edgeId = (e: { source: string; sourceHandle?: string | null; target: strin
  */
 export async function boardFromRecipe(recipe: Pick<Recipe, "inputs" | "graph">): Promise<Board> {
   const pools = await modelPools();
-  const defaults = Object.fromEntries(recipe.inputs.map((i) => [i.id, i.type === "choice" ? i.options[0].value : ""]));
+  const defaults = Object.fromEntries(recipe.inputs.map((i) => [i.id, i.type === "choice" ? i.options[0].value : i.type === "text" ? (i.default ?? "") : ""]));
   const asRecipe = { ...recipe, slug: "board", name: "board", description: "board", sortOrder: 0 } as Recipe;
   const nodes = recipe.graph.nodes.map((n): BoardNode => {
     let data: Record<string, unknown> = { ...n.data };
@@ -339,7 +341,7 @@ export async function boardFromRecipe(recipe: Pick<Recipe, "inputs" | "graph">):
     if (input && n.type === "field") {
       // Keep the field's type (older apps have none: a choice shows as its display, text as a box).
       const type = input.type === "text" ? (input.multiline ? "textarea" : "text") : input.type === "choice" ? input.display : "dropdown";
-      data = { ...data, label: input.label, fieldType: data.fieldType ?? type, ...(input.type === "text" ? { placeholder: input.placeholder ?? "" } : {}) };
+      data = { ...data, label: input.label, fieldType: data.fieldType ?? type, ...(input.type === "text" ? { placeholder: input.placeholder ?? "", value: input.default ?? "" } : {}) };
     }
     if (input && n.type === "character") data = { ...data, characterId: "", ask: true, label: input.label };
     for (const f of TEXT_FIELDS) if (typeof data[f] === "string") data[f] = fill(data[f] as string, asRecipe, defaults);
@@ -466,16 +468,22 @@ export async function saveBoardAsApp(canvasId: string, board: { nodes: BoardNode
       const multiline = fieldTypeOf(data) === "textarea";
       const inputId = `in_${inputs.length + 1}`;
       const placeholder = String(data.placeholder ?? "").trim() || undefined;
-      inputs.push({ id: inputId, type: "text", label: name, placeholder, maxLength: multiline ? 2000 : 500, optional: false, multiline });
+      const maxLength = multiline ? 2000 : 500;
+      // Its starting text prefills the box in the app.
+      const start = String(data.value ?? "").slice(0, maxLength) || undefined;
+      inputs.push({ id: inputId, type: "text", label: name, placeholder, maxLength, optional: false, multiline, default: start });
       data.input = inputId;
     } else if (n.type === "field") {
       // A Form field becomes a choice in the app, starting with the board's own pick.
       const name = label || "Choice";
-      if (!board.edges.some((e) => e.source === n.id)) throw new InputError(`The form field “${name}” isn't connected to a setting.`);
+      const custom = hasCustomValues(data);
+      if (!board.edges.some((e) => e.source === n.id)) {
+        throw new InputError(`The form field “${name}” isn't connected to ${custom ? "a prompt or script" : "a setting"}.`);
+      }
       const options = (Array.isArray(data.options) ? (data.options as { value: unknown; label: unknown }[]) : [])
         .map((o) => ({ value: String(o?.value ?? ""), label: String(o?.label ?? o?.value ?? "") }))
         .filter((o) => o.value);
-      if (!options.length) throw new InputError(`Tick at least one option in the form field “${name}”.`);
+      if (!options.length) throw new InputError(custom ? `Add at least one value to the form field “${name}”.` : `Tick at least one option in the form field “${name}”.`);
       const first = options.findIndex((o) => o.value === data.value);
       if (first > 0) options.unshift(...options.splice(first, 1));
       const inputId = `in_${inputs.length + 1}`;

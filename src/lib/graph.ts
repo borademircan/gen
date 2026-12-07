@@ -12,7 +12,7 @@ import {
   InputError,
   type PendingOutput,
 } from "@/lib/generations";
-import { applyFields, FIELD_TYPES, INPUTS, isTextField, outputIndex, outputOf, SETTINGS, settingOf, type FieldType } from "@/lib/graph-ports";
+import { applyFields, FIELD_TYPES, fieldPutsOutText, INPUTS, outputIndex, outputOf, SETTINGS, settingOf, type FieldType } from "@/lib/graph-ports";
 import type { ExtraLora } from "@/lib/providers/types";
 import { enqueueReady } from "@/lib/waits";
 
@@ -84,7 +84,10 @@ const NODE_DEFS = z.discriminatedUnion("type", [
     data: z.object({
       label: z.string().max(60).default(""),
       fieldType: z.enum(Object.keys(FIELD_TYPES) as [FieldType, ...FieldType[]]).default("dropdown"),
-      options: z.array(z.object({ value: z.string().max(200), label: z.string().max(200) })).max(60).default([]),
+      options: z.array(z.object({ value: z.string().max(200), label: z.string().max(200) })).max(100).default([]),
+      /** Its own values (typed options or a slider range) instead of a connected setting's; puts out text. */
+      custom: z.boolean().default(false),
+      range: z.object({ min: z.number().finite(), max: z.number().finite(), step: z.number().finite().positive() }).optional(),
       value: z.string().max(2000).default(""),
       placeholder: z.string().max(200).default(""),
     }),
@@ -129,7 +132,7 @@ export function validateGraph(raw: unknown): { graph: Graph; order: GraphNode[] 
       const def = SETTINGS[to.type]?.[setting];
       if (!def) throw new InputError(`A ${to.type} node has no "${setting}" setting`);
       if (from.type !== "field") throw new InputError(`Only a Form field can set the ${def.label.toLowerCase()} of node "${to.id}"`);
-      if (isTextField(from.data)) throw new InputError(`The text field "${from.data.label || from.id}" can't set the ${def.label.toLowerCase()}; connect it to a prompt or script`);
+      if (fieldPutsOutText(from.data)) throw new InputError(`The form field "${from.data.label || from.id}" puts out text, so it can't set the ${def.label.toLowerCase()}; connect it to a prompt or script`);
       const key = `${e.target}:${e.targetHandle}`;
       if (counts.has(key)) throw new InputError(`The ${def.label.toLowerCase()} of node "${to.id}" has two form fields`);
       counts.set(key, 1);
@@ -235,8 +238,8 @@ export async function runGraph(
   try {
     for (const node of order) {
       if (node.type === "field") {
-        // A text field's answer feeds prompts like a Text node; a choice is already in the settings it fills.
-        if (isTextField(node.data)) out.set(node.id, [{ kind: "text", text: node.data.value }]);
+        // Text fields and custom-value choices feed prompts like a Text node; a setting choice is already in the settings it fills.
+        if (fieldPutsOutText(node.data)) out.set(node.id, [{ kind: "text", text: node.data.value }]);
         continue;
       }
       if (node.type === "text") {

@@ -27,7 +27,7 @@ export function AppRunner({
 }) {
   const { items, add } = useGenerationStreams(initial);
   const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(recipe.inputs.map((i) => [i.id, i.type === "choice" ? i.options[0].value : ""])),
+    Object.fromEntries(recipe.inputs.map((i) => [i.id, i.type === "choice" ? i.options[0].value : i.type === "text" ? (i.default ?? "") : ""])),
   );
   const [picked, setPicked] = useState<Record<string, AssetView>>({});
   const [busy, setBusy] = useState<string | null>(null);
