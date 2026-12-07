@@ -135,7 +135,10 @@ export function estimateVideoMicros(pricing: ModelPricing, caps: ModelCapabiliti
     return tokenCostMicros(pricing, tokens, { resolution: v.resolution });
   }
   if (pricing.unit === "second") {
-    return Math.round(rateFor(pricing, { resolution: v.resolution, audio: v.audio }) * v.duration * MICROS);
+    const perMinute = pricing.perStartedMinute && (pricing.perStartedMinute.audio === undefined || pricing.perStartedMinute.audio === v.audio)
+      ? Math.ceil(v.duration / 60) * pricing.perStartedMinute.usd
+      : 0;
+    return Math.round((rateFor(pricing, { resolution: v.resolution, audio: v.audio }) * v.duration + perMinute) * MICROS);
   }
   throw new Error(`estimateVideoMicros: unsupported pricing unit "${pricing.unit}"`);
 }

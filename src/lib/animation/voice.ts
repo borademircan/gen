@@ -9,38 +9,83 @@ import type { Model } from "@/db/schema";
 import { audioDurationSeconds } from "@/lib/audio";
 import { runClaude } from "@/lib/claude-cli";
 import { MICROS } from "@/lib/pricing";
-import { refreshSecrets } from "@/lib/secrets";
+import { refreshSecrets, secret } from "@/lib/secrets";
 
-// Voice-over for animations: Claude writes the narration, ElevenLabs speaks it one line at a time
-// (so each line's start and end are known exactly), the animation is then timed to those moments,
-// and the voice track is mixed into the recorded video.
+// Soundtrack for animations: Claude writes the narration and a music brief, ElevenLabs speaks the
+// narration one line at a time (so each line's start and end are known exactly) and composes an
+// instrumental bed through fal; the animation is timed to the lines, and both are mixed into the video.
 
 export type VoiceLine = { text: string; start: number; end: number; audio: Buffer; contentType: string };
 
 const LEAD_IN = 0.4; // seconds of silence before the first line
 const GAP = 0.35; // between lines
 const WORDS_PER_SECOND = 2.3;
+const MUSIC_VOLUME = 0.18; // under the voice
+// fal's price for ElevenLabs Music: $0.60 per minute of output, rounded up to whole minutes.
+const MUSIC_USD_PER_MINUTE = 0.6;
 
-/** Narration lines for the brief, short enough to be spoken within the video. */
-async function writeNarration(brief: string, seconds: number): Promise<string[]> {
+const maxLines = (seconds: number) => Math.min(12, Math.max(2, Math.ceil(seconds / 5)));
+
+/**
+ * Narration lines short enough to be spoken within the video, and a brief for the background music.
+ * With your own script, its lines are used as they are and Claude only describes the music.
+ */
+async function writeNarration(brief: string, seconds: number, script?: string | null): Promise<{ lines: string[]; music: string }> {
   const words = Math.max(6, Math.floor(seconds * WORDS_PER_SECOND * 0.8));
-  const system = [
+  const own = script?.split("\n").map((l) => l.trim()).filter(Boolean) ?? [];
+  const system = own.length ? [
+    `Describe instrumental background music for a ${seconds}-second animated video, in English, in one sentence: genre, mood, instruments, tempo. No lyrics, no artist names.`,
+    `The video's voice-over says: ${JSON.stringify(own.join(" "))}`,
+    'Reply with JSON only, no code fence: {"music": "…"}',
+  ].join("\n") : [
     `You write the voice-over for a ${seconds}-second animated video. It is spoken by one narrator.`,
-    `At most ${words} words in total, split into 1–6 short lines; each line is one beat or scene of the video.`,
+    `At most ${words} words in total, split into 1–${maxLines(seconds)} short lines; each line is one beat or scene of the video.`,
     "Write in the same language as the brief. No stage directions, speaker names or sound effects.",
-    'Reply with JSON only, no code fence: {"lines": ["…", "…"]}',
+    "Also describe instrumental background music that suits the video, in English, in one sentence: genre, mood, instruments, tempo. No lyrics, no artist names.",
+    'Reply with JSON only, no code fence: {"lines": ["…", "…"], "music": "…"}',
   ].join("\n");
   const { text } = await runClaude({ prompt: brief, systemPrompt: system, maxTurns: 1, effort: "low" });
   const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
   let lines: unknown;
+  let music: unknown;
   try {
-    lines = (JSON.parse(json) as { lines?: unknown }).lines;
+    ({ lines, music } = JSON.parse(json) as { lines?: unknown; music?: unknown });
   } catch {
     lines = null;
   }
+  if (own.length) lines = own;
   const clean = Array.isArray(lines) ? lines.filter((l): l is string => typeof l === "string" && l.trim() !== "").map((l) => l.trim()) : [];
   if (!clean.length) throw new Error("Claude didn't write a voice-over. Try again, or turn sound off.");
-  return clean.slice(0, 6);
+  // Your own lines are all kept here; any that won't fit in the video are dropped when they're placed.
+  return { lines: own.length ? clean : clean.slice(0, maxLines(seconds)), music: typeof music === "string" && music.trim() ? music.trim() : "Calm, modern instrumental underscore" };
+}
+
+/** Instrumental music the length of the video (ElevenLabs Music through fal), or null when it can't be made. */
+async function makeMusic(brief: string, seconds: number): Promise<{ audio: Buffer; contentType: string; costMicros: number } | null> {
+  const key = secret("FAL_KEY");
+  if (!key) return null;
+  try {
+    const res = await fetch("https://fal.run/fal-ai/elevenlabs/music", {
+      method: "POST",
+      headers: { authorization: `Key ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ prompt: brief, music_length_ms: Math.max(3000, Math.round(seconds * 1000)), force_instrumental: true }),
+      signal: AbortSignal.timeout(5 * 60_000),
+    });
+    if (!res.ok) throw new Error(`fal HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    const out = (await res.json()) as { audio?: { url?: string; content_type?: string } };
+    if (!out.audio?.url) throw new Error("no audio in the reply");
+    const file = await fetch(out.audio.url, { signal: AbortSignal.timeout(60_000) });
+    if (!file.ok) throw new Error(`download HTTP ${file.status}`);
+    return {
+      audio: Buffer.from(await file.arrayBuffer()),
+      contentType: out.audio.content_type ?? "audio/mpeg",
+      costMicros: Math.round(Math.ceil(seconds / 60) * MUSIC_USD_PER_MINUTE * MICROS),
+    };
+  } catch (e) {
+    // The video is still worth having with the voice alone.
+    console.warn(`[animation] background music failed, continuing without it: ${e instanceof Error ? e.message : e}`);
+    return null;
+  }
 }
 
 /** The text-to-speech model and voice to use: ElevenLabs direct (your own voices), else ElevenLabs through fal. */
@@ -101,12 +146,16 @@ async function probeSeconds(audio: Buffer): Promise<number> {
   }
 }
 
+export type Music = { audio: Buffer; contentType: string };
+
 /**
- * Writes and speaks the narration, and places the lines in time. Lines that wouldn't finish
- * before the end are left out (the first one always stays). Returns the lines and what the speech cost.
+ * Writes and speaks the narration and places the lines in time, and makes the background music.
+ * Lines that wouldn't finish before the end are left out (the first one always stays).
+ * Returns the lines, the music (null if it couldn't be made) and what both cost.
  */
-export async function makeVoiceOver(brief: string, seconds: number): Promise<{ lines: VoiceLine[]; costMicros: number }> {
-  const texts = await writeNarration(brief, seconds);
+export async function makeVoiceOver(brief: string, seconds: number, script?: string | null): Promise<{ lines: VoiceLine[]; music: Music | null; costMicros: number }> {
+  const { lines: texts, music: musicBrief } = await writeNarration(brief, seconds, script);
+  const musicJob = makeMusic(musicBrief, seconds);
   const { model, voice } = await narrator();
   const lines: VoiceLine[] = [];
   let costMicros = 0;
@@ -118,7 +167,8 @@ export async function makeVoiceOver(brief: string, seconds: number): Promise<{ l
     lines.push({ text, start: t, end: t + s.seconds, audio: s.audio, contentType: s.contentType });
     t += s.seconds + GAP;
   }
-  return { lines, costMicros };
+  const music = await musicJob;
+  return { lines, music: music && { audio: music.audio, contentType: music.contentType }, costMicros: costMicros + (music?.costMicros ?? 0) };
 }
 
 /** For the animation prompt: when each line is spoken. */
@@ -130,8 +180,10 @@ export function voiceOverBrief(lines: VoiceLine[]): string {
   ].join("\n");
 }
 
-/** The video with the voice lines mixed in at their times, cut to the video's length. */
-export async function mixVoiceOver(video: Buffer, lines: VoiceLine[], seconds: number): Promise<Buffer> {
+const ext = (contentType: string) => (contentType.includes("wav") ? "wav" : "mp3");
+
+/** The video with the voice lines mixed in at their times and the music under them, cut to the video's length. */
+export async function mixVoiceOver(video: Buffer, lines: VoiceLine[], music: Music | null, seconds: number): Promise<Buffer> {
   const dir = await mkdtemp(path.join(tmpdir(), "gen-mix-"));
   try {
     const v = path.join(dir, "v.mp4");
@@ -139,12 +191,21 @@ export async function mixVoiceOver(video: Buffer, lines: VoiceLine[], seconds: n
     const inputs: string[] = ["-i", v];
     const filters: string[] = [];
     for (const [i, l] of lines.entries()) {
-      const f = path.join(dir, `l${i}.${l.contentType.includes("wav") ? "wav" : "mp3"}`);
+      const f = path.join(dir, `l${i}.${ext(l.contentType)}`);
       await writeFile(f, l.audio);
       inputs.push("-i", f);
       filters.push(`[${i + 1}:a]adelay=${Math.round(l.start * 1000)}:all=1[a${i}]`);
     }
-    filters.push(`${lines.map((_, i) => `[a${i}]`).join("")}amix=inputs=${lines.length}:normalize=0,apad[aout]`);
+    const parts = lines.map((_, i) => `[a${i}]`);
+    if (music) {
+      const f = path.join(dir, `music.${ext(music.contentType)}`);
+      await writeFile(f, music.audio);
+      inputs.push("-i", f);
+      const fade = Math.max(0, seconds - 1.5).toFixed(2);
+      filters.push(`[${lines.length + 1}:a]volume=${MUSIC_VOLUME},afade=t=out:st=${fade}:d=1.5[m]`);
+      parts.push("[m]");
+    }
+    filters.push(`${parts.join("")}amix=inputs=${parts.length}:normalize=0,apad[aout]`);
     const out = path.join(dir, "out.mp4");
     const p = spawn("ffmpeg", ["-y", "-v", "error", ...inputs, "-filter_complex", filters.join(";"), "-map", "0:v", "-map", "[aout]",
       "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-t", String(seconds), "-movflags", "+faststart", out], { stdio: ["ignore", "ignore", "pipe"] });

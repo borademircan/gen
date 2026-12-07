@@ -80,6 +80,7 @@ export function CreateVideo({
   const [ratio, setRatio] = useState<string | null>(() => snap(model).ratio);
   const [duration, setDuration] = useState(() => snap(model).duration);
   const [audio, setAudio] = useState(true);
+  const [voiceScript, setVoiceScript] = useState("");
   const [start, setStart] = useState<AssetView | null>(initialStart);
   const [picking, setPicking] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -112,6 +113,7 @@ export function CreateVideo({
   const ratioFromImage = useStart && caps.startImageForcesRatio;
   const effectiveRatio = ratioFromImage ? null : ratio;
   const effectiveAudio = Boolean(caps.supportsAudio && audio);
+  const showScript = Boolean(caps.supportsVoiceScript && effectiveAudio);
   let videoEstimate = 0;
   try {
     if (model) {
@@ -159,6 +161,7 @@ export function CreateVideo({
       generateAudio: effectiveAudio,
       startAssetId: useStart ? start!.id : null,
       characterId,
+      voiceScript: showScript && voiceScript.trim() ? voiceScript : null,
     });
     setSubmitting(false);
     if (res.ok) add(res.generation);
@@ -339,6 +342,19 @@ export function CreateVideo({
             </button>
           </div>
         </div>
+        {showScript && (
+          <label className="flex flex-col gap-1 text-xs text-white/60">
+            Voice-over script (optional): one spoken line per line. Leave empty and Claude writes it.
+            <textarea
+              value={voiceScript}
+              onChange={(e) => setVoiceScript(e.target.value)}
+              rows={3}
+              maxLength={3000}
+              placeholder={"The street is still waking up.\nThen, the smell of coffee.\nDawn Roast. Fresh every morning."}
+              className="w-full resize-y rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-white/40"
+            />
+          </label>
+        )}
         {model?.description && <p className="text-xs text-white/50">{model.description}</p>}
         {error && (
           <p role="alert" className="text-sm text-red-400">

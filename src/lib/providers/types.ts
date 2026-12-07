@@ -92,6 +92,8 @@ export type VideoInputs = {
   /** Seedance: BytePlus real-human asset ids sent as reference images (character videos). */
   referenceAssetIds?: string[];
   characterName?: string | null;
+  /** Animation: your own voice-over lines (one per line) instead of Claude's. */
+  voiceScript?: string | null;
 };
 
 export type ProviderOutput = {
