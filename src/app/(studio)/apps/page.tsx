@@ -32,7 +32,6 @@ export default async function AppsPage() {
           );
         })}
       </ul>
-      <p className="text-xs text-white/40">New apps are JSON recipes in the apps/ folder, loaded with the seed command.</p>
     </div>
   );
 }

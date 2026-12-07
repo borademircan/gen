@@ -112,6 +112,7 @@ export async function reserveAndCreateGeneration(args: {
       costMicros: null,
       error: null,
       parentId: args.parentId ?? null,
+      privateTo: null,
       createdAt: now,
       startedAt: null,
       completedAt: null,

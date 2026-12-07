@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Scene } from "@/lib/animation/source";
+import { requireUser } from "@/lib/auth";
 import { getGenerationView, inpaintModels, isEditableAnimation, listGenerations, reviseModels } from "@/lib/generations";
 import { estimateImageMicros, formatUsd } from "@/lib/pricing";
 import { ImageEditor } from "./image-editor";
@@ -10,8 +11,9 @@ import { SceneEditor } from "./scene-editor";
 export default async function EditPage({ params, searchParams }: PageProps<"/library/[id]/edit">) {
   const { id } = await params;
   const { asset } = await searchParams;
+  const user = await requireUser();
   const g = await getGenerationView(id);
-  if (!g || (g.kind !== "image" && g.modelId !== "html-animation")) notFound();
+  if (!g || (g.privateTo && g.privateTo !== user.id) || (g.kind !== "image" && g.modelId !== "html-animation")) notFound();
 
   const header = (title: string, parent: string | null) => (
     <div className="space-y-1">

@@ -121,7 +121,12 @@ const TOOLS = {
       duration: z.number().int().describe("Seconds; must be one the model supports"),
       resolution: z.string().optional(),
       ratio: z.string().optional().describe("Aspect ratio such as 16:9"),
-      generateAudio: z.boolean().optional(),
+      generateAudio: z
+        .boolean()
+        .optional()
+        .describe(
+          "Sound, for models with supportsAudio: on Animation (Claude) it adds a voice-over and background music. Off by default. When remaking or changing an existing video, keep its setting (get_generation's sound) unless the person asks otherwise.",
+        ),
       startAssetId: id.optional(),
       characterId: id.optional(),
     },
@@ -227,7 +232,7 @@ function describe(tool: QuoteTool, a: Record<string, unknown>, parts: QuotePart[
     case "quote_image":
       return `${a.numImages} image${a.numImages === 1 ? "" : "s"} with ${main.modelName}: "${clip(a.prompt)}"`;
     case "quote_video":
-      return `${a.duration} s video with ${main.modelName}${a.generateAudio ? " (with audio)" : ""}: "${clip(a.prompt)}"`;
+      return `${a.duration} s video with ${main.modelName}, ${a.generateAudio ? "with sound" : "no sound"}: "${clip(a.prompt)}"`;
     case "quote_talking_clip":
       return `Talking clip with ${main.modelName}: "${clip(a.script)}"`;
     case "quote_app":
@@ -403,13 +408,15 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       }
       case "get_generation": {
         const g = await getGenerationView(String(input.id ?? ""));
-        if (!g) return fail("Generation not found");
+        // Someone else's private item stays hidden from their teammates' Assistant too.
+        if (!g || (g.privateTo && g.privateTo !== ctx.user.id)) return fail("Generation not found");
         return json({
           id: g.id,
           kind: g.kind,
           status: g.status,
           model: g.modelName,
           prompt: g.prompt,
+          ...(g.kind === "video" ? { sound: g.inputs.generateAudio === true } : {}),
           error: g.error,
           estimate: formatUsd(g.estCostMicros),
           cost: g.costMicros === null ? null : formatUsd(g.costMicros),

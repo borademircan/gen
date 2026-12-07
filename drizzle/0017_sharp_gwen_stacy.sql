@@ -1,0 +1,2 @@
+ALTER TABLE "generations" ADD COLUMN "private_to" uuid;--> statement-breakpoint
+ALTER TABLE "generations" ADD CONSTRAINT "generations_private_to_users_id_fk" FOREIGN KEY ("private_to") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;

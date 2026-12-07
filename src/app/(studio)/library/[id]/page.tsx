@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { requireUser } from "@/lib/auth";
 import { foldersForGeneration, listFolders } from "@/lib/folders";
 import { getGenerationView, getImageAsset, isEditableAnimation, START_IMAGE_TYPES, TERMINAL_STATUSES } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
@@ -8,7 +9,7 @@ import { CancelJobButton } from "../../cancel-job-button";
 import { PendingState, StatusText } from "../../generation-card";
 import { RefreshWhenDone } from "../../refresh-when-done";
 import { addToFolderAction, removeFromFolderAction } from "../actions";
-import { RerunButton } from "./detail-actions";
+import { PrivateButton, RerunButton } from "./detail-actions";
 import { AssetStage, DetailModal } from "./viewer";
 
 const LABELS: Record<string, string> = {
@@ -41,9 +42,11 @@ function Value({ v }: { v: unknown }) {
 }
 
 export default async function GenerationPage({ params }: PageProps<"/library/[id]">) {
+  const user = await requireUser();
   const { id } = await params;
   const g = await getGenerationView(id);
-  if (!g) notFound();
+  // Someone else's private item doesn't exist for you.
+  if (!g || (g.privateTo && g.privateTo !== user.id)) notFound();
 
   const startAssetId = typeof g.inputs.startAssetId === "string" ? g.inputs.startAssetId : null;
   const [inFolders, allFolders, startAsset] = await Promise.all([
@@ -142,6 +145,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
 
       <div className="flex flex-wrap items-start gap-2">
         <RerunButton id={g.id} estimate={formatUsd(g.estCostMicros)} />
+        <PrivateButton id={g.id} isPrivate={Boolean(g.privateTo)} />
         {g.kind === "image" && g.status === "succeeded" && g.assets.some((a) => a.type === "image") && (
           <Link href={`/library/${g.id}/edit`} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm hover:bg-white/10">
             Edit image

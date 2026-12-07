@@ -146,6 +146,8 @@ export async function studioMedia(limit = 120): Promise<MediaItem[]> {
         inArray(assets.type, ["video", "image"]),
         notLike(assets.storageKey, "masks/%"),
         or(isNull(assets.generationId), eq(generations.status, "succeeded")),
+        // Items in someone's private library stay out (uploads have no generation, so null here).
+        isNull(generations.privateTo),
       ),
     )
     .orderBy(desc(assets.createdAt))
@@ -156,7 +158,7 @@ export async function studioMedia(limit = 120): Promise<MediaItem[]> {
       id: a.id,
       type: a.type as "video" | "image",
       url: publicUrl(a.storageKey),
-      label: (text || modelName || "Upload").slice(0, 60),
+      label: (text || modelName || (a.storageKey.startsWith("stock/pexels-") ? `Pexels ${a.type === "video" ? "video" : "photo"}` : "Upload")).slice(0, 60),
       durationS: a.durationS,
       width: a.width,
       height: a.height,

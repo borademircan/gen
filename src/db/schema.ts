@@ -137,6 +137,9 @@ export const generations = pgTable(
     costMicros: bigint("cost_micros", { mode: "number" }),
     error: text("error"),
     parentId: uuid("parent_id"),
+    // Set when someone moves it to their private library: only they see it, and it leaves the
+    // shared Library, the pickers and the Assistant's search. Null = shared with the team.
+    privateTo: uuid("private_to").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     startedAt: timestamp("started_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),

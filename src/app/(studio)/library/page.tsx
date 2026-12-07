@@ -4,10 +4,10 @@ import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { listFolders } from "@/lib/folders";
 import { listGenerations, type LibraryFilters } from "@/lib/generations";
-import { GenerationCard } from "../generation-card";
 import { RefreshWhenDone } from "../refresh-when-done";
 import { ConfirmDeleteButton } from "../confirm-delete-button";
 import { createFolderAction } from "./actions";
+import { LibraryGrid } from "./library-grid";
 
 const field = "rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white";
 const RANGES: Record<string, { label: string; days: number | null }> = {
@@ -22,8 +22,10 @@ function one(v: string | string[] | undefined) {
 }
 
 export default async function LibraryPage({ searchParams }: PageProps<"/library">) {
-  await requireUser();
+  const user = await requireUser();
   const sp = await searchParams;
+  // Your private library: items you moved out of the shared one. Only you see them.
+  const priv = one(sp.private) === "1";
   const kind = one(sp.kind);
   const model = one(sp.model);
   const status = one(sp.status);
@@ -36,6 +38,7 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
   if (model) filters.modelId = model;
   if (status === "succeeded" || status === "failed") filters.status = status;
   if (folder) filters.folderId = folder;
+  if (priv) filters.privateTo = user.id;
   const days = RANGES[range]?.days;
   if (days !== null && days !== undefined) {
     const from = new Date();
@@ -58,8 +61,13 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
         <h2 className="text-sm font-medium text-white/70">Folders</h2>
         <ul className="space-y-1 text-sm">
           <li>
-            <Link href="/library" className={`block rounded px-2 py-1 ${!folder ? "bg-white/15" : "hover:bg-white/10"}`}>
+            <Link href="/library" className={`block rounded px-2 py-1 ${!folder && !priv ? "bg-white/15" : "hover:bg-white/10"}`}>
               Everything
+            </Link>
+          </li>
+          <li>
+            <Link href="/library?private=1" className={`block rounded px-2 py-1 ${priv ? "bg-white/15" : "hover:bg-white/10"}`} title="Only you can see these">
+              Private
             </Link>
           </li>
           {folders.map((f) => (
@@ -81,6 +89,7 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
       <div className="space-y-4">
         <form className="flex flex-wrap items-end gap-3" action="/library">
           {folder && <input type="hidden" name="folder" value={folder} />}
+          {priv && <input type="hidden" name="private" value="1" />}
           <label className="flex flex-col gap-1 text-xs text-white/60">
             Type
             <select name="kind" defaultValue={kind ?? ""} className={field}>
@@ -120,14 +129,14 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
             </select>
           </label>
           <button className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black">Filter</button>
-          <Link href={folder ? `/library?folder=${folder}` : "/library"} className="pb-1.5 text-sm text-white/60 hover:text-white">
+          <Link href={priv ? `/library?private=1${folder ? `&folder=${folder}` : ""}` : folder ? `/library?folder=${folder}` : "/library"} className="pb-1.5 text-sm text-white/60 hover:text-white">
             Clear
           </Link>
         </form>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-medium text-white/70">
-            {activeFolder ? `Folder: ${activeFolder.name}` : "Library"} · {items.length}
+            {priv ? "Private (only you see these)" : activeFolder ? `Folder: ${activeFolder.name}` : "Library"} · {items.length}
             {items.length === 120 ? "+" : ""} {items.length === 1 ? "item" : "items"}
             {items.length === 120 ? " (showing the newest 120)" : ""}
           </h2>
@@ -153,11 +162,7 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
         </div>
         {items.length === 0 && <p className="text-sm text-white/40">Nothing matches these filters.</p>}
         <RefreshWhenDone ids={items.filter((g) => g.status !== "succeeded" && g.status !== "failed").map((g) => g.id)} />
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((g) => (
-            <GenerationCard key={g.id} g={g} />
-          ))}
-        </ul>
+        <LibraryGrid items={items} privateView={priv} />
       </div>
     </div>
   );

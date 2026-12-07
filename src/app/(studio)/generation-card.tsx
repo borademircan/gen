@@ -88,9 +88,11 @@ export function StatusText({ g }: { g: GenerationView }) {
   );
 }
 
-export function GenerationCard({ g }: { g: GenerationView }) {
+/** `overlay` sits on top of the card (the Library's select mode puts its checkbox there). */
+export function GenerationCard({ g, overlay }: { g: GenerationView; overlay?: React.ReactNode }) {
   return (
-    <li className="overflow-hidden rounded-xl border border-white/10 bg-white/5">
+    <li className="relative overflow-hidden rounded-xl border border-white/10 bg-white/5">
+      {overlay}
       <Link href={`/library/${g.id}`} className="block">
         {g.assets.length > 0 ? (
           <div className={g.assets.length > 1 ? "grid grid-cols-2 gap-px" : ""}>

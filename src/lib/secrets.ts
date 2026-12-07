@@ -31,6 +31,10 @@ export const SECRET_DEFS = {
     label: "Civitai API key",
     help: "Optional. Lets the LoRA node download Civitai LoRAs that need a signed-in account. From civitai.com → Account settings → API keys.",
   },
+  PEXELS_API_KEY: {
+    label: "Pexels API key",
+    help: "Optional. Stock photos and videos in Studio. Free from pexels.com/api (sign in, then Your API key).",
+  },
   SMTP_URL: {
     label: "Email (SMTP URL)",
     help: "Sends sign-in links. Format: smtps://<user>:<your password>@<smtp host>:465",

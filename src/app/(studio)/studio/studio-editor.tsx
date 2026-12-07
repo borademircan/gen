@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { estimateVideoMicros, formatUsd } from "@/lib/pricing";
+import type { StockItem } from "@/lib/stock";
 import type { AnimationScene, MediaItem, StudioProject } from "@/lib/studio";
 import {
   FPS,
@@ -367,7 +368,7 @@ export function StudioEditor({
     else setNote("Couldn't delete the project");
   }
 
-  // ---------- Keys: Space play/pause, ←/→ a frame (Shift: 10), S split, Esc closes the picker ----------
+  // ---------- Keys: Space play/pause, ←/→ a frame (Shift: 10), S split, Delete removes the scene, Esc closes the picker ----------
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     keys.current = (e: KeyboardEvent) => {
@@ -376,12 +377,14 @@ export function StudioEditor({
         if (e.key === "Escape") setModal(null);
         return;
       }
-      const handled = e.key === " " || e.key === "ArrowRight" || e.key === "ArrowLeft" || ((e.key === "s" || e.key === "S") && !e.metaKey && !e.ctrlKey && !e.altKey);
+      const del = (e.key === "Delete" || e.key === "Backspace") && sel?.k === "s" && sel.i < tl.scenes.length;
+      const handled = del || e.key === " " || e.key === "ArrowRight" || e.key === "ArrowLeft" || ((e.key === "s" || e.key === "S") && !e.metaKey && !e.ctrlKey && !e.altKey);
       if (!handled) return;
       e.preventDefault();
       // A focused button would also "click" on Space; let go of it so only the shortcut runs.
       if (e.target instanceof HTMLElement && e.target.closest("button")) e.target.blur();
-      if (e.key === " ") togglePlay();
+      if (del) remove(sel.i);
+      else if (e.key === " ") togglePlay();
       else if (e.key === "ArrowRight" || e.key === "ArrowLeft") stepFrames((e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 10 : 1));
       else split();
     };
@@ -713,7 +716,7 @@ export function StudioEditor({
             </div>
           )}
           <p className="text-xs text-white/40">
-            <Kbd>Space</Kbd> play or pause · <Kbd>←</Kbd> <Kbd>→</Kbd> one frame · <Kbd>Shift</Kbd> + <Kbd>←</Kbd> <Kbd>→</Kbd> ten frames · <Kbd>S</Kbd> split ·{" "}
+            <Kbd>Space</Kbd> play or pause · <Kbd>←</Kbd> <Kbd>→</Kbd> one frame · <Kbd>Shift</Kbd> + <Kbd>←</Kbd> <Kbd>→</Kbd> ten frames · <Kbd>S</Kbd> split · <Kbd>Delete</Kbd> remove ·{" "}
             {view === "time" ? "drag a scene's edges to trim it · Ctrl or ⌘ + scroll zooms" : "click a transition to change it"}
           </p>
         </div>
@@ -904,6 +907,12 @@ export function StudioEditor({
               onBack={() => setModal(modal.replace != null ? null : { step: "menu" })}
               onRefresh={() => router.refresh()}
               onUpload={upload}
+              orientation={tl.ratio === "9:16" ? "portrait" : tl.ratio === "1:1" ? "square" : "landscape"}
+              onStock={(m) => {
+                // Now in the library: keep it so its thumbnail shows, then add it like any library item.
+                setUploaded((u) => [m, ...u.filter((x) => x.id !== m.id)]);
+                pick(m);
+              }}
             />
           )}
         </div>
@@ -932,6 +941,8 @@ function MediaPicker({
   onBack,
   onRefresh,
   onUpload,
+  orientation,
+  onStock,
 }: {
   type: "video" | "image";
   items: MediaItem[];
@@ -940,8 +951,12 @@ function MediaPicker({
   onBack: () => void;
   onRefresh: () => void;
   onUpload: (f: File) => void;
+  orientation: "landscape" | "portrait" | "square";
+  onStock: (m: MediaItem) => void;
 }) {
   const file = useRef<HTMLInputElement>(null);
+  // Library: your own media. Stock: Pexels, copied into the library when picked.
+  const [source, setSource] = useState<"library" | "stock">("library");
   // An animation opens its scenes: add the whole video or one scene of it.
   const [anim, setAnim] = useState<MediaItem | null>(null);
   if (anim?.scenes)
@@ -986,7 +1001,23 @@ function MediaPicker({
         )}
         <IconButton icon="refresh" label="Refresh the library" tip="bottom" onClick={onRefresh} />
       </div>
-      {items.length === 0 ? (
+      <div role="tablist" className="flex gap-1 text-sm">
+        {(["library", "stock"] as const).map((k) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={source === k}
+            onClick={() => setSource(k)}
+            className={`rounded-md px-3 py-1 ${source === k ? "bg-white/15 text-white" : "text-white/60 hover:bg-white/10 hover:text-white"}`}
+          >
+            {k === "library" ? "Your library" : `Stock ${type === "image" ? "photos" : "videos"}`}
+          </button>
+        ))}
+      </div>
+      {source === "stock" ? (
+        <StockSearch kind={type === "image" ? "photo" : "video"} orientation={orientation} onPicked={onStock} />
+      ) : items.length === 0 ? (
         <p className="text-sm text-white/50">No {type}s in the library yet.</p>
       ) : (
         <ul className="grid grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-4">
@@ -1152,6 +1183,111 @@ function BridgeForm({
           )}
         </>
       )}
+    </div>
+  );
+}
+
+/** Searches Pexels; picking one copies it into the library (once) and adds it. */
+function StockSearch({ kind, orientation, onPicked }: { kind: "photo" | "video"; orientation: "landscape" | "portrait" | "square"; onPicked: (m: MediaItem) => void }) {
+  const [q, setQ] = useState("");
+  const [items, setItems] = useState<StockItem[]>([]);
+  const [page, setPage] = useState(1);
+  const [more, setMore] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [searched, setSearched] = useState(false);
+
+  async function search(next: number) {
+    if (!q.trim()) return;
+    setBusy(true);
+    setError(null);
+    const qs = new URLSearchParams({ kind, q: q.trim(), page: String(next), orientation });
+    const res = await fetch(`/api/stock?${qs}`).catch(() => null);
+    const data = (await res?.json().catch(() => null)) as { items?: StockItem[]; more?: boolean; error?: string } | null;
+    setBusy(false);
+    setSearched(true);
+    if (!res?.ok || !data?.items) return setError(data?.error ?? "The search failed. Try again.");
+    setItems((prev) => (next === 1 ? data.items! : [...prev, ...data.items!]));
+    setMore(Boolean(data.more));
+    setPage(next);
+  }
+
+  async function take(it: StockItem) {
+    setImporting(it.id);
+    setError(null);
+    const res = await fetch("/api/stock", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, id: it.id }) }).catch(() => null);
+    const data = (await res?.json().catch(() => null)) as { item?: MediaItem; error?: string } | null;
+    setImporting(null);
+    if (!res?.ok || !data?.item) return setError(data?.error ?? "Couldn't add it. Try again.");
+    onPicked(data.item);
+  }
+
+  return (
+    <div className="flex min-h-0 flex-col gap-3">
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void search(1);
+        }}
+      >
+        <input
+          autoFocus
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder={kind === "photo" ? "Search stock photos, e.g. city at night" : "Search stock videos, e.g. ocean waves"}
+          aria-label="Search stock"
+          className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-3 py-1.5 text-sm"
+        />
+        <button disabled={busy || !q.trim()} className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-40">
+          {busy && page === 1 ? "Searching…" : "Search"}
+        </button>
+      </form>
+      {error && (
+        <p role="alert" className="text-xs text-red-400">
+          {error}
+        </p>
+      )}
+      {searched && !error && items.length === 0 && <p className="text-sm text-white/50">Nothing found. Try other words.</p>}
+      {items.length > 0 && (
+        <div className="min-h-0 space-y-2 overflow-y-auto">
+          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {items.map((it) => (
+              <li key={it.id}>
+                <button
+                  type="button"
+                  disabled={importing !== null}
+                  onClick={() => take(it)}
+                  title={it.alt}
+                  className="relative w-full space-y-1 rounded-lg border border-white/10 p-1 text-left hover:border-white/40 disabled:opacity-60"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={it.thumb} alt="" loading="lazy" className="aspect-video w-full rounded bg-black object-cover" />
+                  <span className="line-clamp-1 text-xs text-white/70">{it.alt}</span>
+                  <span className="flex justify-between gap-2 text-[11px] text-white/40">
+                    <span className="truncate">by {it.author}</span>
+                    {it.durationS != null && <span>{it.durationS}s</span>}
+                  </span>
+                  {importing === it.id && <span className="absolute inset-1 flex items-center justify-center rounded bg-black/60 text-xs">Adding…</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {more && (
+            <button type="button" disabled={busy} onClick={() => search(page + 1)} className="w-full rounded-lg border border-white/15 py-1.5 text-sm hover:bg-white/10 disabled:opacity-40">
+              {busy ? "Loading…" : "More"}
+            </button>
+          )}
+        </div>
+      )}
+      <p className="text-[11px] text-white/40">
+        From{" "}
+        <a href="https://www.pexels.com" target="_blank" rel="noreferrer" className="underline hover:text-white">
+          Pexels
+        </a>
+        , free to use. Picking one saves a copy to your library.
+      </p>
     </div>
   );
 }

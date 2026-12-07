@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, sql, type SQL } from "drizzle-orm";
 import { estimateSpeechSeconds } from "@/lib/audio";
 import { z } from "zod";
 import { db, schema } from "@/db";
@@ -966,6 +966,8 @@ export type GenerationView = {
   completedAt: string | null;
   parentId: string | null;
   userEmail: string;
+  /** The person whose private library holds it; null when it's in the shared Library. */
+  privateTo: string | null;
   assets: AssetView[];
 };
 
@@ -998,10 +1000,16 @@ export type LibraryFilters = {
   revisionOf?: string;
   /** Renders of this Studio project. */
   studioProjectId?: string;
+  /** This person's private library. Without it, private items are left out (unless asked for by id). */
+  privateTo?: string;
   limit?: number;
 };
 
-/** The team library is shared: any signed-in member can see every generation. */
+/**
+ * The team library is shared: any signed-in member can see every generation, except the ones
+ * someone moved to their private library. Those show only with `privateTo` (their owner's view);
+ * looking items up by id still finds them, so a board or app keeps its own results.
+ */
 export async function listGenerations(f: LibraryFilters = {}): Promise<GenerationView[]> {
   const where: SQL[] = [];
   if (f.kind) where.push(eq(generations.kind, f.kind));
@@ -1018,6 +1026,8 @@ export async function listGenerations(f: LibraryFilters = {}): Promise<Generatio
   if (f.editOf) where.push(sql`${generations.inputs}->>'editOf' = ${f.editOf}`);
   if (f.revisionOf) where.push(sql`${generations.inputs}->>'revisionOf' = ${f.revisionOf}`);
   if (f.studioProjectId) where.push(sql`${generations.inputs}->>'studioProjectId' = ${f.studioProjectId}`);
+  if (f.privateTo) where.push(eq(generations.privateTo, f.privateTo));
+  else if (!f.ids) where.push(isNull(generations.privateTo));
   if (f.folderId) {
     const inFolder = db()
       .select({ id: folderGenerations.generationId })
@@ -1057,6 +1067,7 @@ export async function listGenerations(f: LibraryFilters = {}): Promise<Generatio
     completedAt: gen.completedAt?.toISOString() ?? null,
     parentId: gen.parentId,
     userEmail,
+    privateTo: gen.privateTo,
     assets: assetRows.filter((a) => a.generationId === gen.id).map(assetView),
   }));
 }
@@ -1162,4 +1173,21 @@ export async function deleteFailedGenerations(): Promise<{ deleted: number; skip
     }
   }
   return { deleted, skipped };
+}
+
+/**
+ * Moves items into the person's private library (`private: true`) or back to the shared Library.
+ * Only shared items can be made private, and only their owner can share a private item again.
+ * Returns how many items moved.
+ */
+export async function setPrivate(user: User, raw: unknown): Promise<number> {
+  const p = z.object({ ids: z.array(z.string().uuid()).min(1).max(200), private: z.boolean() }).safeParse(raw);
+  if (!p.success) throw new InputError("Pick at least one item");
+  const { ids, private: makePrivate } = p.data;
+  const moved = await db()
+    .update(generations)
+    .set({ privateTo: makePrivate ? user.id : null })
+    .where(and(inArray(generations.id, ids), makePrivate ? isNull(generations.privateTo) : eq(generations.privateTo, user.id)))
+    .returning({ id: generations.id });
+  return moved.length;
 }

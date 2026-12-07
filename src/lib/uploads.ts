@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, notLike } from "drizzle-orm";
+import { and, desc, eq, inArray, notLike, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
 import { assetView, InputError, START_IMAGE_TYPES, type AssetView } from "@/lib/generations";
@@ -100,6 +100,8 @@ export async function listRecentImages(limit = 24): Promise<AssetView[]> {
         notLike(schema.assets.storageKey, "characters/%"),
         // Nor the masks painted on the Edit image page.
         notLike(schema.assets.storageKey, "masks/%"),
+        // Nor images someone moved to their private library.
+        sql`not exists (select 1 from ${schema.generations} g where g.id = ${schema.assets.generationId} and g.private_to is not null)`,
       ),
     )
     .orderBy(desc(schema.assets.createdAt))
