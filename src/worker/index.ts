@@ -368,11 +368,19 @@ async function finalize(gen: Generation, model: Model) {
         durationS: o.durationS ?? (measured != null ? Math.ceil(measured) : (gen.kind === "lipsync" ? talkSeconds : null)),
       });
     }
+    // Files kept with the job but not shown (an animation's editable source); deleted with it.
+    const sourceFiles: string[] = [];
+    for (const f of res.files ?? []) {
+      const key = `generations/${gen.id}/source/${f.name}`;
+      await putObject(key, f.data, f.contentType);
+      sourceFiles.push(key);
+    }
     // Text (Read image) is also kept on the job, so the canvas and library can show it directly.
     const text = outputs[0]?.contentType.startsWith("text/") && outputs[0].data ? outputs[0].data.toString("utf8") : null;
+    const extra = { ...(text != null ? { outputText: text } : {}), ...(res.meta ?? {}), ...(sourceFiles.length ? { sourceFiles } : {}) };
     await db()
       .update(generations)
-      .set({ status: "succeeded", completedAt: new Date(), ...(text != null ? { inputs: { ...gen.inputs, outputText: text } } : {}) })
+      .set({ status: "succeeded", completedAt: new Date(), ...(Object.keys(extra).length ? { inputs: { ...gen.inputs, ...extra } } : {}) })
       .where(eq(generations.id, gen.id));
     await releaseFrom(gen.id, markFailed);
     console.info(`[worker] ${gen.id} succeeded: ${outputs.length} output(s), cost ${costMicros} micro-USD`);

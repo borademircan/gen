@@ -694,9 +694,79 @@ export async function voicePreview(user: User, voiceModelId: string, voice: stri
 }
 
 /** Runs a generation again with the same model and settings (goes through the budget guard again). */
+// ---------- Animation edits ----------
+
+type EditScene = { title: string; start: number; end: number };
+
+const animationEditInput = z.object({
+  /** Index into the video's scenes; null or missing = the whole video. */
+  scene: z.number().int().min(0).nullish(),
+  instruction: z.string().trim().min(1, "Describe the change").max(2000, "That's too long (2000 characters max)"),
+});
+
+/** An animation whose page was kept, so it can be edited. */
+export function isEditableAnimation(g: { modelId: string; status: string; inputs: Record<string, unknown> }): boolean {
+  return (
+    g.modelId === "html-animation" &&
+    g.status === "succeeded" &&
+    Array.isArray(g.inputs.sourceFiles) &&
+    (g.inputs.sourceFiles as string[]).some((k) => k.endsWith("/index.html"))
+  );
+}
+
+/**
+ * A new version of an animation: Claude changes its page (one scene, or the whole video) as asked
+ * and it's recorded again with the same voice and music. Free: nothing is spoken or composed again.
+ */
+export async function createAnimationEdit(user: User, sourceId: string, raw: unknown) {
+  const parsed = animationEditInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  if (!z.string().uuid().safeParse(sourceId).success) throw new InputError("Video not found");
+  const [src] = await db().select().from(generations).where(eq(generations.id, sourceId));
+  if (!src) throw new InputError("Video not found");
+  const scenes = (src.inputs.scenes as EditScene[] | undefined) ?? [];
+  const i = parsed.data.scene;
+  if (i != null && !scenes[i]) throw new InputError("That scene doesn't exist");
+  return editAnimation(user, src, i != null ? scenes[i] : null, parsed.data.instruction);
+}
+
+async function editAnimation(user: User, src: Generation, scene: EditScene | null, instruction: string) {
+  if (!isEditableAnimation(src)) {
+    throw new InputError(
+      src.status !== "succeeded" ? "Wait until the video has finished before editing it." : "This video can't be edited: it was made before editing existed.",
+    );
+  }
+  const model = await loadModel(src.modelId, "video");
+  const s = src.inputs;
+  const gen = await reserveAndCreateGeneration({
+    userId: user.id,
+    model,
+    kind: "video",
+    inputs: {
+      prompt: instruction,
+      editOf: src.id,
+      editScene: scene,
+      resolution: s.resolution ?? null,
+      ratio: s.ratio ?? null,
+      duration: s.duration,
+      generateAudio: Boolean(s.generateAudio),
+    },
+    estCostMicros: 0,
+    parentId: src.id,
+  });
+  await enqueueOrRelease(gen);
+  return gen;
+}
+
 export async function rerunGeneration(user: User, id: string) {
   const [gen] = await db().select().from(generations).where(eq(generations.id, id));
   if (!gen) throw new InputError("Generation not found");
+  if (gen.kind === "video" && typeof gen.inputs.editOf === "string") {
+    // An edit runs again as the same change to the same video.
+    const [src] = await db().select().from(generations).where(eq(generations.id, gen.inputs.editOf));
+    if (!src) throw new InputError("The video this edit changed has been deleted");
+    return editAnimation(user, src, (gen.inputs.editScene as EditScene | null) ?? null, String(gen.inputs.prompt));
+  }
   const raw = { ...gen.inputs, modelId: gen.modelId };
   if (gen.kind === "image") return createImageGeneration(user, raw, { parentId: gen.id });
   if (gen.kind === "video") return createVideoGeneration(user, raw, { parentId: gen.id });
@@ -771,6 +841,8 @@ export type LibraryFilters = {
   from?: Date;
   to?: Date; // exclusive
   ids?: string[];
+  /** Versions made by editing this animation. */
+  editOf?: string;
   limit?: number;
 };
 
@@ -788,6 +860,7 @@ export async function listGenerations(f: LibraryFilters = {}): Promise<Generatio
   if (f.from) where.push(gte(generations.createdAt, f.from));
   if (f.to) where.push(lt(generations.createdAt, f.to));
   if (f.ids) where.push(inArray(generations.id, f.ids));
+  if (f.editOf) where.push(sql`${generations.inputs}->>'editOf' = ${f.editOf}`);
   if (f.folderId) {
     const inFolder = db()
       .select({ id: folderGenerations.generationId })
@@ -908,8 +981,10 @@ export async function deleteGeneration(id: string): Promise<void> {
     if (character) throw new InputError(`This is a reference photo of the character “${character.name}”. Remove it there first.`);
   }
 
+  const [row] = await db().select({ inputs: generations.inputs }).from(generations).where(eq(generations.id, id));
+  const kept = Array.isArray(row?.inputs.sourceFiles) ? (row.inputs.sourceFiles as string[]) : [];
   await db().delete(generations).where(eq(generations.id, id)); // cascades assets, waits, folder links
-  for (const f of files) await deleteObject(f.key);
+  for (const key of [...files.map((f) => f.key), ...kept]) await deleteObject(key);
 }
 
 /**

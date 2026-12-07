@@ -102,6 +102,9 @@ export type VideoInputs = {
   voice?: string;
   voiceAssetId?: string;
   musicAssetId?: string;
+  /** Animation edit: the job whose page is changed (the prompt is the change), and the scene it's limited to. */
+  editOf?: string;
+  editScene?: { title: string; start: number; end: number } | null;
 };
 
 export type ProviderOutput = {
@@ -122,6 +125,10 @@ export type ProviderResult = {
   blocked?: number;
   /** What the job actually cost, when the provider works it out itself (animation voice-over). */
   costMicros?: number;
+  /** Extra files kept with the job but not shown as outputs (an animation's editable source). */
+  files?: { name: string; data: Buffer; contentType: string }[];
+  /** Merged into the job's inputs when it succeeds (an animation's scenes). */
+  meta?: Record<string, unknown>;
 };
 
 export type StartImage = { data: Buffer; contentType: string };

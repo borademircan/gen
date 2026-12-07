@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { renderAnimation } from "@/lib/animation/render";
-import { makeVoiceOver, mixVoiceOver, voiceOverBrief } from "@/lib/animation/voice";
+import { applyEdits, EDIT_FORMAT, parseScenes, scenesInstruction, type SoundSpec } from "@/lib/animation/source";
+import { makeVoiceOver, mixVoiceOver, voiceOverBrief, type Music, type VoiceLine } from "@/lib/animation/voice";
 import { runClaude } from "@/lib/claude-cli";
+import { extForContentType, readObject } from "@/lib/storage";
 import type { ModelProvider, ProviderResult, VideoInputs } from "./types";
 
 // Animation: Claude writes an animated HTML page from the prompt (through Claude Code and your Claude
@@ -36,10 +38,75 @@ function extractHtml(text: string): string | null {
   return end > start ? text.slice(start, end + 7) : text.slice(start);
 }
 
-type Made = { video: Buffer; width: number; height: number; seconds: number; costMicros?: number };
+type SourceFile = { name: string; data: Buffer; contentType: string };
+type Made = { video: Buffer; width: number; height: number; seconds: number; costMicros?: number; files: SourceFile[]; meta: Record<string, unknown> };
+
+/** The page and sound as files to keep with the job, so it can be edited later. */
+function sourceFiles(html: string, lines: VoiceLine[], music: Music | null): SourceFile[] {
+  const files: SourceFile[] = [{ name: "index.html", data: Buffer.from(html), contentType: "text/html" }];
+  if (!lines.length && !music) return files;
+  const spec: SoundSpec = { lines: [], music: null };
+  for (const [n, l] of lines.entries()) {
+    const name = `voice-${n}.${extForContentType(l.contentType)}`;
+    files.push({ name, data: l.audio, contentType: l.contentType });
+    spec.lines.push({ text: l.text, start: l.start, end: l.end, file: name, contentType: l.contentType });
+  }
+  if (music) {
+    const name = `music.${extForContentType(music.contentType)}`;
+    files.push({ name, data: music.audio, contentType: music.contentType });
+    spec.music = { file: name, contentType: music.contentType };
+  }
+  files.push({ name: "sound.json", data: Buffer.from(JSON.stringify(spec)), contentType: "application/json" });
+  return files;
+}
+
+/** The kept source of an earlier animation: its page and, if it had sound, the voice lines and music. */
+async function loadSource(genId: string): Promise<{ html: string; lines: VoiceLine[]; music: Music | null }> {
+  const [g] = await db().select({ inputs: schema.generations.inputs }).from(schema.generations).where(eq(schema.generations.id, genId));
+  const keys = (g?.inputs.sourceFiles as string[] | undefined) ?? [];
+  const page = keys.find((k) => k.endsWith("/index.html"));
+  if (!page) throw new Error("This video was made before editing existed, so its page wasn't kept. Make a new one to edit it.");
+  const dir = page.slice(0, -"index.html".length);
+  const html = (await readObject(page)).toString("utf8");
+  const soundKey = keys.find((k) => k.endsWith("/sound.json"));
+  if (!soundKey) return { html, lines: [], music: null };
+  const spec = JSON.parse((await readObject(soundKey)).toString("utf8")) as SoundSpec;
+  const lines = await Promise.all(
+    spec.lines.map(async (l) => ({ text: l.text, start: l.start, end: l.end, audio: await readObject(dir + l.file), contentType: l.contentType })),
+  );
+  const music = spec.music ? { audio: await readObject(dir + spec.music.file), contentType: spec.music.contentType } : null;
+  return { html, lines, music };
+}
+
+function editSystem(seconds: number) {
+  return [
+    `You change an existing animated video. It is a single self-contained HTML page, ${seconds} seconds long, recorded frame by frame in a headless browser.`,
+    "Make only the change asked for. Keep everything else exactly as it is: other scenes, timings, the voice-over timing, colours and fonts unless the change is about them.",
+    "The same rules still hold: animate only from time since page load, no network, no Math.random() without a fixed seed, and no CSS blur filters, backdrop-filter or SVG blur (it is rendered in software). Keep the gen-scenes script accurate if timings change.",
+    EDIT_FORMAT,
+  ].join("\n");
+}
+
+async function makeEdit(i: VideoInputs, signal: AbortSignal): Promise<Made> {
+  const [width, height] = SIZES[i.resolution ?? "720p"]?.[i.ratio ?? "16:9"] ?? [1280, 720];
+  const src = await loadSource(i.editOf!);
+  const where = i.editScene
+    ? `Change only the scene "${i.editScene.title}" (${i.editScene.start}–${i.editScene.end} s).`
+    : "The change may apply to the whole video.";
+  const prompt = [`Change: ${i.prompt}`, where, src.lines.length ? voiceOverBrief(src.lines) : "", "Current page:", src.html].filter(Boolean).join("\n\n");
+  const { text } = await runClaude({ prompt, systemPrompt: editSystem(i.duration), maxTurns: 1, effort: "medium" });
+  if (signal.aborted) throw new Error("Cancelled");
+  const html = applyEdits(src.html, text);
+  let video = await renderAnimation({ html, width, height, durationS: i.duration, signal });
+  if (signal.aborted) throw new Error("Cancelled");
+  // The original voice and music go back in as they were: nothing is spoken or composed again.
+  if (src.lines.length || src.music) video = await mixVoiceOver(video, src.lines, src.music, i.duration);
+  return { video, width, height, seconds: i.duration, costMicros: 0, files: sourceFiles(html, src.lines, src.music), meta: { scenes: parseScenes(html, i.duration) } };
+}
 const jobs = new Map<string, { done: false } | ({ done: true } & Made) | { done: true; error: string }>();
 
 async function make(i: VideoInputs, signal: AbortSignal): Promise<Made> {
+  if (i.editOf) return makeEdit(i, signal);
   const stopIfCancelled = () => {
     if (signal.aborted) throw new Error("Cancelled");
   };
@@ -55,7 +122,9 @@ async function make(i: VideoInputs, signal: AbortSignal): Promise<Made> {
           voiceAssetId: i.voiceAssetId,
           musicAssetId: i.musicAssetId,
         }) : null;
-  const systemPrompt = [system(width, height, i.duration), vo?.lines.length ? voiceOverBrief(vo.lines) : ""].filter(Boolean).join("\n\n");
+  const systemPrompt = [system(width, height, i.duration), scenesInstruction(i.duration), vo?.lines.length ? voiceOverBrief(vo.lines) : ""]
+    .filter(Boolean)
+    .join("\n\n");
   const { text } = await runClaude({ prompt: i.prompt, systemPrompt, maxTurns: 1, effort: "medium" });
   stopIfCancelled();
   const html = extractHtml(text);
@@ -63,7 +132,15 @@ async function make(i: VideoInputs, signal: AbortSignal): Promise<Made> {
   let video = await renderAnimation({ html, width, height, durationS: i.duration, signal });
   stopIfCancelled();
   if (vo) video = await mixVoiceOver(video, vo.lines, vo.music, i.duration);
-  return { video, width, height, seconds: i.duration, costMicros: vo?.costMicros };
+  return {
+    video,
+    width,
+    height,
+    seconds: i.duration,
+    costMicros: vo?.costMicros,
+    files: sourceFiles(html, vo?.lines ?? [], vo?.music ?? null),
+    meta: { scenes: parseScenes(html, i.duration) },
+  };
 }
 
 export const animationProvider: ModelProvider = {
@@ -109,6 +186,8 @@ export const animationProvider: ModelProvider = {
     return {
       outputs: [{ data: r.video, contentType: "video/mp4", width: r.width, height: r.height, durationS: r.seconds }],
       costMicros: r.costMicros,
+      files: r.files,
+      meta: r.meta,
     };
   },
 };

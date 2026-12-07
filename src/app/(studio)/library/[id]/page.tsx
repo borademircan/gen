@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { foldersForGeneration, listFolders } from "@/lib/folders";
-import { getGenerationView, getImageAsset, START_IMAGE_TYPES, TERMINAL_STATUSES } from "@/lib/generations";
+import { getGenerationView, getImageAsset, isEditableAnimation, START_IMAGE_TYPES, TERMINAL_STATUSES } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
 import { ConfirmDeleteButton } from "../../confirm-delete-button";
 import { CancelJobButton } from "../../cancel-job-button";
@@ -52,7 +52,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
     startAssetId ? getImageAsset(startAssetId) : Promise.resolve(null),
   ]);
   const otherFolders = allFolders.filter((f) => !inFolders.some((x) => x.id === f.id));
-  const HIDDEN = ["prompt", "startAssetId", "characterId", "characterName", "characterNote", "keyframeGenerationId", "outputText"];
+  const HIDDEN = ["prompt", "startAssetId", "characterId", "characterName", "characterNote", "keyframeGenerationId", "outputText", "scenes", "sourceFiles", "editOf", "editScene"];
   const settings = Object.entries(g.inputs).filter(([k]) => !HIDDEN.includes(k));
   const characterId = typeof g.inputs.characterId === "string" ? g.inputs.characterId : null;
   const keyframeId = typeof g.inputs.keyframeGenerationId === "string" ? g.inputs.keyframeGenerationId : null;
@@ -122,7 +122,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
         )}
         {g.parentId && (
           <>
-            <dt className="text-white/50">Re-run of</dt>
+            <dt className="text-white/50">{typeof g.inputs.editOf === "string" ? "Edit of" : "Re-run of"}</dt>
             <dd>
               <Link href={`/library/${g.parentId}`} className="underline">
                 earlier generation
@@ -142,6 +142,11 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
 
       <div className="flex flex-wrap items-start gap-2">
         <RerunButton id={g.id} estimate={formatUsd(g.estCostMicros)} />
+        {isEditableAnimation(g) && (
+          <Link href={`/library/${g.id}/edit`} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm hover:bg-white/10">
+            Edit scenes
+          </Link>
+        )}
         {TERMINAL_STATUSES.includes(g.status as (typeof TERMINAL_STATUSES)[number]) && (
           <ConfirmDeleteButton url={`/api/generations/${g.id}`} name="this result" question="Delete it and its files for good?" leaveTo="/library" />
         )}
