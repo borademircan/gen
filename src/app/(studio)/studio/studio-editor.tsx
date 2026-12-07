@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { AssetView, GenerationView } from "@/lib/generations";
-import type { MediaItem, StudioProject } from "@/lib/studio";
+import { estimateVideoMicros, formatUsd } from "@/lib/pricing";
+import type { AnimationScene, MediaItem, StudioProject } from "@/lib/studio";
 import {
   FPS,
   MAX_SCENE_S,
@@ -24,6 +25,7 @@ import {
   type Scene,
   type Timeline,
 } from "@/lib/studio-timeline";
+import type { ModelOption } from "../create-image";
 import { GenerationCard } from "../generation-card";
 import { postGeneration, useGenerationStreams } from "../use-generation-streams";
 import { Icon, IconButton, TransitionIcon, tipAt, type IconName } from "./studio-icons";
@@ -34,13 +36,26 @@ type Modal = null | { step: "menu" } | { step: "pick"; type: "video" | "image"; 
 const newId = () => crypto.randomUUID().slice(0, 13);
 const clampLen = (v: number) => Math.min(MAX_SCENE_S, Math.max(MIN_SCENE_S, snapToFrame(v)));
 const thumb = (m: MediaItem | undefined) => (m ? (m.url.startsWith("/media/") ? `${m.url}?w=800` : m.type === "image" ? m.url : undefined) : undefined);
-const TYPE_LABEL: Record<Scene["type"], string> = { video: "Video", image: "Image", color: "Color screen", text: "Title card" };
-const TYPE_ICON: Record<Scene["type"], IconName> = { video: "video", image: "image", color: "color", text: "text" };
+const TYPE_LABEL: Record<Scene["type"], string> = { video: "Video", image: "Image", color: "Color screen", text: "Title card", gen: "Generated scene" };
+const TYPE_ICON: Record<Scene["type"], IconName> = { video: "video", image: "image", color: "color", text: "text", gen: "sparkles" };
+const STRIPES = "repeating-linear-gradient(135deg, #2a2550 0 8px, #3C3489 8px 16px)";
 const isTyping = (el: EventTarget | null) => el instanceof HTMLElement && !!el.closest("input, textarea, select, [contenteditable=true]");
 const assetOf = (s: Scene) => (s.type === "video" || s.type === "image" ? s.assetId : undefined);
 
 /** Studio: scenes on a timeline, transitions between them, trim to the frame, render with the worker. */
-export function StudioEditor({ project, media, renders }: { project: StudioProject; media: MediaItem[]; renders: GenerationView[] }) {
+export function StudioEditor({
+  project,
+  media,
+  renders,
+  bridgeModels,
+  generating,
+}: {
+  project: StudioProject;
+  media: MediaItem[];
+  renders: GenerationView[];
+  bridgeModels: ModelOption[];
+  generating: GenerationView[];
+}) {
   const router = useRouter();
   const [name, setName] = useState(project.name);
   const [tl, setTl] = useState<Timeline>(project.timeline);
@@ -56,10 +71,22 @@ export function StudioEditor({ project, media, renders }: { project: StudioProje
   const [renderBusy, setRenderBusy] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
   const { items: renderItems, add: addRender } = useGenerationStreams(renders);
+  // Clips generated between two scenes: each waits in the timeline as a "gen" scene until it's ready.
+  const { items: genItems, add: addGen } = useGenerationStreams(generating);
+  const genById = useMemo(() => new Map(genItems.map((g) => [g.id, g])), [genItems]);
   const scroller = useRef<HTMLDivElement>(null);
 
-  const allMedia = useMemo(() => [...uploaded, ...media.filter((m) => !uploaded.some((u) => u.id === m.id))], [uploaded, media]);
+  const readyClips = useMemo(
+    () => new Map(genItems.flatMap((g) => (g.status === "succeeded" ? g.assets.filter((a) => a.type === "video").slice(0, 1).map((a) => [g.id, a] as const) : []))),
+    [genItems],
+  );
+  const allMedia = useMemo(() => {
+    const generated = [...readyClips.values()].map((a): MediaItem => ({ id: a.id, type: "video", url: a.url, label: "Generated scene", durationS: a.durationS, width: a.width, height: a.height }));
+    const mine = [...uploaded, ...generated];
+    return [...mine, ...media.filter((m) => !mine.some((u) => u.id === m.id))];
+  }, [uploaded, media, readyClips]);
   const byId = useMemo(() => new Map(allMedia.map((m) => [m.id, m])), [allMedia]);
+  const genOf = (s: Scene) => (s.type === "gen" ? (genById.get(s.generationId) ?? null) : undefined);
   const itemOf = (s: Scene) => {
     const id = assetOf(s);
     return id ? byId.get(id) : undefined;
@@ -67,6 +94,20 @@ export function StudioEditor({ project, media, renders }: { project: StudioProje
   const starts = useMemo(() => sceneStarts(tl), [tl]);
   const total = useMemo(() => totalLength(tl), [tl]);
   const [W, H] = outputSize(tl);
+
+  // A generated scene's clip is ready: it becomes an ordinary video scene (the server does the same on load).
+  // Adjusted while rendering, once per newly finished job.
+  const readyKey = [...readyClips.keys()].sort().join(",");
+  const [appliedKey, setAppliedKey] = useState("");
+  if (readyKey !== appliedKey) {
+    setAppliedKey(readyKey);
+    if (tl.scenes.some((sc) => sc.type === "gen" && readyClips.has(sc.generationId))) {
+      setTl({
+        ...tl,
+        scenes: tl.scenes.map((sc): Scene => (sc.type === "gen" && readyClips.has(sc.generationId) ? { id: sc.id, type: "video", name: sc.name, d: sc.d, assetId: readyClips.get(sc.generationId)!.id, inS: 0 } : sc)),
+      });
+    }
+  }
 
   // ---------- Saving: shortly after each change, and right before a render ----------
   const latest = useRef({ name, tl });
@@ -208,28 +249,26 @@ export function StudioEditor({ project, media, renders }: { project: StudioProje
     seek(to);
   }
 
-  function sceneFor(m: MediaItem): Scene {
-    const label = m.label.slice(0, 80);
-    return m.type === "video"
-      ? { id: newId(), type: "video", name: label, assetId: m.id, inS: 0, d: clampLen(m.durationS ?? 5) }
-      : { id: newId(), type: "image", name: label, assetId: m.id, d: 3 };
+  /** A library item as a scene; `part` is one scene of an animation (that stretch of its video). */
+  function sceneFor(m: MediaItem, part?: AnimationScene): Scene {
+    if (m.type === "image") return { id: newId(), type: "image", name: m.label.slice(0, 80), assetId: m.id, d: 3 };
+    if (part) return { id: newId(), type: "video", name: part.title.slice(0, 80) || m.label.slice(0, 80), assetId: m.id, inS: snapToFrame(part.start), d: clampLen(part.end - part.start) };
+    return { id: newId(), type: "video", name: m.label.slice(0, 80), assetId: m.id, inS: 0, d: clampLen(m.durationS ?? 5) };
   }
 
-  function pick(m: MediaItem) {
+  function pick(m: MediaItem, part?: AnimationScene) {
     if (modal?.step === "pick" && modal.replace != null) {
       const i = modal.replace;
       apply((d) => {
         const old = d.scenes[i];
-        const label = m.label.slice(0, 80);
-        d.scenes[i] =
-          m.type === "video"
-            ? { id: old.id, type: "video", name: label, assetId: m.id, inS: 0, d: old.d }
-            : { id: old.id, type: "image", name: label, assetId: m.id, d: old.d };
+        const next = sceneFor(m, part);
+        // Replacing keeps the scene's place and, for whole clips and images, its length.
+        d.scenes[i] = { ...next, id: old.id, d: part ? next.d : old.d } as Scene;
       });
       setModal(null);
       return;
     }
-    addScene(sceneFor(m));
+    addScene(sceneFor(m, part));
   }
 
   function remove(i: number) {
@@ -261,6 +300,10 @@ export function StudioEditor({ project, media, renders }: { project: StudioProje
     if (!tl.scenes.length) return;
     const i = sceneAt(tl, tRef.current);
     const s = tl.scenes[i];
+    if (s.type === "gen") {
+      setNote("Wait for the generated scene to finish before splitting it.");
+      return;
+    }
     const local = snapToFrame(tRef.current - starts[i]);
     if (local < MIN_SCENE_S || s.d - local < MIN_SCENE_S) {
       setNote(`To split, put the playhead at least ${MIN_SCENE_S} s inside a scene.`);
@@ -475,10 +518,10 @@ export function StudioEditor({ project, media, renders }: { project: StudioProje
               </button>
             ) : (
               <>
-                <SceneLayer key={tl.scenes[current].id} scene={tl.scenes[current]} item={itemOf(tl.scenes[current])} local={shownT - starts[current]} playing={playing} />
+                <SceneLayer key={tl.scenes[current].id} scene={tl.scenes[current]} gen={genOf(tl.scenes[current])} item={itemOf(tl.scenes[current])} local={shownT - starts[current]} playing={playing} />
                 {nextIn >= 0 && (
                   <div className="absolute inset-0" style={{ opacity: nextOpacity }}>
-                    <SceneLayer key={tl.scenes[nextIn].id} scene={tl.scenes[nextIn]} item={itemOf(tl.scenes[nextIn])} local={shownT - starts[nextIn]} playing={playing} />
+                    <SceneLayer key={tl.scenes[nextIn].id} scene={tl.scenes[nextIn]} gen={genOf(tl.scenes[nextIn])} item={itemOf(tl.scenes[nextIn])} local={shownT - starts[nextIn]} playing={playing} />
                   </div>
                 )}
                 <span className="absolute right-2 bottom-2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-xs text-white">{timecode(shownT)}</span>
@@ -531,12 +574,18 @@ export function StudioEditor({ project, media, renders }: { project: StudioProje
                   </div>
                 ))}
                 {tl.scenes.map((sc, i) => {
-                  const left = starts[i] * px;
-                  const w = sc.d * px;
+                  // Scenes overlap during a transition; each block is drawn up to the middle of the
+                  // transition on either side, so neighbours meet there instead of covering each other.
+                  const oIn = i > 0 ? overlap(tl, i - 1) : 0;
+                  const oOut = i < tl.transitions.length ? overlap(tl, i) : 0;
+                  const left = (starts[i] + oIn / 2) * px;
+                  const w = (sc.d - oIn / 2 - oOut / 2) * px;
                   const img = thumb(itemOf(sc));
                   const on = sel?.k === "s" && sel.i === i;
                   const bg: CSSProperties =
-                    sc.type === "color" || sc.type === "text"
+                    sc.type === "gen"
+                      ? { background: STRIPES }
+                      : sc.type === "color" || sc.type === "text"
                       ? { background: sc.color }
                       : img
                         ? { backgroundColor: "#222", backgroundImage: `url("${img}")`, backgroundSize: "auto 100%", backgroundRepeat: "repeat-x" }
@@ -555,10 +604,11 @@ export function StudioEditor({ project, media, renders }: { project: StudioProje
                           </span>
                         )}
                         {!img && (sc.type === "video" || sc.type === "image") && <span className="px-3 text-xs text-white/70">Missing</span>}
+                        {sc.type === "gen" && <span className="truncate px-3 text-xs text-white/80">{genLabel(genById.get(sc.generationId))}</span>}
                         <span data-handle="l" data-i={i} title="Drag to trim the start" className={`absolute inset-y-0 left-0 w-2 cursor-ew-resize ${on ? "bg-white/70" : "bg-white/25"}`} />
                         <span data-handle="r" data-i={i} title="Drag to make shorter or longer" className={`absolute inset-y-0 right-0 w-2 cursor-ew-resize ${on ? "bg-white/70" : "bg-white/25"}`} />
                       </div>
-                      <div className="pointer-events-none absolute top-[76px] truncate text-[11px] text-white/50" style={{ left: left + 2, width: Math.max(0, w - (i < tl.transitions.length ? overlap(tl, i) * px : 0) - 6) }}>
+                      <div className="pointer-events-none absolute top-[76px] truncate text-[11px] text-white/50" style={{ left: left + 2, width: Math.max(0, w - 6) }}>
                         {i + 1}. {sc.name} · {sc.d.toFixed(1)}s
                       </div>
                     </div>
@@ -570,7 +620,15 @@ export function StudioEditor({ project, media, renders }: { project: StudioProje
                   const on = sel?.k === "t" && sel.i === i;
                   // The tooltip classes set `relative`, so the positioning lives on an outer wrapper.
                   return (
-                    <div key={`t${i}`} className="absolute top-[33px] z-30 w-7" style={{ left: cx - 14 }}>
+                    <div key={`t${i}`}>
+                      {o > 0 && (
+                        // How long the transition lasts: both scenes play during this span.
+                        <div
+                          className={`pointer-events-none absolute top-[20px] z-[25] h-[52px] border-x border-dashed ${on ? "border-sky-300 bg-sky-300/20" : "border-white/60 bg-white/10"}`}
+                          style={{ left: starts[i + 1] * px, width: o * px }}
+                        />
+                      )}
+                    <div className="absolute top-[33px] z-30 w-7" style={{ left: cx - 14 }}>
                       <div
                         data-tr={i}
                         data-tip={`${x.name}${o ? ` · ${o.toFixed(1)}s` : ""}`}
@@ -578,6 +636,7 @@ export function StudioEditor({ project, media, renders }: { project: StudioProje
                       >
                         <TransitionIcon name={x.name} width={28} />
                       </div>
+                    </div>
                     </div>
                   );
                 })}
@@ -613,7 +672,7 @@ export function StudioEditor({ project, media, renders }: { project: StudioProje
                     >
                       <span
                         className="flex h-12 items-center justify-center overflow-hidden rounded bg-cover bg-center text-white/80"
-                        style={sc.type === "color" || sc.type === "text" ? { background: sc.color } : img ? { backgroundImage: `url("${img}")` } : { background: "#3C3489" }}
+                        style={sc.type === "gen" ? { background: STRIPES } : sc.type === "color" || sc.type === "text" ? { background: sc.color } : img ? { backgroundImage: `url("${img}")` } : { background: "#3C3489" }}
                       >
                         {sc.type === "text" ? (
                           <span className="truncate px-1 text-[10px]" style={{ color: sc.textColor }}>
@@ -670,6 +729,13 @@ export function StudioEditor({ project, media, renders }: { project: StudioProje
                 <p className="font-mono text-[11px] text-white/45">
                   {timecode(starts[sel.i])} – {timecode(starts[sel.i] + s.d)}
                 </p>
+                {s.type === "gen" && (
+                  <p className={`mt-1 text-xs ${genById.get(s.generationId)?.status === "failed" ? "text-red-400" : "text-white/60"}`}>
+                    {genById.get(s.generationId)?.status === "failed"
+                      ? `Couldn't be generated: ${genById.get(s.generationId)?.error ?? "it failed"}. Remove it, or pick the transition and generate again.`
+                      : "Being generated from the last frame before it and the first frame after it. It appears here when it's done."}
+                  </p>
+                )}
               </div>
               <label className="flex flex-col gap-1 text-xs text-white/60">
                 Name
@@ -767,6 +833,22 @@ export function StudioEditor({ project, media, renders }: { project: StudioProje
                   <input type="range" min={0.2} max={2} step={0.1} value={tr.d} onChange={(e) => apply((d) => void (d.transitions[sel.i].d = Number(e.target.value)))} />
                 </label>
               )}
+              <BridgeForm
+                key={sel.i}
+                models={bridgeModels}
+                resolution={tl.resolution}
+                blocked={tl.scenes[sel.i]?.type === "gen" || tl.scenes[sel.i + 1]?.type === "gen" ? "Wait for the generated scene next to it to finish first." : null}
+                onSubmit={async (body) => {
+                  if (!(await saveNow())) return "Save failed, so nothing was generated. Try again.";
+                  const res = await fetch(`/api/studio/${project.id}/bridge`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ after: sel.i, ...body }) }).catch(() => null);
+                  const data = (await res?.json().catch(() => ({}))) as { project?: StudioProject; generation?: GenerationView; error?: string } | undefined;
+                  if (!res?.ok || !data?.project || !data.generation) return data?.error ?? "Couldn't start the scene. Check your connection.";
+                  addGen(data.generation);
+                  setTl(data.project.timeline);
+                  setSel({ k: "s", i: sel.i + 1 });
+                  return null;
+                }}
+              />
             </div>
           ) : (
             <p className="text-sm text-white/50">Select a scene or a transition to edit it. Add screens with the + at the end of the timeline.</p>
@@ -854,12 +936,43 @@ function MediaPicker({
   type: "video" | "image";
   items: MediaItem[];
   replacing: boolean;
-  onPick: (m: MediaItem) => void;
+  onPick: (m: MediaItem, part?: AnimationScene) => void;
   onBack: () => void;
   onRefresh: () => void;
   onUpload: (f: File) => void;
 }) {
   const file = useRef<HTMLInputElement>(null);
+  // An animation opens its scenes: add the whole video or one scene of it.
+  const [anim, setAnim] = useState<MediaItem | null>(null);
+  if (anim?.scenes)
+    return (
+      <div className="flex max-h-[85vh] w-full max-w-xl flex-col gap-3 rounded-xl border border-white/15 bg-neutral-900 p-4">
+        <div className="flex items-center gap-2">
+          <IconButton icon="back" label="Back to the videos" tip="bottom" variant="ghost" onClick={() => setAnim(null)} />
+          <p className="line-clamp-1 flex-1 font-medium">{anim.label}</p>
+        </div>
+        <ul className="space-y-1 overflow-y-auto">
+          <li>
+            <button type="button" onClick={() => onPick(anim)} className="flex w-full items-center justify-between gap-3 rounded-lg border border-white/10 px-3 py-2 text-left text-sm hover:border-white/40">
+              <span>Whole video</span>
+              <span className="font-mono text-xs text-white/45">{anim.durationS != null ? `${anim.durationS}s` : ""}</span>
+            </button>
+          </li>
+          {anim.scenes.map((sc, k) => (
+            <li key={k}>
+              <button type="button" onClick={() => onPick(anim, sc)} className="flex w-full items-center justify-between gap-3 rounded-lg border border-white/10 px-3 py-2 text-left text-sm hover:border-white/40">
+                <span className="line-clamp-1">
+                  {k + 1}. {sc.title || "Scene"}
+                </span>
+                <span className="shrink-0 font-mono text-xs text-white/45">
+                  {sc.start.toFixed(1)}–{sc.end.toFixed(1)}s
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
   return (
     <div className="flex max-h-[85vh] w-full max-w-3xl flex-col gap-3 rounded-xl border border-white/15 bg-neutral-900 p-4">
       <div className="flex items-center gap-2">
@@ -879,11 +992,14 @@ function MediaPicker({
         <ul className="grid grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-4">
           {items.map((m) => (
             <li key={m.id}>
-              <button type="button" onClick={() => onPick(m)} className="w-full space-y-1 rounded-lg border border-white/10 p-1 text-left hover:border-white/40">
+              <button type="button" onClick={() => (m.scenes?.length ? setAnim(m) : onPick(m))} className="w-full space-y-1 rounded-lg border border-white/10 p-1 text-left hover:border-white/40">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={thumb(m) ?? m.url} alt="" loading="lazy" className="aspect-video w-full rounded bg-black object-cover" />
                 <span className="line-clamp-1 text-xs text-white/70">{m.label}</span>
-                {m.durationS != null && <span className="text-[11px] text-white/40">{m.durationS}s</span>}
+                <span className="flex gap-2 text-[11px] text-white/40">
+                  {m.durationS != null && <span>{m.durationS}s</span>}
+                  {m.scenes?.length ? <span className="text-sky-300">{m.scenes.length} scenes ›</span> : null}
+                </span>
               </button>
             </li>
           ))}
@@ -894,7 +1010,7 @@ function MediaPicker({
 }
 
 /** One scene in the preview at `local` seconds into it; videos follow the playhead. */
-function SceneLayer({ scene, item, local, playing }: { scene: Scene; item: MediaItem | undefined; local: number; playing: boolean }) {
+function SceneLayer({ scene, gen, item, local, playing }: { scene: Scene; gen: GenerationView | null | undefined; item: MediaItem | undefined; local: number; playing: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   const inS = scene.type === "video" ? scene.inS : 0;
   useEffect(() => {
@@ -909,6 +1025,13 @@ function SceneLayer({ scene, item, local, playing }: { scene: Scene; item: Media
       if (Math.abs(v.currentTime - want) > 0.01) v.currentTime = want;
     }
   }, [inS, local, playing]);
+  if (scene.type === "gen")
+    return (
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-white/80" style={{ background: STRIPES }}>
+        <Icon name="sparkles" className="size-6" />
+        {genLabel(gen)}
+      </div>
+    );
   if (scene.type === "color") return <div className="absolute inset-0" style={{ background: scene.color }} />;
   if (scene.type === "text")
     return (
@@ -923,4 +1046,112 @@ function SceneLayer({ scene, item, local, playing }: { scene: Scene; item: Media
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={item.url} alt="" className="absolute inset-0 h-full w-full object-contain" />;
   return <video ref={video} src={item.url} playsInline preload="auto" className="absolute inset-0 h-full w-full object-contain" />;
+}
+
+function genLabel(g: GenerationView | null | undefined): string {
+  if (!g) return "Generating…";
+  if (g.status === "failed") return "Couldn't be generated";
+  if (g.status === "succeeded") return "Ready";
+  return g.status === "running" ? "Generating…" : "Waiting for the frames…";
+}
+
+function durationOptions(m: ModelOption): number[] {
+  const c = m.capabilities;
+  if (c.durations) return c.durations;
+  const min = c.minDuration ?? 1;
+  const max = Math.min(c.maxDuration ?? 10, MAX_SCENE_S);
+  return Array.from({ length: max - min + 1 }, (_, i) => min + i);
+}
+
+/** Generate a scene for this join: it starts on the last frame before and ends on the first frame after. */
+function BridgeForm({
+  models,
+  resolution,
+  blocked,
+  onSubmit,
+}: {
+  models: ModelOption[];
+  resolution: string;
+  blocked: string | null;
+  onSubmit: (body: { modelId: string; prompt: string; duration: number; resolution: string | null; generateAudio: boolean }) => Promise<string | null>;
+}) {
+  const [modelId, setModelId] = useState(models[0]?.id ?? "");
+  const model = models.find((m) => m.id === modelId) ?? models[0];
+  const [duration, setDuration] = useState(5);
+  const [prompt, setPrompt] = useState("");
+  const [audio, setAudio] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!model) return <p className="border-t border-white/10 pt-3 text-xs text-white/45">No video model that can end on a given frame is set up, so scenes can&apos;t be generated in between.</p>;
+  const caps = model.capabilities;
+  const options = durationOptions(model);
+  const d = options.includes(duration) ? duration : (options.find((x) => x >= duration) ?? options[options.length - 1]);
+  const res = caps.resolutions ? (caps.resolutions.includes(resolution) ? resolution : caps.resolutions[0]) : null;
+  const withAudio = Boolean(caps.supportsAudio && audio);
+  let estimate = 0;
+  try {
+    estimate = estimateVideoMicros(model.pricing, caps, { resolution: res, ratio: null, duration: d, audio: withAudio });
+  } catch {
+    estimate = 0;
+  }
+  async function go() {
+    if (model.tier === "premium" && !window.confirm(`${model.name} is a premium model. This scene will cost about ${formatUsd(estimate)}. Continue?`)) return;
+    setBusy(true);
+    setError(null);
+    const err = await onSubmit({ modelId: model.id, prompt, duration: d, resolution: res, generateAudio: withAudio });
+    setBusy(false);
+    if (err) setError(err);
+    else setPrompt("");
+  }
+  const field = "rounded-md border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white";
+  return (
+    <div className="space-y-2 border-t border-white/10 pt-3 text-xs text-white/60">
+      <p className="text-sm font-medium text-white">Generate a scene in between</p>
+      <p>Starts on the last frame before this join and ends on the first frame after it.</p>
+      {blocked ? (
+        <p className="text-amber-200">{blocked}</p>
+      ) : (
+        <>
+          <select value={model.id} onChange={(e) => setModelId(e.target.value)} aria-label="Video model" className={`${field} w-full`}>
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+                {m.tier === "premium" ? " · premium" : ""}
+              </option>
+            ))}
+          </select>
+          <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={3} maxLength={2000} placeholder="What happens in between…" aria-label="What happens in the new scene" className={`${field} w-full resize-y`} />
+          <div className="flex items-center gap-2">
+            <select value={d} onChange={(e) => setDuration(Number(e.target.value))} aria-label="Length" className={field}>
+              {options.map((x) => (
+                <option key={x} value={x}>
+                  {x} s
+                </option>
+              ))}
+            </select>
+            {caps.supportsAudio && (
+              <label className="flex items-center gap-1">
+                <input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} /> Sound
+              </label>
+            )}
+            <span className="ml-auto">≈ {formatUsd(estimate)}</span>
+            <IconButton
+              icon="sparkles"
+              label={busy ? "Starting…" : prompt.trim() ? `Generate scene (≈ ${formatUsd(estimate)})` : "Describe the scene first"}
+              tip="end"
+              variant="primary"
+              onClick={go}
+              disabled={busy || !prompt.trim()}
+            />
+          </div>
+          {caps.startImageNote && <p className="text-white/40">{caps.startImageNote}</p>}
+          {error && (
+            <p role="alert" className="text-red-400">
+              {error}
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
 }

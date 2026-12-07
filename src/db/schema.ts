@@ -67,6 +67,10 @@ export type ModelCapabilities = {
   startImageForcesRatio?: boolean;
   /** Shown next to the start-image picker, e.g. provider restrictions. */
   startImageNote?: string;
+  /** Can also end on a given image (first and last frame). */
+  supportsEndImage?: boolean;
+  /** Separate provider endpoint used when an end image is given (fal Veo). */
+  endImageEndpoint?: string;
   /** Accepts reference images for a consistent character (image models). */
   supportsReferences?: boolean;
   /** Separate provider endpoint used when reference images are sent (fal). */

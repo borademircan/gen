@@ -95,6 +95,14 @@ async function loadStartImage(gen: Generation): Promise<StartImage | undefined> 
   return { data: await readObject(asset.storageKey), contentType: asset.contentType };
 }
 
+async function loadEndImage(gen: Generation): Promise<StartImage | undefined> {
+  const id = (gen.inputs as VideoInputs).endAssetId;
+  if (!id) return undefined;
+  const [asset] = await db().select().from(assets).where(eq(assets.id, id));
+  if (!asset || asset.type !== "image") throw new Error("End image not found");
+  return { data: await readObject(asset.storageKey), contentType: asset.contentType };
+}
+
 /** One-click apps: the images an image step edits or combines, in the recipe's order. */
 async function loadInputImages(gen: Generation): Promise<StartImage[] | undefined> {
   const ids = (gen.inputs as ImageInputs).inputImageAssetIds;
@@ -261,6 +269,7 @@ async function handleSubmit(job: Job<SubmitJob>) {
     webhookUrl: webhookUrlFor(model.provider),
     endUserId: createHash("sha256").update(gen.userId).digest("hex"),
     startImage: await loadStartImage(gen),
+    endImage: await loadEndImage(gen),
     audio: (await loadAudioTrack(gen))?.file,
     referenceImages:
       (gen.inputs as ImageInputs).characterId && model.capabilities.supportsReferences

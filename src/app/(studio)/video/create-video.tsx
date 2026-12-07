@@ -87,8 +87,8 @@ export function CreateVideo({
   const [sound, setSound] = useState(() => initialAnimationSound(voiceModels));
   const [music, setMusic] = useState(true);
   const [start, setStart] = useState<AssetView | null>(initialStart);
-  const [picking, setPicking] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [end, setEnd] = useState<AssetView | null>(null);
+  const [uploading, setUploading] = useState<"start" | "end" | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -107,7 +107,7 @@ export function CreateVideo({
     setCharacterId(next);
     if (next) {
       setStart(null);
-      setPicking(false);
+      setEnd(null);
       const c = characters.find((x) => x.id === next);
       if (!model || !takesCharacter(model, c)) chooseModel(defaultVideoModel(models, c));
     }
@@ -140,20 +140,20 @@ export function CreateVideo({
   const keyframeEstimate = characterId && !assetRefs && keyframe ? estimateImageMicros(keyframe.pricing, null, 1) : 0;
   const estimate = videoEstimate + keyframeEstimate;
 
-  async function upload(file: File) {
+  async function upload(file: File, slot: "start" | "end") {
     setError(null);
-    setUploading(true);
+    setUploading(slot);
     try {
       const body = new FormData();
       body.append("file", file);
       const res = await fetch("/api/uploads", { method: "POST", body });
       const data = await res.json();
       if (!res.ok) setError(data.error ?? "Upload failed");
-      else setStart(data.asset as AssetView);
+      else (slot === "start" ? setStart : setEnd)(data.asset as AssetView);
     } catch {
       setError("Upload failed. Check your connection and try again.");
     } finally {
-      setUploading(false);
+      setUploading(null);
     }
   }
 
@@ -174,6 +174,7 @@ export function CreateVideo({
       duration,
       generateAudio: effectiveAudio,
       startAssetId: useStart ? start!.id : null,
+      endAssetId: useStart && end && caps.supportsEndImage ? end.id : null,
       characterId,
       ...(split ? { voiceOver: voiceOn, music: musicOn, ...animationSoundRequest(sound, voiceOn, musicOn) } : {}),
     });
@@ -237,55 +238,20 @@ export function CreateVideo({
 
         {caps.supportsStartImage && !characterId && (
           <div className="space-y-2 rounded-lg border border-white/10 p-3">
-            <div className="flex flex-wrap items-center gap-3 text-sm">
-              <span className="text-white/70">Start frame (optional)</span>
-              {start ? (
-                <span className="flex items-center gap-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={start.url} alt="Selected start frame" className="h-12 w-12 rounded object-cover" />
-                  <button type="button" onClick={() => setStart(null)} className="rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10">
-                    Remove
-                  </button>
-                </span>
-              ) : (
-                <>
-                  <label className="cursor-pointer rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10">
-                    {uploading ? "Uploading…" : "Upload image"}
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      className="sr-only"
-                      disabled={uploading}
-                      onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
-                    />
-                  </label>
-                  <button type="button" onClick={() => setPicking((p) => !p)} className="rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10">
-                    {picking ? "Close library" : "Pick from library"}
-                  </button>
-                </>
-              )}
-            </div>
+            <FramePicker
+              label="Start frame (optional)"
+              frame={start}
+              onChange={(a) => {
+                setStart(a);
+                if (!a) setEnd(null);
+              }}
+              library={libraryImages}
+              uploading={uploading === "start"}
+              onUpload={(f) => upload(f, "start")}
+            />
             {caps.startImageNote && <p className="text-xs text-white/50">{caps.startImageNote}</p>}
-            {picking && !start && (
-              <ul className="grid grid-cols-4 gap-2 sm:grid-cols-8">
-                {libraryImages.length === 0 && <li className="col-span-full text-xs text-white/40">No images in the library yet.</li>}
-                {libraryImages.map((a) => (
-                  <li key={a.id}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStart(a);
-                        setPicking(false);
-                      }}
-                      className="block overflow-hidden rounded border border-white/10 hover:border-white/50"
-                      aria-label="Use this image as the start frame"
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={a.url} alt="" className="aspect-square w-full object-cover" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
+            {caps.supportsEndImage && start && (
+              <FramePicker label="End frame (optional)" frame={end} onChange={setEnd} library={libraryImages} uploading={uploading === "end"} onUpload={(f) => upload(f, "end")} />
             )}
           </div>
         )}
@@ -382,6 +348,72 @@ export function CreateVideo({
           ))}
         </ul>
       </section>
+    </div>
+  );
+}
+
+/** A start or end frame: upload one, or pick one from the library. */
+function FramePicker({
+  label,
+  frame,
+  onChange,
+  library,
+  uploading,
+  onUpload,
+}: {
+  label: string;
+  frame: AssetView | null;
+  onChange: (a: AssetView | null) => void;
+  library: AssetView[];
+  uploading: boolean;
+  onUpload: (f: File) => void;
+}) {
+  const [picking, setPicking] = useState(false);
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <span className="text-white/70">{label}</span>
+        {frame ? (
+          <span className="flex items-center gap-2">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={frame.url} alt={`Selected ${label.toLowerCase()}`} className="h-12 w-12 rounded object-cover" />
+            <button type="button" onClick={() => onChange(null)} className="rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10">
+              Remove
+            </button>
+          </span>
+        ) : (
+          <>
+            <label className="cursor-pointer rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10">
+              {uploading ? "Uploading…" : "Upload image"}
+              <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={uploading} onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])} />
+            </label>
+            <button type="button" onClick={() => setPicking((p) => !p)} className="rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10">
+              {picking ? "Close library" : "Pick from library"}
+            </button>
+          </>
+        )}
+      </div>
+      {picking && !frame && (
+        <ul className="grid grid-cols-4 gap-2 sm:grid-cols-8">
+          {library.length === 0 && <li className="col-span-full text-xs text-white/40">No images in the library yet.</li>}
+          {library.map((a) => (
+            <li key={a.id}>
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(a);
+                  setPicking(false);
+                }}
+                className="block overflow-hidden rounded border border-white/10 hover:border-white/50"
+                aria-label={`Use this image as the ${label.toLowerCase().replace(" (optional)", "")}`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={a.url} alt="" className="aspect-square w-full object-cover" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

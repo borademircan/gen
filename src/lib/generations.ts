@@ -367,6 +367,8 @@ const videoInput = z.object({
   duration: z.number().int(),
   generateAudio: z.boolean().default(false),
   startAssetId: z.string().uuid().nullish(),
+  /** Last frame (models with supportsEndImage); needs a start frame. */
+  endAssetId: z.string().uuid().nullish(),
   characterId: z.string().uuid().nullish(),
   /** Animation: your own voice-over, one spoken line per line. */
   voiceScript: z.string().trim().max(3000, "Voice-over script is too long (3000 characters max)").nullish(),
@@ -422,7 +424,7 @@ export async function createVideoGeneration(
    * startFrom: a job whose output becomes the first frame (canvas nodes, one-click apps).
    * waitFor: shorthand for startFrom with that job's first output.
    */
-  opts: { parentId?: string; enqueue?: boolean; meta?: Meta; waitFor?: string; startFrom?: PendingOutput; pendingPrompt?: PendingOutput[] } = {},
+  opts: { parentId?: string; enqueue?: boolean; meta?: Meta; waitFor?: string; startFrom?: PendingOutput; endFrom?: PendingOutput; pendingPrompt?: PendingOutput[] } = {},
 ) {
   const parsed = (opts.pendingPrompt?.length ? videoInput.extend({ prompt: openPrompt }) : videoInput).safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
@@ -454,6 +456,8 @@ export async function createVideoGeneration(
   // A character video (or a chained app step) starts from an image, so it follows the start-image rules.
   const fromImage = Boolean(startAssetId || (characterId && !seedanceAssets) || startFrom);
   if (startFrom && !caps.supportsStartImage) throw new InputError(`${model.name} can't start from an image`);
+  if (opts.endFrom && !startFrom) throw new InputError("An end frame needs a start frame too");
+  if (opts.endFrom && !caps.supportsEndImage) throw new InputError(`${model.name} can't end on a given frame`);
 
   const resolution = caps.resolutions ? parsed.data.resolution : null;
   if (caps.resolutions && (!resolution || !caps.resolutions.includes(resolution))) {
@@ -465,6 +469,14 @@ export async function createVideoGeneration(
     const [asset] = await db().select().from(assets).where(eq(assets.id, startAssetId));
     if (!asset || asset.type !== "image") throw new InputError("Start image not found");
     if (!START_IMAGE_TYPES.includes(asset.contentType)) throw new InputError("Start images must be PNG, JPEG or WebP");
+  }
+  const endAssetId = parsed.data.endAssetId ?? null;
+  if (endAssetId) {
+    if (!startAssetId) throw new InputError("An end frame needs a start frame too");
+    if (!caps.supportsEndImage) throw new InputError(`${model.name} can't end on a given frame`);
+    const [asset] = await db().select().from(assets).where(eq(assets.id, endAssetId));
+    if (!asset || asset.type !== "image") throw new InputError("End image not found");
+    if (!START_IMAGE_TYPES.includes(asset.contentType)) throw new InputError("End images must be PNG, JPEG or WebP");
   }
   // With a start image, some models take the image's aspect ratio instead of a chosen one.
   // For a character video the chosen ratio still sets the keyframe's shape.
@@ -531,6 +543,7 @@ export async function createVideoGeneration(
       duration,
       generateAudio,
       startAssetId: startAssetId ?? null,
+      ...(endAssetId ? { endAssetId } : {}),
       ...(voiceScript ? { voiceScript } : {}),
       ...(split ? { voiceOver, music, ...sound } : {}),
       // Shown on the library page as "first frame from"; the wait itself is a generation_waits row.
@@ -548,6 +561,16 @@ export async function createVideoGeneration(
           outputIndex: startFrom.outputIndex,
           failMessage: startFrom.failMessage ?? "The image this video starts from failed, so the video wasn't made",
         },
+        ...(opts.endFrom
+          ? [
+              {
+                slot: "endAssetId",
+                sourceGenerationId: opts.endFrom.sourceGenerationId,
+                outputIndex: opts.endFrom.outputIndex,
+                failMessage: opts.endFrom.failMessage ?? "The image this video ends on failed, so the video wasn't made",
+              },
+            ]
+          : []),
       ]);
     } else if (opts.enqueue !== false && !textWaits.length) await enqueueOrRelease(gen);
     return gen;

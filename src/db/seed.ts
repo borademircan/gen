@@ -349,6 +349,8 @@ const FAL_VIDEO_MODELS: NewModel[] = [
       supportsAudio: true,
       supportsStartImage: true,
       startImageEndpoint: "fal-ai/veo3.1/lite/image-to-video",
+      supportsEndImage: true,
+      endImageEndpoint: "fal-ai/veo3.1/lite/first-last-frame-to-video",
       startImageForcesRatio: true,
     },
     priceSource: "fal.ai/models/fal-ai/veo3.1/lite — $0.05/s 720p+audio, $0.03 without; $0.08/$0.05 at 1080p (checked 2026-12-01)",
@@ -377,6 +379,7 @@ const FAL_VIDEO_MODELS: NewModel[] = [
       supportsAudio: true,
       supportsStartImage: true,
       startImageEndpoint: "fal-ai/kling-video/v3/standard/image-to-video",
+      supportsEndImage: true,
       startImageForcesRatio: true,
     },
     priceSource: "fal.ai/models/fal-ai/kling-video/v3/standard/text-to-video — $0.084/s audio off, $0.126/s audio on (checked 2026-12-01)",
@@ -433,6 +436,8 @@ const FAL_VIDEO_MODELS: NewModel[] = [
       supportsAudio: true,
       supportsStartImage: true,
       startImageEndpoint: "fal-ai/veo3.1/fast/image-to-video",
+      supportsEndImage: true,
+      endImageEndpoint: "fal-ai/veo3.1/fast/first-last-frame-to-video",
       startImageForcesRatio: true,
     },
     priceSource: "fal.ai/models/fal-ai/veo3.1/fast — $0.10/s without audio, $0.15/s with, 720p/1080p (checked 2026-12-01)",
@@ -474,6 +479,20 @@ const FAL_VIDEO_MODELS: NewModel[] = [
     priceSource: "Rendered on this server with ffmpeg: no charge",
     sortOrder: 52,
   },
+  {
+    // Studio's bridge scenes: the two frames a generated in-between clip starts and ends on. Never offered as a model.
+    id: "studio-frames",
+    provider: "studio",
+    endpoint: "ffmpeg",
+    kind: "image",
+    name: "Studio frames",
+    description: "The last frame of one Studio scene and the first frame of the next.",
+    tier: "budget",
+    pricing: { unit: "image", usd: 0 },
+    capabilities: { hidden: true },
+    priceSource: "Drawn on this server with ffmpeg: no charge",
+    sortOrder: 53,
+  },
 ];
 
 // ---------- Video (BytePlus direct): Seedance. USD per million tokens, no input video. ----------
@@ -508,6 +527,8 @@ const SEEDANCE_MODELS: NewModel[] = SEEDANCE.map(([id, endpoint, name, rates, [m
     sizeTable: table,
     supportsStartImage: true,
     startImageForcesRatio: true,
+    // First and last frame: documented for Seedance 2.0, 2.0 Fast and 2.5 (not found for Mini or 2.5 Flash).
+    ...(["seedance-2-0", "seedance-2-0-fast", "seedance-2-5"].includes(id) ? { supportsEndImage: true } : {}),
     startImageNote: FACE_NOTE,
     rejectsFaces: true,
   },
@@ -617,6 +638,7 @@ const MOCK_MODELS: NewModel[] = [
       durations: [3, 5],
       supportsAudio: true,
       supportsStartImage: true,
+      supportsEndImage: true,
       startImageForcesRatio: true,
     },
     priceSource: "simulated",

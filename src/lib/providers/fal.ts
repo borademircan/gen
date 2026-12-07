@@ -38,6 +38,7 @@ export function falEndpoint(model: Model, inputs: Record<string, unknown>): stri
     return model.capabilities.referenceEndpoint;
   }
   const hasStart = Boolean((inputs as VideoInputs).startAssetId);
+  if (hasStart && (inputs as VideoInputs).endAssetId && model.capabilities.endImageEndpoint) return model.capabilities.endImageEndpoint;
   if (hasStart) {
     if (!model.capabilities.startImageEndpoint) throw new Error(`${model.name} has no image-to-video endpoint`);
     return model.capabilities.startImageEndpoint;
@@ -92,6 +93,7 @@ export function toFalInput(
   archiveUrl?: string,
   audioUrl?: string,
   maskUrl?: string,
+  endImageUrl?: string,
 ) {
   const f = family(model);
   if (f === "kokoro" || f === "elevenlabs") {
@@ -172,6 +174,7 @@ export function toFalInput(
         duration: String(v.duration),
         generate_audio: v.generateAudio,
         ...(i2v ? { start_image_url: startImageUrl } : { aspect_ratio: v.ratio }),
+        ...(i2v && endImageUrl ? { end_image_url: endImageUrl } : {}),
       };
     case "veo": // duration "4s" | "6s" | "8s"; image_url; aspect_ratio "auto" with a start image
       return {
@@ -180,7 +183,8 @@ export function toFalInput(
         resolution: v.resolution,
         generate_audio: v.generateAudio,
         aspect_ratio: i2v ? "auto" : v.ratio,
-        ...(i2v ? { image_url: startImageUrl } : {}),
+        // First and last frame use a separate endpoint with its own field names.
+        ...(i2v && endImageUrl ? { first_frame_url: startImageUrl, last_frame_url: endImageUrl } : i2v ? { image_url: startImageUrl } : {}),
       };
     case "wan": // duration "5" | "10" | "15"; no audio toggle; no aspect_ratio on image-to-video
       return {
@@ -239,15 +243,16 @@ export const falProvider: ModelProvider = {
   name: "fal",
   configured: () => Boolean(secret("FAL_KEY")),
 
-  async submit(model, inputs, { webhookUrl, startImage, referenceImages, trainingArchive, audio, mask }) {
+  async submit(model, inputs, { webhookUrl, startImage, endImage, referenceImages, trainingArchive, audio, mask }) {
     const startUrl = startImage ? await uploadStartImage(startImage) : undefined;
+    const endUrl = startImage && endImage ? await uploadStartImage(endImage) : undefined;
     const refUrls = referenceImages ? await Promise.all(referenceImages.map((img) => uploadStartImage(img))) : undefined;
     const archiveUrl = trainingArchive ? await uploadStartImage(trainingArchive) : undefined;
     const audioUrl = audio ? await uploadStartImage(audio) : undefined;
     const maskUrl = mask ? await uploadStartImage(mask) : undefined;
     const res = await withFalErrors(() =>
       fal().queue.submit(falEndpoint(model, inputs), {
-        input: toFalInput(model, inputs, startUrl, refUrls, archiveUrl, audioUrl, maskUrl),
+        input: toFalInput(model, inputs, startUrl, refUrls, archiveUrl, audioUrl, maskUrl, endUrl),
         webhookUrl,
       }),
     );

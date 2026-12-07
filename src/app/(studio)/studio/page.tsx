@@ -36,7 +36,7 @@ export default async function StudioListPage() {
                     {p.timeline.scenes.map((s) => (
                       <span
                         key={s.id}
-                        style={{ flex: s.d, background: s.type === "color" || s.type === "text" ? s.color : s.type === "video" ? "#3C3489" : "#993556" }}
+                        style={{ flex: s.d, background: s.type === "color" || s.type === "text" ? s.color : s.type === "video" ? "#3C3489" : s.type === "gen" ? "#7F77DD" : "#993556" }}
                         className="border-r border-black/40"
                       />
                     ))}

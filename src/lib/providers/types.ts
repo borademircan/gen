@@ -91,6 +91,8 @@ export type VideoInputs = {
   generateAudio: boolean;
   /** Library asset used as the first frame (image-to-video). */
   startAssetId?: string | null;
+  /** Library asset used as the last frame (needs a first frame; models with supportsEndImage). */
+  endAssetId?: string | null;
   /** Seedance: BytePlus real-human asset ids sent as reference images (character videos). */
   referenceAssetIds?: string[];
   characterName?: string | null;
@@ -141,6 +143,8 @@ export type SubmitOptions = {
   endUserId?: string;
   /** First frame for image-to-video, already loaded from storage. */
   startImage?: StartImage;
+  /** Last frame, for models that end on a given image. */
+  endImage?: StartImage;
   /** A character's reference photos, already loaded from storage. */
   referenceImages?: StartImage[];
   /** Inpainting mask, the same size as the image (white = redraw). */

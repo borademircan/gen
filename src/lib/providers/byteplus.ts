@@ -62,7 +62,7 @@ export const byteplusProvider: ModelProvider = {
   name: "byteplus",
   configured: () => Boolean(secret("BYTEPLUS_API_KEY")),
 
-  async submit(model, inputs, { webhookUrl, endUserId, startImage }) {
+  async submit(model, inputs, { webhookUrl, endUserId, startImage, endImage }) {
     const v = inputs as VideoInputs;
     const refs = v.referenceAssetIds ?? [];
     // Prompts refer to reference images as "Image 1", "Image 2"… in the order they're sent.
@@ -83,6 +83,10 @@ export const byteplusProvider: ModelProvider = {
         image_url: { url: `data:image/${fmt};base64,${startImage.data.toString("base64")}` },
         role: "first_frame",
       });
+      if (endImage) {
+        const efmt = endImage.contentType.split("/")[1]?.toLowerCase() ?? "png";
+        content.push({ type: "image_url", image_url: { url: `data:image/${efmt};base64,${endImage.data.toString("base64")}` }, role: "last_frame" });
+      }
     }
     const task = await call<{ id: string }>("/contents/generations/tasks", {
       method: "POST",

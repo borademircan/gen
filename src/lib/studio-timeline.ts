@@ -43,6 +43,8 @@ export const sceneSchema = z.discriminatedUnion("type", [
   z.object({ ...base, type: z.literal("image"), assetId: z.string().uuid() }),
   z.object({ ...base, type: z.literal("color"), color: hex }),
   z.object({ ...base, type: z.literal("text"), color: hex, textColor: hex, text: z.string().max(200) }),
+  /** A clip still being generated (e.g. between two scenes); it becomes a video scene once the job succeeds. */
+  z.object({ ...base, type: z.literal("gen"), generationId: z.string().uuid() }),
 ]);
 export type Scene = z.infer<typeof sceneSchema>;
 

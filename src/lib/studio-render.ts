@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { snapshotHtml } from "@/lib/animation/render";
-import { FPS, outputSize, overlap, titleCardHtml, totalLength, xfadeName, type Timeline } from "@/lib/studio-timeline";
+import { FPS, outputSize, overlap, titleCardHtml, totalLength, xfadeName, type Scene, type Timeline } from "@/lib/studio-timeline";
 
 // Renders a Studio timeline to MP4 with ffmpeg: every scene is scaled to the output size (fitted,
 // with black bars where the shape differs), given a sound track (its own, or silence), then joined
@@ -26,7 +26,8 @@ function run(cmd: string, args: string[], signal?: AbortSignal): Promise<string>
       signal?.removeEventListener("abort", stop);
       if (signal?.aborted) reject(new Error("Cancelled"));
       else if (code === 0) resolve(out);
-      else reject(new Error(`${cmd} failed: ${err.trim().slice(-400)}`));
+      // ffmpeg names the cause first; the lines after it are the shutdown that follows.
+      else reject(new Error(`${cmd} failed: ${err.trim().split("\n").slice(0, 4).join(" | ").slice(0, 600)}`));
     });
   });
 }
@@ -37,6 +38,54 @@ async function hasAudio(file: string): Promise<boolean> {
 }
 
 const n = (v: number) => v.toFixed(3);
+const fitTo = (W: number, H: number) => `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1`;
+
+/** One frame of a scene as it renders (W×H PNG): its first, or its last (a short clip holds its last frame). */
+async function sceneStill(s: Scene, which: "first" | "last", W: number, H: number, media: StudioMedia, work: string, tag: string, signal?: AbortSignal): Promise<Buffer> {
+  if (s.type === "gen") throw new Error("That scene is still being generated");
+  if (s.type === "text") return snapshotHtml(titleCardHtml(s, W, H), W, H);
+  const out = path.join(work, `${tag}.png`);
+  if (s.type === "color") {
+    await run("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", `color=c=0x${s.color.slice(1)}:s=${W}x${H}`, "-frames:v", "1", out], signal);
+    return readFile(out);
+  }
+  const m = media.get(s.assetId);
+  if (!m) throw new Error(`The ${s.type} "${s.name}" is no longer in the library`);
+  const file = path.join(work, `${tag}-in`);
+  await writeFile(file, m.data);
+  if (s.type === "image" || which === "first") {
+    const seek = s.type === "video" ? ["-ss", n(s.inS)] : [];
+    await run("ffmpeg", ["-y", "-v", "error", ...seek, "-i", file, "-vf", fitTo(W, H), "-frames:v", "1", out], signal);
+  } else {
+    // Play the scene's part of the clip (holding its last frame if it's short) and keep the final frame.
+    const d = n(s.d);
+    await run(
+      "ffmpeg",
+      ["-y", "-v", "error", "-ss", n(s.inS), "-t", d, "-i", file, "-vf", `${fitTo(W, H)},fps=${FPS},tpad=stop_mode=clone:stop_duration=${d},trim=duration=${d}`, "-an", "-update", "1", out],
+      signal,
+    );
+  }
+  return readFile(out);
+}
+
+/** The last frame of `before` and the first frame of `after`, at the project's size: the ends of a scene made to go between them. */
+export async function bridgeFrames(
+  t: Pick<Timeline, "ratio" | "resolution">,
+  before: Scene,
+  after: Scene,
+  media: StudioMedia,
+  signal?: AbortSignal,
+): Promise<{ frames: [Buffer, Buffer]; width: number; height: number }> {
+  const [W, H] = outputSize(t);
+  const work = await mkdtemp(path.join(tmpdir(), "gen-studio-frames-"));
+  try {
+    const a = await sceneStill(before, "last", W, H, media, work, "a", signal);
+    const b = await sceneStill(after, "first", W, H, media, work, "b", signal);
+    return { frames: [a, b], width: W, height: H };
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
 
 export async function renderStudio(
   t: Timeline,
@@ -57,6 +106,7 @@ export async function renderStudio(
       if (signal?.aborted) throw new Error("Cancelled");
       const d = n(s.d);
       let a: number | null = null;
+      if (s.type === "gen") throw new Error(`Scene ${i + 1} is still being generated`);
       if (s.type === "video") {
         const m = media.get(s.assetId);
         if (!m) throw new Error(`Scene ${i + 1}'s video is no longer in the library`);
@@ -104,7 +154,8 @@ export async function renderStudio(
       const nv = `jv${next}`;
       const na = `ja${next}`;
       if (!kind || o <= 0) {
-        filters.push(`[${cv}][v${next}]concat=n=2:v=1:a=0[${nv}]`, `[${ca}][a${next}]concat=n=2:v=0:a=1[${na}]`);
+        // concat changes the timebase; xfade after it needs both inputs on the same one.
+        filters.push(`[${cv}][v${next}]concat=n=2:v=1:a=0,settb=1/${FPS}[${nv}]`, `[${ca}][a${next}]concat=n=2:v=0:a=1[${na}]`);
         len += t.scenes[next].d;
       } else {
         filters.push(
