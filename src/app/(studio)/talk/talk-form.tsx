@@ -38,7 +38,9 @@ export function TalkForm({
   const [idea, setIdea] = useState("");
   const [seconds, setSeconds] = useState(20);
   const [track, setTrack] = useState<AssetView | null>(null);
-  const [busy, setBusy] = useState<null | "script" | "upload" | "submit">(null);
+  const [busy, setBusy] = useState<null | "script" | "optimize" | "upload" | "submit">(null);
+  // The script before the last Optimize, so it can be undone; and whether tags were added.
+  const [before, setBefore] = useState<{ script: string; tags: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const talkModel = talkModels.find((m) => m.id === talkModelId);
@@ -62,6 +64,28 @@ export function TalkForm({
       const data = await res.json();
       if (!res.ok) setError(data.error ?? "Couldn't write a script");
       else setScript(data.script);
+    } catch {
+      setError("Network error. Try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function optimize() {
+    setError(null);
+    setBusy("optimize");
+    try {
+      const res = await fetch("/api/scripts/optimize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ script, voiceModelId, avatarId: avatar?.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) setError(data.error ?? "Couldn't optimize the script");
+      else {
+        setBefore({ script, tags: Boolean(data.tags) });
+        setScript(data.script);
+      }
     } catch {
       setError("Network error. Try again.");
     } finally {
@@ -171,7 +195,22 @@ export function TalkForm({
 
         {mode === "script" ? (
           <>
-            <textarea value={script} onChange={(e) => setScript(e.target.value)} rows={5} maxLength={3000} placeholder="What should they say?" aria-label="Script" className="w-full resize-y rounded-lg border border-white/15 bg-black/30 px-3 py-2 outline-none focus:border-white/40" />
+            <textarea value={script} onChange={(e) => { setScript(e.target.value); setBefore(null); }} rows={5} maxLength={3000} placeholder="What should they say?" aria-label="Script" className="w-full resize-y rounded-lg border border-white/15 bg-black/30 px-3 py-2 outline-none focus:border-white/40" />
+            <div className="flex flex-wrap items-center gap-3 text-xs text-white/50">
+              <button type="button" onClick={optimize} disabled={!script.trim() || busy !== null} title="Claude rewrites it to sound spoken, not read" className="rounded-md border border-white/15 px-3 py-1.5 text-sm text-white hover:bg-white/10 disabled:opacity-50">
+                {busy === "optimize" ? "Optimizing…" : "Optimize"}
+              </button>
+              {before ? (
+                <>
+                  <span>{before.tags ? "Rewritten to sound spoken, with ElevenLabs tags for breaths and delivery." : "Rewritten to sound spoken (this voice can't use tags, so none were added)."}</span>
+                  <button type="button" onClick={() => { setScript(before.script); setBefore(null); }} className="underline hover:text-white">
+                    Undo
+                  </button>
+                </>
+              ) : (
+                <span>Claude makes it sound spoken; with ElevenLabs v3 or v4 it also adds tags like [sighs].</span>
+              )}
+            </div>
             {!avatar && (
               <div className="flex flex-wrap items-end gap-3">
                 <label className="flex flex-col gap-1 text-xs text-white/60">
