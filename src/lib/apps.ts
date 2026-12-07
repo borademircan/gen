@@ -5,7 +5,7 @@ import { db, schema } from "@/db";
 import type { Model, User } from "@/db/schema";
 import { estimateTalkMicros, InputError, listGenerations, listModels } from "@/lib/generations";
 import { runGraph, validateGraph } from "@/lib/graph";
-import type { NodeType } from "@/lib/graph-ports";
+import { applyFields, settingOf, type NodeType } from "@/lib/graph-ports";
 import { estimateImageMicros, estimateVideoMicros, type ImageSize } from "@/lib/pricing";
 
 // One-click apps (Phase 6, milestone 3): an app is a board graph plus the inputs a person fills in.
@@ -35,7 +35,7 @@ const inputDef = z.discriminatedUnion("type", [
   }),
 ]);
 
-const NODE_TYPES = ["text", "image-asset", "character", "lora", "image", "video", "talk", "read"] as const;
+const NODE_TYPES = ["text", "image-asset", "character", "lora", "field", "image", "video", "talk", "read"] as const;
 const graphNode = z.object({
   id: z.string().min(1).max(64),
   type: z.enum(NODE_TYPES),
@@ -77,7 +77,7 @@ export function parseRecipe(raw: unknown, source = "recipe"): Recipe {
     const input = typeof n.data.input === "string" ? inputs.get(n.data.input) : undefined;
     if (n.data.input !== undefined) {
       if (!input) throw new Error(`${source}: node "${n.id}" is bound to input "${n.data.input}", which doesn't exist`);
-      const fits = n.type === "image-asset" ? input.type === "image" : n.type === "text" ? input.type !== "image" : false;
+      const fits = n.type === "image-asset" ? input.type === "image" : n.type === "text" ? input.type !== "image" : n.type === "field" ? input.type === "choice" : false;
       if (!fits) throw new Error(`${source}: node "${n.id}" (${n.type}) can't take the ${input.type} input "${input.id}"`);
       bound.add(input.id);
     }
@@ -170,7 +170,8 @@ export type PlannedStep = { id: string; type: "image" | "video" | "talk"; model:
 
 export async function planApp(recipe: Recipe): Promise<PlannedStep[]> {
   const pools = await modelPools();
-  return recipe.graph.nodes
+  // Form fields count with the choice the app starts with.
+  return applyFields(recipe.graph.nodes, recipe.graph.edges)
     .filter((n) => generating(n.type))
     .map((n) => {
       const type = n.type as PlannedStep["type"];
@@ -217,9 +218,9 @@ function fill(template: string, recipe: Recipe, values: Record<string, string>) 
 async function appGraph(recipe: Recipe, values: Record<string, string>) {
   const pools = await modelPools();
   const dropped = new Set<string>();
-  const nodes: { id: string; type: string; data: Record<string, unknown> }[] = [];
+  const filled: RecipeNode[] = [];
   for (const n of recipe.graph.nodes) {
-    let data: Record<string, unknown> = { ...n.data };
+    const data: Record<string, unknown> = { ...n.data };
     const bound = typeof data.input === "string" ? data.input : null;
     if (bound && n.type === "image-asset") {
       if (!values[bound]) {
@@ -229,16 +230,25 @@ async function appGraph(recipe: Recipe, values: Record<string, string>) {
       data.assetId = values[bound];
     }
     if (bound && n.type === "text") data.text = values[bound] ?? "";
+    if (bound && n.type === "field") data.value = values[bound] ?? "";
     for (const f of TEXT_FIELDS) if (typeof data[f] === "string") data[f] = fill(data[f] as string, recipe, values);
+    filled.push({ ...n, data });
+  }
+  // Form fields' choices go into the settings they fill before each node's model is picked;
+  // the fields themselves (and their connections) aren't part of the run.
+  const nodes: { id: string; type: string; data: Record<string, unknown> }[] = [];
+  for (const n of applyFields(filled, recipe.graph.edges)) {
+    if (n.type === "field") continue;
+    let data = n.data;
     if (generating(n.type)) {
       const hasImages = recipe.graph.edges.some((e) => e.target === n.id && e.targetHandle === "images" && !dropped.has(e.source));
-      const r = resolveNode({ ...n, data }, pools, hasImages);
+      const r = resolveNode(n, pools, hasImages);
       if (!r) throw new InputError(`This app needs a model that isn't set up (node "${n.id}"). Check the Keys page.`);
       data = r.data;
     }
     nodes.push({ id: n.id, type: n.type, data });
   }
-  const edges = recipe.graph.edges.filter((e) => !dropped.has(e.source) && !dropped.has(e.target));
+  const edges = recipe.graph.edges.filter((e) => !dropped.has(e.source) && !dropped.has(e.target) && !settingOf(e.targetHandle));
   return { nodes, edges };
 }
 
@@ -294,6 +304,7 @@ export async function boardFromRecipe(recipe: Pick<Recipe, "inputs" | "graph">):
     delete data.input;
     if (input && n.type === "image-asset") data = { ...data, assetId: "", ask: true, label: input.label };
     if (input && n.type === "text") data = { ...data, text: defaults[input.id] ?? "", ask: true, label: input.label };
+    if (input && n.type === "field") data = { ...data, label: input.label };
     for (const f of TEXT_FIELDS) if (typeof data[f] === "string") data[f] = fill(data[f] as string, asRecipe, defaults);
     if (generating(n.type)) {
       const hasImages = recipe.graph.edges.some((e) => e.target === n.id && e.targetHandle === "images");
@@ -406,6 +417,21 @@ export async function saveBoardAsApp(canvasId: string, board: { nodes: BoardNode
       else inputs.push({ id: inputId, type: "text", label: label || "Text", placeholder: String(data.text ?? "").slice(0, 100) || undefined, maxLength: 500, optional: false });
       data.input = inputId;
       if (n.type === "image-asset") data.assetId = "";
+    } else if (n.type === "field") {
+      // A Form field becomes a choice in the app, starting with the board's own pick.
+      const name = label || "Choice";
+      if (!board.edges.some((e) => e.source === n.id)) throw new InputError(`The form field “${name}” isn't connected to a setting.`);
+      const options = (Array.isArray(data.options) ? (data.options as { value: unknown; label: unknown }[]) : [])
+        .map((o) => ({ value: String(o?.value ?? ""), label: String(o?.label ?? o?.value ?? "") }))
+        .filter((o) => o.value);
+      if (!options.length) throw new InputError(`Tick at least one option in the form field “${name}”.`);
+      const first = options.findIndex((o) => o.value === data.value);
+      if (first > 0) options.unshift(...options.splice(first, 1));
+      const inputId = `in_${inputs.length + 1}`;
+      inputs.push({ id: inputId, type: "choice", label: name, options });
+      data.input = inputId;
+      data.options = options;
+      data.value = options[0].value;
     } else if (n.type === "image-asset" && !data.assetId) {
       throw new InputError("An Image node has no picture. Pick one, or tick “Ask when run”.");
     } else if (n.type === "character" && !data.characterId) {

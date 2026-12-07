@@ -1,6 +1,8 @@
 // Shared by the canvas editor's components: what the server passes in, and each node type's
 // default settings. Node data matches what the graph engine (src/lib/graph.ts) expects.
 import type { NodeType } from "@/lib/graph-ports";
+import { IMAGE_ASPECT_LABELS, IMAGE_SIZE_LABELS, type ImageSize } from "@/lib/pricing";
+import { EXTRA_LORA_SCALE_CHOICES, LORA_SCALE_CHOICES } from "@/lib/providers/types";
 import type { ModelOption } from "../../create-image";
 
 export type CanvasModels = { image: ModelOption[]; video: ModelOption[]; lipsync: ModelOption[]; tts: ModelOption[] };
@@ -12,6 +14,7 @@ export const NODE_LABELS: Record<NodeType, string> = {
   "image-asset": "Image (library)",
   character: "Character",
   lora: "LoRA",
+  field: "Form field",
   image: "Image model",
   video: "Video model",
   talk: "Talking clip",
@@ -65,6 +68,8 @@ export function defaultData(type: NodeType, models: CanvasModels): NodeData {
       return { characterId: "" };
     case "lora":
       return { url: "", name: "", triggerWords: "", scale: 0.8 };
+    case "field":
+      return { label: "", options: [], value: "" };
     case "image": {
       const m = pick(models.image);
       return { modelId: m?.id ?? "", prompt: "", numImages: 1, ...imageSettings(m) };
@@ -81,4 +86,34 @@ export function defaultData(type: NodeType, models: CanvasModels): NodeData {
     case "read":
       return { prompt: "" };
   }
+}
+
+export type Choice = { value: string; label: string };
+
+/** The values a node setting can take right now (for its current model), as Form field options. */
+export function settingChoices(type: string | undefined, data: NodeData, key: string, models: CanvasModels): Choice[] {
+  const opts = (vals: readonly (string | number)[], label: (v: string) => string = (v) => v) => vals.map((v) => ({ value: String(v), label: label(String(v)) }));
+  if (type === "image") {
+    const c = models.image.find((x) => x.id === data.modelId)?.capabilities ?? {};
+    if (key === "modelId") return models.image.map((m) => ({ value: m.id, label: m.name }));
+    if (key === "aspectRatio") return opts(c.aspectRatios ?? [], (v) => IMAGE_ASPECT_LABELS[v] ?? v);
+    if (key === "imageSize") return opts(c.imageSizes ?? [], (v) => IMAGE_SIZE_LABELS[v as ImageSize] ?? v);
+    if (key === "numImages") return opts(Array.from({ length: Math.min(c.maxImages ?? 4, 4) }, (_, i) => i + 1), (v) => `×${v}`);
+    if (key === "loraScale") return opts(LORA_SCALE_CHOICES, (v) => `Like ${Number(v).toFixed(1)}`);
+  }
+  if (type === "video") {
+    const m = models.video.find((x) => x.id === data.modelId);
+    const c = m?.capabilities ?? {};
+    if (key === "modelId") return models.video.map((x) => ({ value: x.id, label: x.name }));
+    if (key === "duration") return opts(m ? durationOptions(m) : [], (v) => `${v} s`);
+    if (key === "resolution") return opts(c.resolutions ?? []);
+    if (key === "ratio") return opts(c.ratios ?? []);
+    if (key === "generateAudio") return c.supportsAudio ? [{ value: "false", label: "No sound" }, { value: "true", label: "Sound" }] : [];
+  }
+  if (type === "talk" && key === "voice") {
+    const voices = models.tts.find((x) => x.id === data.voiceModelId)?.capabilities.voices ?? [];
+    return voices.map((v) => ({ value: v.id, label: v.label }));
+  }
+  if (type === "lora" && key === "scale") return opts(EXTRA_LORA_SCALE_CHOICES, (v) => `Strength ${Number(v).toFixed(1)}`);
+  return [];
 }

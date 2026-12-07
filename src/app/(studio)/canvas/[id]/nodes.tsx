@@ -1,14 +1,14 @@
 "use client";
 
-import { Handle, Position, useReactFlow, type NodeProps } from "@xyflow/react";
+import { Handle, Position, useEdges, useNodes, useReactFlow, type NodeProps } from "@xyflow/react";
 import Link from "next/link";
-import { createContext, useContext, useRef, useState } from "react";
-import { INPUTS, OUTPUT, type NodeType, type PortType } from "@/lib/graph-ports";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { INPUTS, OUTPUT, SET_PREFIX, SETTINGS, settingOf, type NodeType, type PortType } from "@/lib/graph-ports";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { formatUsd, IMAGE_ASPECT_LABELS, IMAGE_SIZE_LABELS, type ImageSize } from "@/lib/pricing";
 import type { LoraHit, LoraSource } from "@/lib/loras";
 import { EXTRA_LORA_SCALE_CHOICES, LORA_SCALE_CHOICES } from "@/lib/providers/types";
-import { durationOptions, imageSettings, NODE_LABELS, videoSettings, type CanvasModels, type CharacterOpt, type NodeData } from "./types";
+import { durationOptions, imageSettings, NODE_LABELS, settingChoices, videoSettings, type CanvasModels, type CharacterOpt, type Choice, type NodeData } from "./types";
 
 // ---------- Shared state for every node ----------
 
@@ -36,6 +36,7 @@ export const PORT_COLORS: Record<PortType, string> = {
   video: "#a78bfa",
   character: "#34d399",
   lora: "#f472b6",
+  setting: "#fb923c",
 };
 
 const field = "nodrag w-full rounded-md border border-white/15 bg-black/40 px-2 py-1 text-xs text-white";
@@ -190,7 +191,102 @@ function AskWhenRun({ id, data, kind }: { id: string; data: NodeData; kind: "tex
   );
 }
 
+/**
+ * One node setting, with a handle on the node's left edge that a Form field can connect to.
+ * While a field is connected, the field sets it (its pick is shown instead of the control).
+ */
+function SettingRow({ id, type, k, children }: { id: string; type: NodeType; k: string; children: React.ReactNode }) {
+  const edges = useEdges();
+  const nodes = useNodes();
+  const label = SETTINGS[type]?.[k]?.label ?? k;
+  const edge = edges.find((e) => e.target === id && e.targetHandle === `${SET_PREFIX}${k}`);
+  const src = edge ? nodes.find((n) => n.id === edge.source) : undefined;
+  const fieldName = String(src?.data.label || "Form field");
+  const options = Array.isArray(src?.data.options) ? (src.data.options as Choice[]) : [];
+  const picked = options.find((o) => o.value === src?.data.value)?.label ?? String(src?.data.value ?? "");
+  return (
+    <div className="relative -mx-3 flex items-center gap-2 px-3">
+      <Handle type="target" position={Position.Left} id={`${SET_PREFIX}${k}`} title={`Connect a Form field to let the app ask for the ${label.toLowerCase()}`} style={{ background: PORT_COLORS.setting, width: 8, height: 8 }} />
+      <span className="w-14 shrink-0 text-[10px] text-white/50">{label}</span>
+      <div className="min-w-0 flex-1">
+        {src ? (
+          <p className="truncate rounded-md border border-dashed border-orange-400/50 px-2 py-1 text-[10px] text-orange-200" title={`Set by the form field “${fieldName}”`}>
+            {fieldName}: {picked || "—"}
+          </p>
+        ) : (
+          children
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ---------- Node types ----------
+
+/**
+ * Form field: a choice the app asks for (model, ratio, duration, voice…). Connect its output to
+ * a setting's handle; tick the options to offer. On the board itself, its pick is used.
+ */
+export function FieldNode({ id, data }: P) {
+  const { models, update } = useCanvas();
+  const edges = useEdges();
+  const nodes = useNodes();
+  const targets = edges.filter((e) => e.source === id && settingOf(e.targetHandle)).map((e) => ({ key: settingOf(e.targetHandle)!, node: nodes.find((x) => x.id === e.target) }));
+  const lists = targets.map(({ key, node }) => (node ? settingChoices(node.type, node.data as NodeData, key, models) : []));
+  // Until a pick is made, the field starts on the setting's own value.
+  const own = targets[0]?.node ? String(targets[0].node.data[targets[0].key] ?? "") : "";
+  // Connected to several settings: only the values all of them take.
+  const choices = lists.length ? lists.reduce((a, b) => a.filter((x) => b.some((y) => y.value === x.value))) : [];
+  const saved = Array.isArray(data.options) ? (data.options as Choice[]) : [];
+  const ticked = choices.filter((c) => saved.some((o) => o.value === c.value));
+  const offered = ticked.length ? ticked : choices; // a newly connected field offers everything
+  const value = offered.some((o) => o.value === data.value) ? String(data.value) : offered.some((o) => o.value === own) ? own : (offered[0]?.value ?? "");
+  const stale = choices.length > 0 && (JSON.stringify(offered) !== JSON.stringify(saved) || value !== data.value);
+  useEffect(() => {
+    if (stale) update(id, { options: offered, value });
+  }, [stale, id, offered, value, update]);
+
+  function toggle(c: Choice, on: boolean) {
+    const next = choices.filter((x) => (x.value === c.value ? on : offered.some((o) => o.value === x.value)));
+    if (!next.length) return; // keep at least one
+    update(id, { options: next, value: next.some((o) => o.value === value) ? value : next[0].value });
+  }
+
+  return (
+    <Shell id={id} type="field">
+      <input value={String(data.label ?? "")} onChange={(e) => update(id, { label: e.target.value })} placeholder="Label in the app, e.g. Aspect ratio" maxLength={60} className={field} />
+      {choices.length === 0 ? (
+        <p className="text-[10px] leading-snug text-white/40">
+          Connect the orange dot on the right to a setting&apos;s orange dot (model, ratio, duration, voice…). When the board is saved as an app, the app asks for this choice.
+        </p>
+      ) : (
+        <>
+          <p className="text-[10px] text-white/50">Offer in the app</p>
+          <ul className="nodrag nowheel max-h-40 space-y-0.5 overflow-y-auto">
+            {choices.map((c) => (
+              <li key={c.value}>
+                <label className="flex items-center gap-2 text-xs text-white/80">
+                  <input type="checkbox" checked={offered.some((o) => o.value === c.value)} onChange={(e) => toggle(c, e.target.checked)} />
+                  {c.label}
+                </label>
+              </li>
+            ))}
+          </ul>
+          <label className="block space-y-0.5 text-[10px] text-white/50">
+            <span>Starts with (also used when you run the board)</span>
+            <select value={value} onChange={(e) => update(id, { value: e.target.value })} className={field}>
+              {offered.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      )}
+    </Shell>
+  );
+}
 
 type P = NodeProps & { data: NodeData };
 
@@ -360,18 +456,20 @@ export function LoraNode({ id, data }: P) {
             <span>Trigger words (added to the prompt)</span>
             <textarea value={String(data.triggerWords ?? "")} onChange={(e) => update(id, { triggerWords: e.target.value })} rows={2} placeholder="None" className={area} />
           </label>
-          <select
-            value={Number(data.scale ?? 0.8)}
-            onChange={(e) => update(id, { scale: Number(e.target.value) })}
-            className={field}
-            title="How strongly the LoRA is applied. Lower it if it changes the character's face."
-          >
-            {EXTRA_LORA_SCALE_CHOICES.map((v) => (
-              <option key={v} value={v}>
-                Strength {v.toFixed(1)}
-              </option>
-            ))}
-          </select>
+          <SettingRow id={id} type="lora" k="scale">
+            <select
+              value={Number(data.scale ?? 0.8)}
+              onChange={(e) => update(id, { scale: Number(e.target.value) })}
+              className={field}
+              title="How strongly the LoRA is applied. Lower it if it changes the character's face."
+            >
+              {EXTRA_LORA_SCALE_CHOICES.map((v) => (
+                <option key={v} value={v}>
+                  Strength {v.toFixed(1)}
+                </option>
+              ))}
+            </select>
+          </SettingRow>
         </div>
       ) : (
         <div className="space-y-2">
@@ -452,10 +550,12 @@ export function ImageNode({ id, data }: P) {
   const c = m?.capabilities ?? {};
   return (
     <Shell id={id} type="image">
-      <ModelSelect value={String(data.modelId ?? "")} models={models.image} onChange={(mid) => update(id, { modelId: mid, ...imageSettings(models.image.find((x) => x.id === mid), data) })} />
+      <SettingRow id={id} type="image" k="modelId">
+        <ModelSelect value={String(data.modelId ?? "")} models={models.image} onChange={(mid) => update(id, { modelId: mid, ...imageSettings(models.image.find((x) => x.id === mid), data) })} />
+      </SettingRow>
       <textarea value={String(data.prompt ?? "")} onChange={(e) => update(id, { prompt: e.target.value })} rows={3} placeholder="Describe the image (connected text is added)" className={area} />
-      <div className="flex gap-2">
-        {c.aspectRatios ? (
+      {c.aspectRatios ? (
+        <SettingRow id={id} type="image" k="aspectRatio">
           <select value={String(data.aspectRatio ?? "")} onChange={(e) => update(id, { aspectRatio: e.target.value })} className={field}>
             {c.aspectRatios.map((r) => (
               <option key={r} value={r}>
@@ -463,7 +563,9 @@ export function ImageNode({ id, data }: P) {
               </option>
             ))}
           </select>
-        ) : (
+        </SettingRow>
+      ) : (
+        <SettingRow id={id} type="image" k="imageSize">
           <select value={String(data.imageSize ?? "")} onChange={(e) => update(id, { imageSize: e.target.value })} className={field}>
             {(c.imageSizes ?? []).map((s) => (
               <option key={s} value={s}>
@@ -471,19 +573,23 @@ export function ImageNode({ id, data }: P) {
               </option>
             ))}
           </select>
-        )}
-        <select value={Number(data.numImages ?? 1)} onChange={(e) => update(id, { numImages: Number(e.target.value) })} className={`${field} w-16`} title="Images">
+        </SettingRow>
+      )}
+      <SettingRow id={id} type="image" k="numImages">
+        <select value={Number(data.numImages ?? 1)} onChange={(e) => update(id, { numImages: Number(e.target.value) })} className={field} title="Images">
           {Array.from({ length: Math.min(c.maxImages ?? 4, 4) }, (_, i) => i + 1).map((n) => (
             <option key={n} value={n}>
               ×{n}
             </option>
           ))}
         </select>
-        {c.supportsLora && (
+      </SettingRow>
+      {c.supportsLora && (
+        <SettingRow id={id} type="image" k="loraScale">
           <select
             value={Number(data.loraScale ?? 1)}
             onChange={(e) => update(id, { loraScale: Number(e.target.value) })}
-            className={`${field} w-24`}
+            className={field}
             title="Likeness: how strongly the character's trained LoRA is applied. Raise it if the face drifts."
           >
             {LORA_SCALE_CHOICES.map((v) => (
@@ -492,8 +598,8 @@ export function ImageNode({ id, data }: P) {
               </option>
             ))}
           </select>
-        )}
-      </div>
+        </SettingRow>
+      )}
       {Number(data.numImages ?? 1) > 1 && <p className="text-[10px] text-white/40">The first image is passed on to connected nodes.</p>}
     </Shell>
   );
@@ -505,10 +611,12 @@ export function VideoNode({ id, data }: P) {
   const c = m?.capabilities ?? {};
   return (
     <Shell id={id} type="video">
-      <ModelSelect value={String(data.modelId ?? "")} models={models.video} onChange={(mid) => update(id, { modelId: mid, ...videoSettings(models.video.find((x) => x.id === mid), data) })} />
+      <SettingRow id={id} type="video" k="modelId">
+        <ModelSelect value={String(data.modelId ?? "")} models={models.video} onChange={(mid) => update(id, { modelId: mid, ...videoSettings(models.video.find((x) => x.id === mid), data) })} />
+      </SettingRow>
       <textarea value={String(data.prompt ?? "")} onChange={(e) => update(id, { prompt: e.target.value })} rows={3} placeholder="Describe the motion (connected text is added)" className={area} />
-      <div className="grid grid-cols-3 gap-2">
-        {m && (
+      {m && (
+        <SettingRow id={id} type="video" k="duration">
           <select value={Number(data.duration)} onChange={(e) => update(id, { duration: Number(e.target.value) })} className={field} title="Duration">
             {durationOptions(m).map((d) => (
               <option key={d} value={d}>
@@ -516,27 +624,33 @@ export function VideoNode({ id, data }: P) {
               </option>
             ))}
           </select>
-        )}
-        {c.resolutions && (
+        </SettingRow>
+      )}
+      {c.resolutions && (
+        <SettingRow id={id} type="video" k="resolution">
           <select value={String(data.resolution ?? "")} onChange={(e) => update(id, { resolution: e.target.value })} className={field} title="Resolution">
             {c.resolutions.map((r) => (
               <option key={r}>{r}</option>
             ))}
           </select>
-        )}
-        {c.ratios && (
+        </SettingRow>
+      )}
+      {c.ratios && (
+        <SettingRow id={id} type="video" k="ratio">
           <select value={String(data.ratio ?? "")} onChange={(e) => update(id, { ratio: e.target.value })} className={field} title="Aspect ratio">
             {c.ratios.map((r) => (
               <option key={r}>{r}</option>
             ))}
           </select>
-        )}
-      </div>
+        </SettingRow>
+      )}
       {c.supportsAudio && (
-        <label className="nodrag flex items-center gap-2 text-[10px] text-white/70">
-          <input type="checkbox" checked={Boolean(data.generateAudio)} onChange={(e) => update(id, { generateAudio: e.target.checked })} />
-          Sound
-        </label>
+        <SettingRow id={id} type="video" k="generateAudio">
+          <label className="nodrag flex items-center gap-2 py-1 text-[10px] text-white/70">
+            <input type="checkbox" checked={Boolean(data.generateAudio)} onChange={(e) => update(id, { generateAudio: e.target.checked })} />
+            On
+          </label>
+        </SettingRow>
       )}
       {c.startImageNote && <p className="text-[10px] text-white/40">{c.startImageNote}</p>}
     </Shell>
@@ -550,12 +664,12 @@ export function TalkNode({ id, data }: P) {
     <Shell id={id} type="talk">
       <ModelSelect value={String(data.talkModelId ?? "")} models={models.lipsync} onChange={(mid) => update(id, { talkModelId: mid })} />
       <textarea value={String(data.script ?? "")} onChange={(e) => update(id, { script: e.target.value })} rows={3} placeholder="What they say (connected text is added)" className={area} />
-      <div className="grid grid-cols-2 gap-2">
-        <ModelSelect
-          value={String(data.voiceModelId ?? "")}
-          models={models.tts}
-          onChange={(mid) => update(id, { voiceModelId: mid, voice: models.tts.find((x) => x.id === mid)?.capabilities.voices?.[0]?.id ?? "" })}
-        />
+      <ModelSelect
+        value={String(data.voiceModelId ?? "")}
+        models={models.tts}
+        onChange={(mid) => update(id, { voiceModelId: mid, voice: models.tts.find((x) => x.id === mid)?.capabilities.voices?.[0]?.id ?? "" })}
+      />
+      <SettingRow id={id} type="talk" k="voice">
         <select value={String(data.voice ?? "")} onChange={(e) => update(id, { voice: e.target.value })} className={field}>
           {(voiceModel?.capabilities.voices ?? []).map((v) => (
             <option key={v.id} value={v.id}>
@@ -563,7 +677,7 @@ export function TalkNode({ id, data }: P) {
             </option>
           ))}
         </select>
-      </div>
+      </SettingRow>
     </Shell>
   );
 }
@@ -589,6 +703,7 @@ export const NODE_TYPES = {
   "image-asset": ImageAssetNode,
   character: CharacterNode,
   lora: LoraNode,
+  field: FieldNode,
   image: ImageNode,
   video: VideoNode,
   talk: TalkNode,

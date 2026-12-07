@@ -20,7 +20,7 @@ import "@xyflow/react/dist/style.css";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { QuotePart } from "@/lib/budget";
-import { INPUTS, OUTPUT, type NodeType } from "@/lib/graph-ports";
+import { INPUTS, OUTPUT, SETTINGS, settingOf, type NodeType } from "@/lib/graph-ports";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
 import { DeleteBoardButton } from "../delete-board-button";
@@ -31,7 +31,7 @@ import { defaultData, NODE_LABELS, type CanvasModels, type CharacterOpt, type No
 type Saved = { nodes: Node<NodeData>[]; edges: Edge[]; viewport?: { x: number; y: number; zoom: number } };
 type Scope = { mode: "all" } | { mode: RunMode; nodeId: string };
 type Quote = { parts: QuotePart[]; reusedNodeIds: string[]; totalMicros: number };
-const PALETTE: NodeType[] = ["text", "image-asset", "character", "lora", "image", "read", "video", "talk"];
+const PALETTE: NodeType[] = ["text", "field", "image-asset", "character", "lora", "image", "read", "video", "talk"];
 const TERMINAL = new Set(["succeeded", "failed"]);
 const DRAG_TYPE = "application/gen-node";
 
@@ -117,6 +117,12 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
       const from = all.find((n) => n.id === c.source);
       const to = all.find((n) => n.id === c.target);
       if (!from || !to) return false;
+      // A Form field into a node setting: one field per setting.
+      const setting = settingOf(c.targetHandle);
+      if (setting) {
+        if (from.type !== "field" || !SETTINGS[to.type as NodeType]?.[setting]) return false;
+        return !getEdges().some((e) => e.target === c.target && e.targetHandle === c.targetHandle);
+      }
       const port = INPUTS[to.type as NodeType]?.[c.targetHandle];
       if (!port || OUTPUT[from.type as NodeType] !== port.type) return false;
       const used = getEdges().filter((e) => e.target === c.target && e.targetHandle === c.targetHandle).length;
@@ -189,7 +195,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
     const data = (await res.json().catch(() => ({}))) as { slug?: string; error?: string };
     setAppDialog({ ...appDialog, busy: false, error: res.ok ? null : (data.error ?? "Couldn't save the app"), slug: data.slug ?? null });
   }
-  const askCount = nodes.filter((n) => n.data.ask && (n.type === "text" || n.type === "image-asset")).length;
+  const askCount = nodes.filter((n) => (n.data.ask && (n.type === "text" || n.type === "image-asset")) || n.type === "field").length;
 
   // Live results: follow every result that's still running.
   const streams = useRef(new Map<string, EventSource>());
@@ -358,8 +364,8 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
               <>
                 <p className="text-xs text-white/50">
                   {askCount
-                    ? `The app will ask for ${askCount} thing${askCount === 1 ? "" : "s"}: the nodes marked “Ask when run”. Everything else stays as it is on the board.`
-                    : "No node is marked “Ask when run”, so the app will run this board exactly as it is. Tick it on a Text or Image node to make it a field."}
+                    ? `The app will ask for ${askCount} thing${askCount === 1 ? "" : "s"}: the Form fields and the nodes marked “Ask when run”. Everything else stays as it is on the board.`
+                    : "Nothing on the board asks for input, so the app will run it exactly as it is. Add a Form field for a choice (model, ratio, duration…), or tick “Ask when run” on a Text or Image node."}
                 </p>
                 <input
                   value={appDialog.name}

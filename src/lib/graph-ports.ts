@@ -1,8 +1,8 @@
 // The canvas's port rules, shared by the server (graph.ts checks every board) and the editor
 // (which only lets you draw connections that would pass). No server imports: safe in the browser.
 
-export type PortType = "text" | "image" | "video" | "character" | "lora";
-export type NodeType = "text" | "image-asset" | "character" | "lora" | "image" | "video" | "talk" | "read";
+export type PortType = "text" | "image" | "video" | "character" | "lora" | "setting";
+export type NodeType = "text" | "image-asset" | "character" | "lora" | "field" | "image" | "video" | "talk" | "read";
 
 /** What each node type puts out. */
 export const OUTPUT: Record<NodeType, PortType> = {
@@ -10,6 +10,7 @@ export const OUTPUT: Record<NodeType, PortType> = {
   "image-asset": "image",
   character: "character",
   lora: "lora",
+  field: "setting",
   image: "image",
   video: "video",
   talk: "video",
@@ -22,6 +23,7 @@ export const INPUTS: Record<NodeType, Record<string, { type: PortType; max: numb
   "image-asset": {},
   character: {},
   lora: {},
+  field: {},
   image: {
     prompt: { type: "text", max: 8, label: "Prompt" },
     images: { type: "image", max: 4, label: "Images" },
@@ -47,4 +49,62 @@ export const INPUTS: Record<NodeType, Record<string, { type: PortType; max: numb
 export function outputIndex(handle: string | null | undefined): number {
   const n = handle?.split(".")[1];
   return n === undefined ? 0 : Number(n);
+}
+
+// ---------- Form fields ----------
+// A Form field node is a choice the person makes when the board runs as an app. Its "setting"
+// output connects to a node setting's handle ("set.<key>"), and its value replaces that setting.
+
+export const SET_PREFIX = "set.";
+export type SettingKind = "text" | "number" | "boolean";
+
+/** The node settings a Form field can fill, with how their values are stored. */
+export const SETTINGS: Partial<Record<NodeType, Record<string, { label: string; kind: SettingKind }>>> = {
+  image: {
+    modelId: { label: "Model", kind: "text" },
+    aspectRatio: { label: "Ratio", kind: "text" },
+    imageSize: { label: "Size", kind: "text" },
+    numImages: { label: "Images", kind: "number" },
+    loraScale: { label: "Likeness", kind: "number" },
+  },
+  video: {
+    modelId: { label: "Model", kind: "text" },
+    duration: { label: "Duration", kind: "number" },
+    resolution: { label: "Resolution", kind: "text" },
+    ratio: { label: "Ratio", kind: "text" },
+    generateAudio: { label: "Sound", kind: "boolean" },
+  },
+  talk: { voice: { label: "Voice", kind: "text" } },
+  lora: { scale: { label: "Strength", kind: "number" } },
+};
+
+/** "set.duration" → "duration"; null for an ordinary input port. */
+export function settingOf(handle: string | null | undefined): string | null {
+  return handle?.startsWith(SET_PREFIX) ? handle.slice(SET_PREFIX.length) : null;
+}
+
+type FieldNode = { id: string; type: string; data: Record<string, unknown> };
+type FieldEdge = { source: string; target: string; targetHandle?: string | null };
+
+/**
+ * Writes each Form field's value into the settings it's connected to (an empty value leaves the
+ * node's own setting). A field that picks the model also clears the node's preferred-model list.
+ */
+export function applyFields<N extends FieldNode>(nodes: N[], edges: FieldEdge[]): N[] {
+  const byId = new Map<string, N>();
+  for (const n of nodes) if (n && typeof n === "object" && typeof n.id === "string") byId.set(n.id, n);
+  const patches = new Map<string, Record<string, unknown>>();
+  for (const e of edges) {
+    const key = settingOf(e?.targetHandle);
+    const from = key ? byId.get(e.source) : undefined;
+    const to = key ? byId.get(e.target) : undefined;
+    if (!key || from?.type !== "field" || !to) continue;
+    const def = SETTINGS[to.type as NodeType]?.[key];
+    const raw = String(from.data?.value ?? "");
+    if (!def || !raw) continue;
+    const value = def.kind === "number" ? Number(raw) : def.kind === "boolean" ? raw === "true" : raw;
+    patches.set(to.id, { ...patches.get(to.id), [key]: value, ...(key === "modelId" ? { models: undefined } : {}) });
+  }
+  if (!patches.size) return nodes;
+  return nodes.map((n) => (n && patches.has(n.id) ? { ...n, data: { ...n.data, ...patches.get(n.id) } } : n));
 }

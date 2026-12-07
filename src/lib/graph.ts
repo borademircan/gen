@@ -12,7 +12,7 @@ import {
   InputError,
   type PendingOutput,
 } from "@/lib/generations";
-import { INPUTS, OUTPUT, outputIndex } from "@/lib/graph-ports";
+import { applyFields, INPUTS, OUTPUT, outputIndex, SETTINGS, settingOf } from "@/lib/graph-ports";
 import type { ExtraLora } from "@/lib/providers/types";
 import { enqueueReady } from "@/lib/waits";
 
@@ -74,6 +74,16 @@ const NODE_DEFS = z.discriminatedUnion("type", [
     type: z.literal("talk"),
     data: z.object({ talkModelId: z.string(), script: z.string().max(5000).default(""), voiceModelId: z.string(), voice: z.string() }),
   }),
+  /** Form field: a choice made when the board runs as an app; it fills the node settings it's connected to. */
+  z.object({
+    id: nodeId,
+    type: z.literal("field"),
+    data: z.object({
+      label: z.string().max(60).default(""),
+      options: z.array(z.object({ value: z.string().max(200), label: z.string().max(200) })).max(60).default([]),
+      value: z.string().max(200).default(""),
+    }),
+  }),
   /** Read image: Claude reads the connected image and writes what the prompt asks for. */
   z.object({ id: nodeId, type: z.literal("read"), data: z.object({ prompt: z.string().max(2000).default("") }) }),
 ]);
@@ -91,7 +101,7 @@ export type GraphEdge = z.infer<typeof edgeDef>;
 export type Graph = z.infer<typeof graphDef>;
 /** Checks the graph and returns its nodes in run order (each after everything feeding it). */
 export function validateGraph(raw: unknown): { graph: Graph; order: GraphNode[] } {
-  const parsed = graphDef.safeParse(raw);
+  const parsed = graphDef.safeParse(withFields(raw));
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     throw new InputError(`Invalid board: ${issue?.path.join(".")} ${issue?.message ?? ""}`.trim());
@@ -109,6 +119,16 @@ export function validateGraph(raw: unknown): { graph: Graph; order: GraphNode[] 
     const to = byId.get(e.target);
     if (!from || !to) throw new InputError("A connection points to a node that doesn't exist");
     if (e.source === e.target) throw new InputError("A node can't connect to itself");
+    const setting = settingOf(e.targetHandle);
+    if (setting) {
+      const def = SETTINGS[to.type]?.[setting];
+      if (!def) throw new InputError(`A ${to.type} node has no "${setting}" setting`);
+      if (from.type !== "field") throw new InputError(`Only a Form field can set the ${def.label.toLowerCase()} of node "${to.id}"`);
+      const key = `${e.target}:${e.targetHandle}`;
+      if (counts.has(key)) throw new InputError(`The ${def.label.toLowerCase()} of node "${to.id}" has two form fields`);
+      counts.set(key, 1);
+      continue;
+    }
     const port = INPUTS[to.type][e.targetHandle];
     if (!port) throw new InputError(`A ${to.type} node has no "${e.targetHandle}" input`);
     if (OUTPUT[from.type] !== port.type) {
@@ -137,6 +157,13 @@ export function validateGraph(raw: unknown): { graph: Graph; order: GraphNode[] 
   }
   if (order.length !== graph.nodes.length) throw new InputError("The board has a loop: a node can't feed back into itself");
   return { graph, order };
+}
+
+/** The board with each Form field's value written into the settings it's connected to. */
+function withFields(raw: unknown): unknown {
+  const r = raw as { nodes?: unknown; edges?: unknown } | null;
+  if (!r || typeof r !== "object" || !Array.isArray(r.nodes) || !Array.isArray(r.edges)) return raw;
+  return { ...r, nodes: applyFields(r.nodes, r.edges) };
 }
 
 // ---------- Running ----------
@@ -200,6 +227,7 @@ export async function runGraph(
 
   try {
     for (const node of order) {
+      if (node.type === "field") continue; // its value is already in the settings it fills
       if (node.type === "text") {
         out.set(node.id, [{ kind: "text", text: node.data.text }]);
         continue;
