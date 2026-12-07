@@ -18,7 +18,8 @@ ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
 COPY --from=build --chown=node:node /app/public ./public
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
-RUN mkdir -p /data/media && chown node:node /data/media
+# ffmpeg: the /media route grabs a still frame from each video as its poster.
+RUN apk add --no-cache ffmpeg && mkdir -p /data/media && chown node:node /data/media
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

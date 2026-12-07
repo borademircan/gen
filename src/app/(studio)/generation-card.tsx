@@ -49,15 +49,18 @@ export function AssetPreview({ asset, alt, controls = false, text }: { asset: As
   // On the detail page (controls) tall media is capped to the screen and shown whole.
   const size = controls ? "max-h-[80vh]" : "";
   if (asset.type === "video") {
+    // Our /media route makes a still poster frame, so grid cards load no video at all.
+    const poster = asset.url.startsWith("/media/") ? `${asset.url}?w=800` : undefined;
     return (
       <video
-        // "#t=0.1" makes browsers paint a first frame as the thumbnail instead of black.
-        src={controls ? asset.url : `${asset.url}#t=0.1`}
+        // "#t=0.1" makes browsers paint a first frame as the thumbnail instead of black (no poster).
+        src={controls || poster ? asset.url : `${asset.url}#t=0.1`}
+        poster={poster}
         controls={controls}
         muted={!controls}
         loop={!controls}
         playsInline
-        preload="metadata"
+        preload={poster && !controls ? "none" : "metadata"}
         style={shapeOf(asset)}
         className={`w-full bg-black object-contain ${asset.width && asset.height ? "" : "aspect-video"} ${size}`}
       />

@@ -66,7 +66,7 @@ export function AssetStage({ assets, alt, text, empty }: { assets: StageAsset[];
     <>
       <div className="relative flex min-h-0 flex-1 items-center justify-center">
         {a.type === "image" ? (
-          <ZoomableImage key={a.id} src={a.url} alt={alt} />
+          <ZoomableImage key={a.id} src={a.url} alt={alt} width={a.width} height={a.height} />
         ) : (
           <div className="max-h-full w-full max-w-4xl overflow-auto p-6">
             <AssetPreview asset={a} alt={alt} controls text={text} />
@@ -86,7 +86,7 @@ export function AssetStage({ assets, alt, text, empty }: { assets: StageAsset[];
             >
               {x.type === "image" ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={x.url} alt="" className="size-full object-cover" />
+                <img src={x.url.startsWith("/media/") ? `${x.url}?w=800` : x.url} alt="" className="size-full object-cover" />
               ) : (
                 <span className="text-xs">{i + 1}</span>
               )}
@@ -116,10 +116,29 @@ const FIT: View = { s: 1, x: 0, y: 0 };
  * An image you can zoom (wheel, pinch, double-click, + / −) and pan (drag) once zoomed.
  * Zoom keeps the point under the cursor still; panning stops at the image's edges.
  */
-function ZoomableImage({ src, alt }: { src: string; alt: string }) {
+function ZoomableImage({ src: original, alt, width, height }: { src: string; alt: string; width: number | null; height: number | null }) {
   const box = useRef<HTMLDivElement>(null);
   const img = useRef<HTMLImageElement>(null);
   const [t, setT] = useState<View>(FIT);
+
+  // Loads in steps so something shows at once: the grid's 800px copy (usually already cached),
+  // then a 1600px copy for the screen, then the original only when you zoom in. Each step is
+  // swapped in once it has loaded. Needs the stored size so the box doesn't jump between steps.
+  const steps = original.startsWith("/media/") && width && height ? [`${original}?w=800`, `${original}?w=1600`, original] : [original];
+  const [shown, setShown] = useState(0);
+  const want = t.s > 1.5 ? steps.length - 1 : Math.min(1, steps.length - 1);
+  useEffect(() => {
+    if (want <= shown) return;
+    const pre = new Image();
+    pre.onload = () => setShown((cur) => Math.max(cur, want));
+    pre.src = steps[want];
+    return () => {
+      pre.onload = null;
+    };
+    // steps is derived from the props, which don't change for this key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [want, shown]);
+  const src = steps[shown];
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ dist: number; s: number } | null>(null);
 
@@ -214,6 +233,8 @@ function ZoomableImage({ src, alt }: { src: string; alt: string }) {
           ref={img}
           src={src}
           alt={alt}
+          width={width ?? undefined}
+          height={height ?? undefined}
           draggable={false}
           style={{ transform: `translate(${t.x}px, ${t.y}px) scale(${t.s})` }}
           className="max-h-full max-w-full object-contain will-change-transform"

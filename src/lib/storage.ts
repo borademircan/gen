@@ -85,9 +85,29 @@ export async function readObject(key: string): Promise<Buffer> {
   return readFile(localPath(key));
 }
 
-/** Thumbnail widths the /media route makes (?w=…). One size: grid cards at up to 2x pixel density. */
-export const THUMB_WIDTHS = [800] as const;
+/**
+ * Thumbnail widths the /media route makes (?w=…): 800 for grid cards at up to 2x pixel density,
+ * 1600 for the detail page before you zoom in.
+ */
+export const THUMB_WIDTHS = [800, 1600] as const;
 const THUMB_SOURCES = new Set(["png", "jpg", "jpeg", "webp"]);
+/** Videos get a poster instead: a still frame, made with ffmpeg. */
+export const POSTER_SOURCES = new Set(["mp4", "webm"]);
+
+/** A PNG of the frame at 0.1s (the first frame of very short clips), via ffmpeg. */
+async function videoFrame(file: string): Promise<Buffer> {
+  const { execFile } = await import("node:child_process");
+  const grab = (at: string) =>
+    new Promise<Buffer>((resolve, reject) => {
+      execFile(
+        "ffmpeg",
+        ["-v", "error", "-ss", at, "-i", file, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"],
+        { encoding: "buffer", maxBuffer: 64 * 1024 * 1024, timeout: 30_000 },
+        (err, stdout) => (err ? reject(err) : stdout.length ? resolve(stdout) : reject(new Error("ffmpeg returned no frame"))),
+      );
+    });
+  return grab("0.1").catch(() => grab("0"));
+}
 
 /** Where a thumbnail of a stored file is cached: <root>/.thumbs/<width>/<key>.webp */
 function thumbPath(key: string, width: number): string {
@@ -95,13 +115,14 @@ function thumbPath(key: string, width: number): string {
 }
 
 /**
- * Local driver only: a smaller WebP copy of a stored image for grid cards, made on first request
- * and kept on disk. Returns null for anything that isn't a raster image (the caller serves the
- * original), or if the file is missing.
+ * Local driver only: a smaller WebP copy of a stored image, or a poster frame of a stored video,
+ * made on first request and kept on disk. Returns null for other files (the caller serves the
+ * original), if the file is missing, or if an image copy wouldn't be smaller than the original.
  */
 export async function thumbLocal(key: string, width: number): Promise<{ file: string; size: number; contentType: string } | null> {
   const ext = key.split(".").pop()?.toLowerCase() ?? "";
-  if (!THUMB_SOURCES.has(ext)) return null;
+  const video = POSTER_SOURCES.has(ext);
+  if (!THUMB_SOURCES.has(ext) && !video) return null;
   const original = await statLocal(key);
   if (!original) return null;
   const file = thumbPath(key, width);
@@ -111,7 +132,7 @@ export async function thumbLocal(key: string, width: number): Promise<{ file: st
   } catch {
     // Not made yet.
     const { default: sharp } = await import("sharp");
-    const data = await sharp(original.file)
+    const data = await sharp(video ? await videoFrame(original.file) : original.file)
       .rotate() // honour EXIF orientation before it's stripped
       .resize({ width, withoutEnlargement: true })
       .webp({ quality: 78 })
@@ -124,7 +145,7 @@ export async function thumbLocal(key: string, width: number): Promise<{ file: st
     size = data.length;
   }
   // Not smaller than the original (already small or well compressed): the caller serves the original.
-  if (size >= original.size) return null;
+  if (!video && size >= original.size) return null;
   return { file, size, contentType: "image/webp" };
 }
 
