@@ -1296,7 +1296,7 @@ function StockSearch({ kind, orientation, onPicked }: { kind: "photo" | "video";
           autoFocus
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder={kind === "photo" ? "Search stock photos, e.g. city at night" : "Search stock videos, e.g. ocean waves"}
+          placeholder={kind === "photo" ? "Search stock photos, or paste a Pexels link" : "Search stock videos, or paste a Pexels link"}
           aria-label="Search stock"
           className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-3 py-1.5 text-sm"
         />

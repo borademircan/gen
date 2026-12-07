@@ -59,27 +59,43 @@ function videoTitle(v: PexelsVideo): string {
 
 const searchInput = z.object({
   kind: z.enum(["photo", "video"]),
-  q: z.string().trim().min(1, "Type what to search for").max(100),
+  q: z.string().trim().min(1, "Type what to search for").max(300),
   page: z.coerce.number().int().min(1).max(50).default(1),
   orientation: z.enum(["landscape", "portrait", "square"]).optional(),
 });
+
+const photoItem = (x: PexelsPhoto): StockItem => ({ id: x.id, kind: "photo", thumb: x.src.medium, width: x.width, height: x.height, durationS: null, alt: x.alt || `Photo by ${x.photographer}`, author: x.photographer, pageUrl: x.url });
+const videoItem = (v: PexelsVideo): StockItem => ({ id: v.id, kind: "video", thumb: v.image, width: v.width, height: v.height, durationS: v.duration, alt: videoTitle(v), author: v.user.name, pageUrl: v.url });
+
+/** A pasted Pexels page link, e.g. https://www.pexels.com/video/aerial-view-of-…-29581749/ */
+function pexelsLink(q: string): { kind: StockKind; id: number } | null {
+  const m = q.match(/^(?:https?:\/\/)?(?:www\.)?pexels\.com\/(?:[a-z]{2}-[a-z]{2}\/)?(photo|video)\/(?:[^/?#]*-)?(\d+)\/?(?:[?#].*)?$/i);
+  return m ? { kind: m[1].toLowerCase() as StockKind, id: Number(m[2]) } : null;
+}
 
 export async function searchStock(raw: unknown): Promise<{ items: StockItem[]; more: boolean }> {
   const p = searchInput.safeParse(raw);
   if (!p.success) throw new InputError(p.error.issues[0]?.message ?? "Invalid search");
   const { kind, q, page, orientation } = p.data;
+  const link = pexelsLink(q);
+  if (link) {
+    if (link.kind !== kind) throw new InputError(`That's a link to a Pexels ${link.kind}. Search ${link.kind}s to use it.`);
+    const item = kind === "photo" ? photoItem(await pexels<PexelsPhoto>(`/v1/photos/${link.id}`)) : videoItem(await pexels<PexelsVideo>(`/videos/videos/${link.id}`));
+    return { items: [item], more: false };
+  }
+  if (/^https?:\/\//i.test(q)) throw new InputError("Paste a link to a photo or video page on pexels.com, or type words to search for.");
   const qs = new URLSearchParams({ query: q, per_page: "24", page: String(page), ...(orientation ? { orientation } : {}) });
   if (kind === "photo") {
     const r = await pexels<{ photos: PexelsPhoto[]; next_page?: string }>(`/v1/search?${qs}`);
     return {
       more: Boolean(r.next_page),
-      items: r.photos.map((x) => ({ id: x.id, kind, thumb: x.src.medium, width: x.width, height: x.height, durationS: null, alt: x.alt || `Photo by ${x.photographer}`, author: x.photographer, pageUrl: x.url })),
+      items: r.photos.map(photoItem),
     };
   }
   const r = await pexels<{ videos: PexelsVideo[]; next_page?: string }>(`/videos/search?${qs}`);
   return {
     more: Boolean(r.next_page),
-    items: r.videos.map((v) => ({ id: v.id, kind, thumb: v.image, width: v.width, height: v.height, durationS: v.duration, alt: videoTitle(v), author: v.user.name, pageUrl: v.url })),
+    items: r.videos.map(videoItem),
   };
 }
 
