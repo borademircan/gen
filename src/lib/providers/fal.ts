@@ -50,6 +50,7 @@ type Family =
   | "lora-portrait-train"
   | "flux-lora"
   | "flux"
+  | "flux-fill"
   | "nano-banana"
   | "kling"
   | "veo"
@@ -69,6 +70,7 @@ function family(model: Model): Family {
   if (e === "fal-ai/flux-lora-fast-training") return "lora-train";
   if (e === "fal-ai/flux-lora-portrait-trainer") return "lora-portrait-train";
   if (e === "fal-ai/flux-lora") return "flux-lora";
+  if (e === "fal-ai/flux-pro/v1/fill") return "flux-fill";
   if (e.startsWith("fal-ai/flux")) return "flux";
   if (e.startsWith("fal-ai/nano-banana")) return "nano-banana";
   if (e.startsWith("fal-ai/kling-video")) return "kling";
@@ -85,6 +87,7 @@ export function toFalInput(
   referenceUrls?: string[],
   archiveUrl?: string,
   audioUrl?: string,
+  maskUrl?: string,
 ) {
   const f = family(model);
   if (f === "kokoro" || f === "elevenlabs") {
@@ -129,6 +132,12 @@ export function toFalInput(
       // Off at the owner's request: fal's checker blacks out flagged images (and still bills them).
       enable_safety_checker: false,
     };
+  }
+  if (f === "flux-fill") {
+    const i = inputs as ImageInputs;
+    if (!referenceUrls?.[0] || !maskUrl) throw new Error("Inpainting needs the image and the painted mask");
+    // Most permissive tolerance, in line with the safety checker being off elsewhere (owner's request).
+    return { prompt: i.prompt, image_url: referenceUrls[0], mask_url: maskUrl, num_images: 1, output_format: "png", safety_tolerance: "6" };
   }
   if (f === "flux" || f === "nano-banana") {
     const i = inputs as ImageInputs;
@@ -218,14 +227,15 @@ export const falProvider: ModelProvider = {
   name: "fal",
   configured: () => Boolean(secret("FAL_KEY")),
 
-  async submit(model, inputs, { webhookUrl, startImage, referenceImages, trainingArchive, audio }) {
+  async submit(model, inputs, { webhookUrl, startImage, referenceImages, trainingArchive, audio, mask }) {
     const startUrl = startImage ? await uploadStartImage(startImage) : undefined;
     const refUrls = referenceImages ? await Promise.all(referenceImages.map((img) => uploadStartImage(img))) : undefined;
     const archiveUrl = trainingArchive ? await uploadStartImage(trainingArchive) : undefined;
     const audioUrl = audio ? await uploadStartImage(audio) : undefined;
+    const maskUrl = mask ? await uploadStartImage(mask) : undefined;
     const res = await withFalErrors(() =>
       fal().queue.submit(falEndpoint(model, inputs), {
-        input: toFalInput(model, inputs, startUrl, refUrls, archiveUrl, audioUrl),
+        input: toFalInput(model, inputs, startUrl, refUrls, archiveUrl, audioUrl, maskUrl),
         webhookUrl,
       }),
     );

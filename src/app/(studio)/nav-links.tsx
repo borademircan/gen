@@ -50,7 +50,7 @@ export function NavLinks() {
     <nav aria-label="Main" className="flex gap-1 md:flex-col md:gap-5">
       {groups.map((g) => (
         <div key={g.title} className="flex gap-1 md:flex-col">
-          <p className="hidden px-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-white/40 md:block">{g.title}</p>
+          <p className="hidden px-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-white/40 md:block md:group-data-[collapsed=true]:hidden">{g.title}</p>
           {g.items.map((l) => {
             const active = l.href === "/" ? path === "/" : path.startsWith(l.href);
             return (
@@ -58,14 +58,15 @@ export function NavLinks() {
                 key={l.href}
                 href={l.href}
                 aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-2.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm ${
+                title={l.label}
+                className={`flex items-center gap-2.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm md:group-data-[collapsed=true]:justify-center md:group-data-[collapsed=true]:px-0 md:group-data-[collapsed=true]:py-2 ${
                   active ? "bg-white/15 text-white" : "text-white/60 hover:bg-white/10 hover:text-white"
                 }`}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
                   <path d={l.icon} />
                 </svg>
-                {l.label}
+                <span className="md:group-data-[collapsed=true]:sr-only">{l.label}</span>
               </Link>
             );
           })}

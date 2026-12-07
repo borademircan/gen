@@ -1,25 +1,25 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { requireUser } from "@/lib/auth";
 import { spendSummary } from "@/lib/budget";
 import { formatUsd } from "@/lib/pricing";
 import { AssistantPanel } from "./assistant-panel";
 import { NavLinks } from "./nav-links";
+import { StudioSidebar } from "./studio-sidebar";
 
 export default async function StudioLayout({ children }: LayoutProps<"/">) {
   const user = await requireUser();
   const spend = await spendSummary();
+  // Set by the menu's collapse button (studio-sidebar.tsx).
+  const navCollapsed = (await cookies()).get("gen-nav")?.value === "collapsed";
 
   return (
     <div className="flex flex-1 flex-col md:flex-row">
       {/* Sidebar on wide screens; a scrollable top bar on narrow ones. */}
-      <aside className="flex shrink-0 items-center gap-4 overflow-x-auto border-b border-white/10 bg-black/40 px-4 py-3 md:sticky md:top-0 md:h-screen md:w-60 md:flex-col md:items-stretch md:gap-6 md:overflow-y-auto md:border-r md:border-b-0 md:px-3 md:py-5">
-        <Link href="/" className="px-3 text-lg font-semibold tracking-tight">
-          Gen
-        </Link>
-
+      <StudioSidebar initialCollapsed={navCollapsed}>
         <NavLinks />
 
-        <div className="hidden space-y-4 px-3 md:mt-auto md:block">
+        <div className="hidden space-y-4 px-3 md:mt-auto md:block md:group-data-[collapsed=true]:hidden">
           <Link href="/spend" className="block space-y-3 rounded-lg hover:opacity-90" aria-label="Spending">
             <p className="flex justify-between gap-2 text-xs text-white/60">
               <span>Today</span>
@@ -46,7 +46,7 @@ export default async function StudioLayout({ children }: LayoutProps<"/">) {
         <form action="/auth/logout" method="post" className="ml-auto md:hidden">
           <button className="whitespace-nowrap rounded-md border border-white/15 px-2 py-1 text-sm text-white/70">Sign out</button>
         </form>
-      </aside>
+      </StudioSidebar>
 
       <main className="min-w-0 flex-1 p-6">
         <div className="mx-auto max-w-6xl">{children}</div>

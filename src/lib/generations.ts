@@ -6,7 +6,7 @@ import type { Generation, Model, User } from "@/db/schema";
 import { isDryRun, reserveAndCreateGeneration } from "@/lib/budget";
 import { characterSnapshot, getCharacter } from "@/lib/characters";
 import { refreshSecrets } from "@/lib/secrets";
-import { estimateImageMicros, estimateVideoMicros, IMAGE_SIZES, MICROS, type ImageSize } from "@/lib/pricing";
+import { estimateImageMicros, estimateVideoMicros, IMAGE_SIZES, imageCostMicros, MICROS, type ImageSize } from "@/lib/pricing";
 import { getProvider } from "@/lib/providers";
 import { checkLoraUrl } from "@/lib/loras";
 import { EXTRA_LORA_SCALE, LORA_SCALE } from "@/lib/providers/types";
@@ -32,14 +32,17 @@ const openPrompt = z.string().trim().max(2000, "Prompt is too long (2000 charact
 // ---------- Models ----------
 
 /** Enabled models of a kind whose provider is configured on this server. */
-export async function listModels(kind: Model["kind"]): Promise<Model[]> {
+/** Models on offer. The inpainting model is left out (it needs a painted mask; Edit image uses it) unless asked for. */
+export async function listModels(kind: Model["kind"], opts: { withInpaint?: boolean } = {}): Promise<Model[]> {
   await refreshSecrets(); // a provider counts as set up once its key is saved
   const rows = await db()
     .select()
     .from(models)
     .where(and(eq(models.kind, kind), eq(models.enabled, true)))
     .orderBy(models.sortOrder);
-  return Promise.all(rows.filter((m) => getProvider(m.provider).configured()).map(withLiveVoices));
+  return Promise.all(
+    rows.filter((m) => getProvider(m.provider).configured() && (opts.withInpaint || !m.capabilities.requiresMask)).map(withLiveVoices),
+  );
 }
 
 async function loadModel(id: string, kind: Model["kind"]): Promise<Model> {
@@ -80,6 +83,8 @@ const imageInput = z.object({
   characterId: z.string().uuid().nullish(),
   /** Images to edit or combine (one-click apps); sent to the model's edit endpoint. */
   inputImageAssetIds: z.array(z.string().uuid()).max(4).nullish(),
+  /** Inpainting: the painted mask (stored by createMaskUpload) for the one input image. */
+  maskAssetId: z.string().uuid().nullish(),
   /** Likeness strength for a trained LoRA (1 = as trained). */
   loraScale: z.number().min(LORA_SCALE.min, `Likeness strength must be at least ${LORA_SCALE.min}`).max(LORA_SCALE.max, `Likeness strength must be at most ${LORA_SCALE.max}`).nullish(),
   /** LoRAs from Civitai / Hugging Face (canvas LoRA nodes). */
@@ -130,6 +135,8 @@ export async function createImageGeneration(
   const model = await loadModel(modelId, "image");
   const caps = model.capabilities;
   if (imageCount > 4) throw new InputError("Use at most 4 input images");
+  if (caps.requiresMask) return createInpaint(user, model, parsed.data, opts);
+  if (parsed.data.maskAssetId) throw new InputError(`${model.name} can't inpaint. Use Edit image on the picture instead.`);
   if (imageCount) {
     if (!caps.supportsReferences) throw new InputError(`${model.name} can't edit images`);
     if (characterId) throw new InputError("Use either a character or input images, not both");
@@ -208,6 +215,92 @@ export async function createImageGeneration(
   await addWaits(gen.id, waits);
   if (opts.enqueue !== false && !waits.length) await enqueueOrRelease(gen);
   return gen;
+}
+
+/** Inpainting: one library image, a painted mask the same size, and what to draw in the painted part. */
+async function createInpaint(
+  user: User,
+  model: Model,
+  data: z.infer<typeof imageInput>,
+  opts: { parentId?: string; enqueue?: boolean; meta?: Meta },
+) {
+  const [imageId] = data.inputImageAssetIds ?? [];
+  if (!imageId || (data.inputImageAssetIds ?? []).length !== 1 || !data.maskAssetId) {
+    throw new InputError("Inpainting needs one image and a painted area");
+  }
+  const found = await db().select().from(assets).where(inArray(assets.id, [imageId, data.maskAssetId]));
+  const image = found.find((a) => a.id === imageId);
+  const mask = found.find((a) => a.id === data.maskAssetId);
+  if (!image || image.type !== "image" || !START_IMAGE_TYPES.includes(image.contentType)) throw new InputError("Pick a PNG, JPEG or WebP image from the library");
+  if (!mask || !mask.storageKey.startsWith("masks/")) throw new InputError("Paint the area to change first");
+  if (!image.width || !image.height) throw new InputError("Couldn't read that image's size");
+  if (mask.width !== image.width || mask.height !== image.height) throw new InputError("The painted area doesn't match the image's size. Reload and paint again.");
+  const gen = await reserveAndCreateGeneration({
+    userId: user.id,
+    model,
+    kind: "image",
+    inputs: { prompt: data.prompt, numImages: 1, inputImageAssetIds: [imageId], maskAssetId: mask.id, ...opts.meta },
+    // Billed per started megapixel of the image (the output keeps its size).
+    estCostMicros: imageCostMicros(model.pricing, image.width, image.height, 1),
+    parentId: opts.parentId,
+  });
+  if (opts.enqueue !== false) await enqueueOrRelease(gen);
+  return gen;
+}
+
+// ---------- Image edits (Edit image page) ----------
+
+const imageEditInput = z.object({
+  /** Which image of the result to change. */
+  assetId: z.string().uuid(),
+  mode: z.enum(["revise", "inpaint"]),
+  instruction: z.string().trim().min(1, "Describe the change").max(2000, "That's too long (2000 characters max)"),
+  /** Revise: the model that redraws the whole image. */
+  modelId: z.string().nullish(),
+  /** Inpaint: the painted mask. */
+  maskAssetId: z.string().uuid().nullish(),
+});
+
+/** The model that inpaints (FLUX Fill), if its key is set. */
+export async function inpaintModel(): Promise<Model | null> {
+  return (await listModels("image", { withInpaint: true })).find((m) => m.capabilities.requiresMask) ?? null;
+}
+
+/** Models that can redraw a whole image from an instruction (Nano Banana's edit endpoints). */
+export async function reviseModels(): Promise<Model[]> {
+  return (await listModels("image")).filter((m) => m.capabilities.supportsReferences && m.capabilities.aspectRatios);
+}
+
+/**
+ * A new version of one image of a finished image result: either redrawn as a whole to an
+ * instruction (revise), or only where the mask was painted (inpaint). Charged like a new image.
+ */
+async function createImageEdit(user: User, src: Generation, raw: unknown) {
+  const parsed = imageEditInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const d = parsed.data;
+  if (src.status !== "succeeded") throw new InputError("Wait until the image has finished before editing it.");
+  const [asset] = await db().select().from(assets).where(and(eq(assets.id, d.assetId), eq(assets.generationId, src.id)));
+  if (!asset || asset.type !== "image") throw new InputError("That image isn't part of this result");
+  const opts = { parentId: src.id, meta: { revisionOf: asset.id } };
+  if (d.mode === "inpaint") {
+    const model = await inpaintModel();
+    if (!model) throw new InputError("Inpainting needs a fal key. Add one on the Keys page.");
+    return createImageGeneration(user, { modelId: model.id, prompt: d.instruction, numImages: 1, inputImageAssetIds: [asset.id], maskAssetId: d.maskAssetId }, opts);
+  }
+  const models = await reviseModels();
+  const model = models.find((m) => m.id === d.modelId) ?? models[0];
+  if (!model) throw new InputError("Revising needs a fal key. Add one on the Keys page.");
+  return createImageGeneration(user, { modelId: model.id, prompt: d.instruction, aspectRatio: "auto", numImages: 1, inputImageAssetIds: [asset.id] }, opts);
+}
+
+/** Edit page: a new version of an animation (scene change) or of an image (revise / inpaint). */
+export async function createEdit(user: User, sourceId: string, raw: unknown) {
+  if (!z.string().uuid().safeParse(sourceId).success) throw new InputError("Not found");
+  const [src] = await db().select().from(generations).where(eq(generations.id, sourceId));
+  if (!src) throw new InputError("Not found");
+  if (src.kind === "image") return createImageEdit(user, src, raw);
+  return createAnimationEdit(user, sourceId, raw);
 }
 
 /**
@@ -843,6 +936,8 @@ export type LibraryFilters = {
   ids?: string[];
   /** Versions made by editing this animation. */
   editOf?: string;
+  /** Versions made by editing this image (Edit image page). */
+  revisionOf?: string;
   limit?: number;
 };
 
@@ -861,6 +956,7 @@ export async function listGenerations(f: LibraryFilters = {}): Promise<Generatio
   if (f.to) where.push(lt(generations.createdAt, f.to));
   if (f.ids) where.push(inArray(generations.id, f.ids));
   if (f.editOf) where.push(sql`${generations.inputs}->>'editOf' = ${f.editOf}`);
+  if (f.revisionOf) where.push(sql`${generations.inputs}->>'revisionOf' = ${f.revisionOf}`);
   if (f.folderId) {
     const inFolder = db()
       .select({ id: folderGenerations.generationId })

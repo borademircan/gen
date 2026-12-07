@@ -108,6 +108,15 @@ async function loadInputImages(gen: Generation): Promise<StartImage[] | undefine
   );
 }
 
+/** Inpainting: the painted mask that goes with the one input image. */
+async function loadMask(gen: Generation): Promise<StartImage | undefined> {
+  const id = (gen.inputs as ImageInputs).maskAssetId;
+  if (gen.kind !== "image" || !id) return undefined;
+  const [asset] = await db().select().from(assets).where(eq(assets.id, id));
+  if (!asset || asset.type !== "image") throw new Error("The painted mask is missing");
+  return { data: await readObject(asset.storageKey), contentType: asset.contentType };
+}
+
 async function loadAudioTrack(gen: Generation): Promise<{ file: StartImage; seconds: number | null } | undefined> {
   const id = (gen.inputs as TalkInputs).audioAssetId;
   if (gen.kind !== "lipsync" || !id) return undefined;
@@ -257,6 +266,7 @@ async function handleSubmit(job: Job<SubmitJob>) {
         ? await loadReferenceImages((gen.inputs as ImageInputs).characterId!, model.capabilities.maxReferences ?? 4)
         : await loadInputImages(gen),
     trainingArchive: gen.kind === "train" ? await trainingZip(gen) : undefined,
+    mask: await loadMask(gen),
   });
   await db()
     .update(generations)

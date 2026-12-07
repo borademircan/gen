@@ -52,7 +52,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
     startAssetId ? getImageAsset(startAssetId) : Promise.resolve(null),
   ]);
   const otherFolders = allFolders.filter((f) => !inFolders.some((x) => x.id === f.id));
-  const HIDDEN = ["prompt", "startAssetId", "characterId", "characterName", "characterNote", "keyframeGenerationId", "outputText", "scenes", "sourceFiles", "editOf", "editScene"];
+  const HIDDEN = ["prompt", "startAssetId", "characterId", "characterName", "characterNote", "keyframeGenerationId", "outputText", "scenes", "sourceFiles", "editOf", "editScene", "maskAssetId", "revisionOf"];
   const settings = Object.entries(g.inputs).filter(([k]) => !HIDDEN.includes(k));
   const characterId = typeof g.inputs.characterId === "string" ? g.inputs.characterId : null;
   const keyframeId = typeof g.inputs.keyframeGenerationId === "string" ? g.inputs.keyframeGenerationId : null;
@@ -122,7 +122,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
         )}
         {g.parentId && (
           <>
-            <dt className="text-white/50">{typeof g.inputs.editOf === "string" ? "Edit of" : "Re-run of"}</dt>
+            <dt className="text-white/50">{typeof g.inputs.editOf === "string" || typeof g.inputs.revisionOf === "string" ? "Edit of" : "Re-run of"}</dt>
             <dd>
               <Link href={`/library/${g.parentId}`} className="underline">
                 earlier generation
@@ -142,6 +142,11 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
 
       <div className="flex flex-wrap items-start gap-2">
         <RerunButton id={g.id} estimate={formatUsd(g.estCostMicros)} />
+        {g.kind === "image" && g.status === "succeeded" && g.assets.some((a) => a.type === "image") && (
+          <Link href={`/library/${g.id}/edit`} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm hover:bg-white/10">
+            Edit image
+          </Link>
+        )}
         {isEditableAnimation(g) && (
           <Link href={`/library/${g.id}/edit`} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm hover:bg-white/10">
             Edit scenes

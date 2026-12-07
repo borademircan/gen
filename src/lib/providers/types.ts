@@ -14,6 +14,8 @@ export type ImageInputs = {
   characterNote?: string | null;
   /** One-click apps: library images to edit or combine. */
   inputImageAssetIds?: string[] | null;
+  /** Inpainting: the painted mask (white = redraw) for the one input image. */
+  maskAssetId?: string | null;
   /** Trained LoRA (Phase 2b): fal-hosted weights URL and the word it was trained on. */
   loraUrl?: string | null;
   triggerWord?: string | null;
@@ -141,6 +143,8 @@ export type SubmitOptions = {
   startImage?: StartImage;
   /** A character's reference photos, already loaded from storage. */
   referenceImages?: StartImage[];
+  /** Inpainting mask, the same size as the image (white = redraw). */
+  mask?: StartImage;
   /** LoRA training: a zip of the character's photos. */
   trainingArchive?: StartImage;
   /** Talking clips: the voice track, already loaded from storage. */

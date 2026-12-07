@@ -38,12 +38,14 @@ export function useGenerationStreams(initial: GenerationView[]) {
     [router],
   );
 
+  // Also when the page is refreshed with new jobs (one started from the chat, say).
   useEffect(() => {
     initial.filter((g) => !TERMINAL.has(g.status)).forEach((g) => watch(g.id));
+  }, [initial, watch]);
+
+  useEffect(() => {
     const open = streams.current;
     return () => open.forEach((es) => es.close());
-    // Only on mount: later items are added through add().
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const items = useMemo(() => {

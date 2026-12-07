@@ -82,6 +82,22 @@ export async function createUpload(user: User, file: File): Promise<AssetView> {
   return assetView(asset);
 }
 
+/** Stores a mask painted on the Edit image page (a PNG, white = redraw). Kept out of the image pickers. */
+export async function createMaskUpload(user: User, file: File): Promise<AssetView> {
+  if (file.size === 0 || file.size > MAX_UPLOAD_BYTES) throw new InputError("The painted area couldn't be saved");
+  const data = Buffer.from(await file.arrayBuffer());
+  const kind = sniffImage(data);
+  if (kind?.contentType !== "image/png") throw new InputError("The painted area must be a PNG");
+  const dims = imageDimensions(data, kind.contentType);
+  const key = `masks/${randomUUID()}.png`;
+  await putObject(key, data, kind.contentType);
+  const [asset] = await db()
+    .insert(schema.assets)
+    .values({ uploadedBy: user.id, type: "image", storageKey: key, contentType: kind.contentType, width: dims?.width, height: dims?.height })
+    .returning();
+  return assetView(asset);
+}
+
 export const MAX_AUDIO_SECONDS = 300;
 
 /** Stores an uploaded voice track (MP3 or WAV) and records it as an audio asset with its length. */
@@ -114,6 +130,8 @@ export async function listRecentImages(limit = 24): Promise<AssetView[]> {
         inArray(schema.assets.contentType, START_IMAGE_TYPES),
         // Character reference photos stay out of the general picker.
         notLike(schema.assets.storageKey, "characters/%"),
+        // Nor the masks painted on the Edit image page.
+        notLike(schema.assets.storageKey, "masks/%"),
       ),
     )
     .orderBy(desc(schema.assets.createdAt))

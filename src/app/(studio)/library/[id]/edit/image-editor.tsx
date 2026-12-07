@@ -1,0 +1,259 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AssetView, GenerationView } from "@/lib/generations";
+import { GenerationCard } from "../../../generation-card";
+import { postGeneration, useGenerationStreams } from "../../../use-generation-streams";
+
+type Stroke = { r: number; points: [number, number][] };
+
+/**
+ * Revise (redraw the whole image to an instruction) or inpaint (paint over a part and say what goes
+ * there). Strokes are kept in image pixels, so the mask matches the image whatever its shown size.
+ */
+export function ImageEditor({
+  id,
+  images,
+  current,
+  reviseModels,
+  inpaintPrice,
+  versions,
+}: {
+  id: string;
+  images: AssetView[];
+  current: AssetView;
+  reviseModels: { id: string; name: string; price: string }[];
+  inpaintPrice: string | null;
+  versions: GenerationView[];
+}) {
+  const [mode, setMode] = useState<"revise" | "inpaint">("revise");
+  const [modelId, setModelId] = useState(reviseModels[0]?.id ?? "");
+  const [instruction, setInstruction] = useState("");
+  const [brush, setBrush] = useState(40);
+  const [strokes, setStrokes] = useState<Stroke[]>([]);
+  const [size, setSize] = useState<{ w: number; h: number } | null>(current.width && current.height ? { w: current.width, h: current.height } : null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const drawing = useRef<Stroke | null>(null);
+  const { items, add } = useGenerationStreams(versions);
+
+  // Painted area shown over the image in a see-through pink.
+  const redraw = useCallback(
+    (extra?: Stroke) => {
+      const c = canvas.current;
+      const ctx = c?.getContext("2d");
+      if (!c || !ctx) return;
+      ctx.clearRect(0, 0, c.width, c.height);
+      paint(ctx, extra ? [...strokes, extra] : strokes, "rgba(255, 40, 120, 0.5)");
+    },
+    [strokes],
+  );
+  useEffect(() => redraw(), [redraw, size, mode]);
+
+  /** A pointer position in image pixels, and how many image pixels one screen pixel is. */
+  function at(e: React.PointerEvent<HTMLCanvasElement>): { p: [number, number]; scale: number } {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const scale = e.currentTarget.width / rect.width;
+    return { p: [(e.clientX - rect.left) * scale, (e.clientY - rect.top) * scale], scale };
+  }
+
+  function down(e: React.PointerEvent<HTMLCanvasElement>) {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const { p, scale } = at(e);
+    drawing.current = { r: (brush / 2) * scale, points: [p] };
+    redraw(drawing.current);
+  }
+  function move(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (!drawing.current) return;
+    drawing.current.points.push(at(e).p);
+    redraw(drawing.current);
+  }
+  function up() {
+    const s = drawing.current;
+    drawing.current = null;
+    if (s) setStrokes((prev) => [...prev, s]);
+  }
+
+  async function uploadMask(): Promise<string | null> {
+    if (!size) return null;
+    const c = document.createElement("canvas");
+    c.width = size.w;
+    c.height = size.h;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, size.w, size.h);
+    paint(ctx, strokes, "#fff");
+    const blob = await new Promise<Blob | null>((res) => c.toBlob(res, "image/png"));
+    if (!blob) return null;
+    const body = new FormData();
+    body.append("file", new File([blob], "mask.png", { type: "image/png" }));
+    const res = await fetch("/api/uploads?kind=mask", { method: "POST", body });
+    const data = (await res.json().catch(() => ({}))) as { asset?: { id: string }; error?: string };
+    if (!res.ok || !data.asset) throw new Error(data.error ?? "The painted area couldn't be saved");
+    return data.asset.id;
+  }
+
+  async function apply() {
+    setError(null);
+    setBusy(true);
+    try {
+      let maskAssetId: string | null = null;
+      if (mode === "inpaint") {
+        maskAssetId = await uploadMask();
+        if (!maskAssetId) throw new Error("The painted area couldn't be saved");
+      }
+      const res = await postGeneration(`/api/generations/${id}/edit`, { assetId: current.id, mode, instruction, modelId, maskAssetId });
+      if (!res.ok) throw new Error(res.error);
+      add(res.generation);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const tab = (v: "revise" | "inpaint", label: string) => (
+    <button
+      type="button"
+      onClick={() => setMode(v)}
+      className={`rounded-md border px-3 py-1.5 text-sm ${mode === v ? "border-white bg-white text-black" : "border-white/15 text-white/70 hover:bg-white/10"}`}
+    >
+      {label}
+    </button>
+  );
+  const price = mode === "inpaint" ? inpaintPrice : reviseModels.find((m) => m.id === modelId)?.price;
+  const ready = instruction.trim() && (mode === "revise" ? Boolean(modelId) : strokes.length > 0 && Boolean(inpaintPrice));
+
+  return (
+    <div className="space-y-6">
+      {images.length > 1 && (
+        <div className="flex gap-2">
+          {images.map((a, i) => (
+            <Link key={a.id} href={`?asset=${a.id}`} className={`overflow-hidden rounded-md border ${a.id === current.id ? "border-white" : "border-white/15 opacity-60 hover:opacity-100"}`}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={a.url} alt={`Image ${i + 1}`} className="h-16 w-16 object-cover" />
+            </Link>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        {tab("revise", "Revise the whole image")}
+        {tab("inpaint", "Paint an area to change")}
+      </div>
+
+      <div className="relative mx-auto w-fit max-w-full">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={current.url}
+          alt="Image to edit"
+          className="block max-h-[65vh] max-w-full rounded-xl select-none"
+          draggable={false}
+          onLoad={(e) => !size && setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+        />
+        {mode === "inpaint" && size && (
+          <canvas
+            ref={canvas}
+            width={size.w}
+            height={size.h}
+            onPointerDown={down}
+            onPointerMove={move}
+            onPointerUp={up}
+            onPointerCancel={up}
+            className="absolute inset-0 h-full w-full cursor-crosshair touch-none rounded-xl"
+          />
+        )}
+      </div>
+
+      {mode === "inpaint" ? (
+        <div className="flex flex-wrap items-center gap-3 text-sm text-white/60">
+          <label className="flex items-center gap-2">
+            Brush
+            <input type="range" min={8} max={160} value={brush} onChange={(e) => setBrush(Number(e.target.value))} />
+          </label>
+          <button type="button" onClick={() => setStrokes((s) => s.slice(0, -1))} disabled={!strokes.length} className="rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10 disabled:opacity-40">
+            Undo
+          </button>
+          <button type="button" onClick={() => setStrokes([])} disabled={!strokes.length} className="rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10 disabled:opacity-40">
+            Clear
+          </button>
+          <span className="text-xs text-white/40">Paint over what should change. Everything else stays as it is.</span>
+          {!inpaintPrice && <span className="text-xs text-amber-200">Inpainting needs a fal key on the Keys page.</span>}
+        </div>
+      ) : (
+        <label className="flex flex-wrap items-center gap-2 text-sm text-white/60">
+          Model
+          <select value={modelId} onChange={(e) => setModelId(e.target.value)} className="rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white">
+            {reviseModels.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.price})
+              </option>
+            ))}
+          </select>
+          {!reviseModels.length && <span className="text-xs text-amber-200">Revising needs a fal key on the Keys page.</span>}
+        </label>
+      )}
+
+      <div className="space-y-2">
+        <label className="flex flex-col gap-1 text-sm text-white/60">
+          {mode === "inpaint" ? "What should be in the painted area?" : "What should change?"}
+          <textarea
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+            rows={3}
+            maxLength={2000}
+            placeholder={mode === "inpaint" ? "A red vintage bicycle leaning on the wall" : "Make it evening with warm street lights, keep everything else the same"}
+            className="w-full resize-y rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-white/40"
+          />
+        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" onClick={apply} disabled={busy || !ready} className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50">
+            {busy ? "Starting…" : `Make this change${price ? ` (≈ ${price})` : ""}`}
+          </button>
+          {mode === "inpaint" && !strokes.length && <span className="text-xs text-white/40">Paint an area first.</span>}
+        </div>
+        {error && (
+          <p role="alert" className="text-sm text-red-400">
+            {error}
+          </p>
+        )}
+      </div>
+
+      <div className="space-y-2">
+        <p className="text-sm text-white/60">Versions made from this image</p>
+        {items.length === 0 ? (
+          <p className="text-sm text-white/40">None yet.</p>
+        ) : (
+          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {items.map((g) => (
+              <GenerationCard key={g.id} g={g} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Draws the strokes as round brush lines. */
+function paint(ctx: CanvasRenderingContext2D, strokes: Stroke[], color: string) {
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const s of strokes) {
+    ctx.lineWidth = s.r * 2;
+    if (s.points.length === 1) {
+      ctx.beginPath();
+      ctx.arc(s.points[0][0], s.points[0][1], s.r, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
+    ctx.beginPath();
+    ctx.moveTo(s.points[0][0], s.points[0][1]);
+    for (const [x, y] of s.points.slice(1)) ctx.lineTo(x, y);
+    ctx.stroke();
+  }
+}

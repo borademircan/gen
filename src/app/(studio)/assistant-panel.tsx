@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { AgentEvent, AgentMessageView, AgentQuoteView, AgentSessionView } from "@/lib/agent";
 import { formatUsd } from "@/lib/pricing";
@@ -137,6 +138,7 @@ function Message({ blocks, role, quotes, onApprove, busy }: {
 }
 
 export function AssistantPanel() {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [session, setSession] = useState<AgentSessionView | null>(null);
@@ -236,6 +238,8 @@ export function AssistantPanel() {
     }
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";
+    // Set while a job is being started, so the page behind the chat shows it once it exists.
+    let startingJob = false;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -253,8 +257,14 @@ export function AssistantPanel() {
           setLive((t) => t + payload.text);
         } else if (event === "tool" && payload.type === "tool") {
           setActivity(ACTIVE_LABELS[payload.name] ?? payload.name);
+          if (payload.name === "run_quote") startingJob = true;
         } else if (event === "message" && payload.type === "message") {
           addMessage(payload.message);
+          // The tool's result has arrived: the job is in the library now.
+          if (startingJob && payload.message.role === "user") {
+            startingJob = false;
+            router.refresh();
+          }
           // A finished text block is now in the saved messages, so the live copy goes.
           if (payload.message.role === "assistant" && (payload.message.content as AnyBlock[]).some((b) => b.type === "text")) setLive("");
         } else if (event === "done" || event === "error") {
@@ -280,7 +290,10 @@ export function AssistantPanel() {
       )}
 
       {open && (
-        <aside className="fixed top-0 right-0 bottom-0 z-30 flex w-full max-w-md flex-col border-l border-white/10 bg-neutral-950 shadow-2xl" aria-label="Assistant">
+        <aside
+          className="fixed top-0 right-0 bottom-0 z-30 flex w-full max-w-md flex-col border-l border-white/10 bg-neutral-950 shadow-2xl md:sticky md:z-auto md:h-screen md:w-[26rem] md:shrink-0 md:shadow-none"
+          aria-label="Assistant"
+        >
           <header className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
             <select
               value={session?.id ?? ""}

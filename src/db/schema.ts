@@ -79,6 +79,8 @@ export type ModelCapabilities = {
   supportsLora?: boolean;
   /** Only usable with a character that has a trained LoRA (hidden otherwise). */
   requiresLora?: boolean;
+  /** Inpainting: redraws only the painted (white) part of one image's mask. Hidden from model pickers. */
+  requiresMask?: boolean;
   /** Training models: allowed step counts. */
   trainingSteps?: number[];
   /** Text-to-speech models: voices on offer. */
