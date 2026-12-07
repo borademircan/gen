@@ -63,10 +63,12 @@ export function AssetPreview({ asset, alt, controls = false, text }: { asset: As
       />
     );
   }
+  // Grid cards use the /media route's smaller copy; the detail page (controls) shows the original.
+  const src = !controls && asset.url.startsWith("/media/") ? `${asset.url}?w=800` : asset.url;
   return (
     // Plain <img>: media is served by our own /media route or R2, not next/image.
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={asset.url} alt={alt} style={shapeOf(asset)} className={`h-auto w-full bg-black object-contain ${size}`} />
+    <img src={src} alt={alt} loading={controls ? undefined : "lazy"} decoding="async" style={shapeOf(asset)} className={`h-auto w-full bg-black object-contain ${size}`} />
   );
 }
 

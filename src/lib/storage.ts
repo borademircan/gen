@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { env } from "@/lib/env";
@@ -72,6 +72,7 @@ export async function deleteObject(key: string): Promise<void> {
     return;
   }
   await rm(localPath(key), { force: true });
+  for (const w of THUMB_WIDTHS) await rm(thumbPath(key, w), { force: true });
 }
 
 /** Reads a stored file with either driver (used by the worker for start images). */
@@ -82,6 +83,49 @@ export async function readObject(key: string): Promise<Buffer> {
     return Buffer.from(await res.Body.transformToByteArray());
   }
   return readFile(localPath(key));
+}
+
+/** Thumbnail widths the /media route makes (?w=…). One size: grid cards at up to 2x pixel density. */
+export const THUMB_WIDTHS = [800] as const;
+const THUMB_SOURCES = new Set(["png", "jpg", "jpeg", "webp"]);
+
+/** Where a thumbnail of a stored file is cached: <root>/.thumbs/<width>/<key>.webp */
+function thumbPath(key: string, width: number): string {
+  return localPath(`.thumbs/${width}/${key}.webp`);
+}
+
+/**
+ * Local driver only: a smaller WebP copy of a stored image for grid cards, made on first request
+ * and kept on disk. Returns null for anything that isn't a raster image (the caller serves the
+ * original), or if the file is missing.
+ */
+export async function thumbLocal(key: string, width: number): Promise<{ file: string; size: number; contentType: string } | null> {
+  const ext = key.split(".").pop()?.toLowerCase() ?? "";
+  if (!THUMB_SOURCES.has(ext)) return null;
+  const original = await statLocal(key);
+  if (!original) return null;
+  const file = thumbPath(key, width);
+  let size: number;
+  try {
+    size = (await stat(file)).size;
+  } catch {
+    // Not made yet.
+    const { default: sharp } = await import("sharp");
+    const data = await sharp(original.file)
+      .rotate() // honour EXIF orientation before it's stripped
+      .resize({ width, withoutEnlargement: true })
+      .webp({ quality: 78 })
+      .toBuffer();
+    await mkdir(path.dirname(file), { recursive: true });
+    // Write then rename so a parallel request never reads a half-written file.
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    await writeFile(tmp, data);
+    await rename(tmp, file);
+    size = data.length;
+  }
+  // Not smaller than the original (already small or well compressed): the caller serves the original.
+  if (size >= original.size) return null;
+  return { file, size, contentType: "image/webp" };
 }
 
 /**

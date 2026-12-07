@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { getCurrentUser } from "@/lib/auth";
 import { env } from "@/lib/env";
-import { statLocal } from "@/lib/storage";
+import { statLocal, THUMB_WIDTHS, thumbLocal } from "@/lib/storage";
 
 /**
  * Parses a single-range "Range: bytes=…" header. Returns the inclusive byte range, "invalid" for a
@@ -35,10 +35,20 @@ export async function GET(req: Request, ctx: RouteContext<"/media/[...key]">) {
   if (env().STORAGE_DRIVER !== "local") return new Response("Not found", { status: 404 });
 
   const { key } = await ctx.params;
-  const found = await statLocal(key.join("/"));
+  const params = new URL(req.url).searchParams;
+  const download = params.get("download") === "1";
+  // ?w=800: a smaller WebP copy for grid cards. Falls back to the original if it can't be made.
+  const width = Number(params.get("w"));
+  let found: Awaited<ReturnType<typeof statLocal>> = null;
+  if (!download && (THUMB_WIDTHS as readonly number[]).includes(width)) {
+    found = await thumbLocal(key.join("/"), width).catch((e) => {
+      console.error("[media] thumbnail failed", key.join("/"), e);
+      return null;
+    });
+  }
+  found ??= await statLocal(key.join("/"));
   if (!found) return new Response("Not found", { status: 404 });
 
-  const download = new URL(req.url).searchParams.get("download") === "1";
   // Name downloads after the generation id, e.g. gen-<uuid>-0.mp4.
   const filename = `gen-${key.slice(-2).join("-")}`.replace(/[^\w.-]/g, "_");
 
