@@ -7,22 +7,24 @@ import { CreateVideo } from "./create-video";
 // ?start=<assetId> preselects a start frame; ?character=<id> preselects a character.
 export default async function VideoPage({ searchParams }: PageProps<"/video">) {
   const { start, character } = await searchParams;
-  const [models, recent, images, startAsset, chars, kf] = await Promise.all([
+  const [models, recent, images, startAsset, chars, kf, tts] = await Promise.all([
     listModels("video"),
     listGenerations({ kind: "video", limit: 24 }),
     listRecentImages(24),
     typeof start === "string" ? getImageAsset(start) : Promise.resolve(null),
     listCharacters(),
     keyframeModel(),
+    listModels("tts"),
   ]);
-  const options: ModelOption[] = models.map((m) => ({
+  const option = (m: (typeof models)[number]): ModelOption => ({
     id: m.id,
     name: m.name,
     description: m.description,
     tier: m.tier,
     pricing: m.pricing,
     capabilities: m.capabilities,
-  }));
+  });
+  const options = models.map(option);
   const characters: CharacterOption[] = chars.map((c) => ({
     id: c.id,
     name: c.name,
@@ -43,6 +45,7 @@ export default async function VideoPage({ searchParams }: PageProps<"/video">) {
       characters={usable}
       initialCharacterId={usable.some((c) => c.id === initialCharacter) ? initialCharacter : null}
       keyframe={kf ? { name: kf.name, pricing: kf.pricing } : null}
+      voiceModels={tts.map(option)}
     />
   );
 }

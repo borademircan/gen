@@ -250,7 +250,47 @@ const videoInput = z.object({
   /** Animation: voice-over and background music switch on and off separately (both follow generateAudio when unset). */
   voiceOver: z.boolean().nullish(),
   music: z.boolean().nullish(),
+  /** Animation: the voice to speak the lines (a text-to-speech model and one of its voices). */
+  voiceModelId: z.string().min(1).nullish(),
+  voice: z.string().min(1).max(200).nullish(),
+  /** Animation: your own recorded voice-over, and your own music, instead of generated ones. */
+  voiceAssetId: z.string().uuid().nullish(),
+  musicAssetId: z.string().uuid().nullish(),
 });
+
+type AnimationSound = { voiceModelId?: string; voice?: string; voiceAssetId?: string; musicAssetId?: string };
+
+/** Animation: checks the chosen voice and any uploaded voice-over or music, and returns what to store. */
+async function animationSound(
+  p: { voiceModelId?: string | null; voice?: string | null; voiceAssetId?: string | null; musicAssetId?: string | null },
+  on: { voiceOver: boolean; music: boolean; duration: number },
+): Promise<AnimationSound> {
+  const out: AnimationSound = {};
+  const audioAsset = async (id: string, what: string) => {
+    const [a] = await db().select().from(assets).where(eq(assets.id, id));
+    if (!a || a.type !== "audio") throw new InputError(`${what} not found`);
+    return a;
+  };
+  if (p.voiceAssetId) {
+    if (!on.voiceOver) throw new InputError("Turn the voice on to use your voice-over");
+    const a = await audioAsset(p.voiceAssetId, "Voice-over track");
+    if (a.durationS && a.durationS > on.duration) throw new InputError(`Your voice-over is ${a.durationS} s, longer than the ${on.duration} s video`);
+    out.voiceAssetId = a.id;
+  } else if (p.voiceModelId || p.voice) {
+    if (!on.voiceOver) throw new InputError("Turn the voice on to pick a voice");
+    if (!p.voiceModelId || !p.voice) throw new InputError("Pick a voice");
+    const voiceModel = await loadModel(p.voiceModelId, "tts");
+    const voices = voiceModel.capabilities.voices ?? [];
+    if (voices.length && !voices.some((v) => v.id === p.voice)) throw new InputError("That voice isn't offered by this model");
+    out.voiceModelId = voiceModel.id;
+    out.voice = p.voice;
+  }
+  if (p.musicAssetId) {
+    if (!on.music) throw new InputError("Turn music on to use your music");
+    out.musicAssetId = (await audioAsset(p.musicAssetId, "Music track")).id;
+  }
+  return out;
+}
 
 export async function createVideoGeneration(
   user: User,
@@ -325,8 +365,16 @@ export async function createVideoGeneration(
   if (generateAudio && !caps.supportsAudio) throw new InputError("This model can't generate audio");
   if (voiceScript && !caps.supportsVoiceScript) throw new InputError(`${model.name} doesn't take a voice-over script`);
   if (voiceScript && !voiceOver) throw new InputError("Turn the voice on to use a voice-over script");
+  const sound = split ? await animationSound(parsed.data, { voiceOver, music, duration }) : {};
 
-  const estCostMicros = estimateVideoMicros(model.pricing, caps, { resolution, ratio, duration, audio: split ? voiceOver : generateAudio, music });
+  const estCostMicros = estimateVideoMicros(model.pricing, caps, {
+    resolution,
+    ratio,
+    duration,
+    // Your own recordings cost nothing to make.
+    audio: split ? voiceOver && !sound.voiceAssetId : generateAudio,
+    music: music && !sound.musicAssetId,
+  });
 
   if (seedanceAssets) {
     const gen = await reserveAndCreateGeneration({
@@ -361,7 +409,7 @@ export async function createVideoGeneration(
       generateAudio,
       startAssetId: startAssetId ?? null,
       ...(voiceScript ? { voiceScript } : {}),
-      ...(split ? { voiceOver, music } : {}),
+      ...(split ? { voiceOver, music, ...sound } : {}),
       // Shown on the library page as "first frame from"; the wait itself is a generation_waits row.
       ...(startFrom ? { keyframeGenerationId: startFrom.sourceGenerationId } : {}),
       ...opts.meta,

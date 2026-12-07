@@ -3,13 +3,14 @@ import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { Model } from "@/db/schema";
 import { audioDurationSeconds } from "@/lib/audio";
 import { runClaude } from "@/lib/claude-cli";
 import { MICROS } from "@/lib/pricing";
 import { refreshSecrets, secret } from "@/lib/secrets";
+import { readObject } from "@/lib/storage";
 
 // Soundtrack for animations: Claude writes the narration and a music brief, ElevenLabs speaks the
 // narration one line at a time (so each line's start and end are known exactly) and composes an
@@ -101,9 +102,17 @@ async function makeMusic(brief: string, seconds: number): Promise<{ audio: Buffe
   }
 }
 
-/** The text-to-speech model and voice to use: ElevenLabs direct (your own voices), else ElevenLabs through fal. */
-async function narrator(): Promise<{ model: Model; voice: string }> {
+/**
+ * The text-to-speech model and voice to use: the one picked, else ElevenLabs direct (your own
+ * voices) with "George", else ElevenLabs through fal.
+ */
+async function narrator(picked?: { voiceModelId?: string; voice?: string }): Promise<{ model: Model; voice: string }> {
   await refreshSecrets(true);
+  if (picked?.voiceModelId && picked.voice) {
+    const [m] = await db().select().from(schema.models).where(eq(schema.models.id, picked.voiceModelId));
+    if (!m || !m.enabled || m.kind !== "tts") throw new Error("The voice you picked is no longer available. Pick another one.");
+    return { model: m, voice: picked.voice };
+  }
   const { getProvider } = await import("@/lib/providers");
   const rows = await db().select().from(schema.models).where(inArray(schema.models.id, ["eleven-v4", "elevenlabs-turbo"]));
   const direct = rows.find((m) => m.id === "eleven-v4" && m.enabled);
@@ -167,18 +176,40 @@ export type Music = { audio: Buffer; contentType: string };
  * Returns the lines (empty without a voice), the music (null when off, or if it couldn't be made
  * alongside a voice) and what both cost.
  */
-export async function makeVoiceOver(
-  brief: string,
-  seconds: number,
-  script: string | null | undefined,
-  parts: SoundParts,
-): Promise<{ lines: VoiceLine[]; music: Music | null; costMicros: number }> {
-  const { lines: texts, music: musicBrief } = await writeNarration(brief, seconds, script, parts);
-  const musicJob = parts.music ? makeMusic(musicBrief, seconds) : Promise.resolve(null);
+export type SoundOptions = {
+  script?: string | null;
+  parts: SoundParts;
+  voiceModelId?: string;
+  voice?: string;
+  /** Your own recordings, used as they are instead of generated speech or music. */
+  voiceAssetId?: string;
+  musicAssetId?: string;
+};
+
+async function storedAudio(id: string): Promise<{ audio: Buffer; contentType: string; durationS: number | null }> {
+  const [a] = await db().select().from(schema.assets).where(eq(schema.assets.id, id));
+  if (!a || a.type !== "audio") throw new Error("An uploaded sound track is missing. Upload it again.");
+  return { audio: await readObject(a.storageKey), contentType: a.contentType, durationS: a.durationS };
+}
+
+export async function makeVoiceOver(brief: string, seconds: number, o: SoundOptions): Promise<{ lines: VoiceLine[]; music: Music | null; costMicros: number }> {
+  const ownVoice = o.parts.voice && o.voiceAssetId ? await storedAudio(o.voiceAssetId) : null;
+  const ownMusic = o.parts.music && o.musicAssetId ? await storedAudio(o.musicAssetId) : null;
+  // Claude writes only what isn't supplied: no lines over a recorded voice-over, no music brief for your own music.
+  const { lines: texts, music: musicBrief } = await writeNarration(brief, seconds, ownVoice ? o.script || "(recorded voice-over)" : o.script, {
+    voice: o.parts.voice,
+    music: o.parts.music && !ownMusic,
+  });
+  const musicJob = ownMusic ? Promise.resolve({ ...ownMusic, costMicros: 0 }) : o.parts.music ? makeMusic(musicBrief, seconds) : Promise.resolve(null);
   const lines: VoiceLine[] = [];
   let costMicros = 0;
   let t = LEAD_IN;
-  const speaker = texts.length ? await narrator() : null;
+  if (ownVoice) {
+    const len = ownVoice.durationS ?? audioDurationSeconds(ownVoice.audio, ownVoice.contentType) ?? (await probeSeconds(ownVoice.audio));
+    // One line for the whole recording; your script, if any, tells the animation what it says.
+    lines.push({ text: o.script?.split("\n").map((l) => l.trim()).filter(Boolean).join(" ") ?? "", start: t, end: Math.min(seconds, t + len), audio: ownVoice.audio, contentType: ownVoice.contentType });
+  }
+  const speaker = !ownVoice && texts.length ? await narrator(o) : null;
   for (const text of texts) {
     if (!speaker) break;
     const { model, voice } = speaker;
@@ -198,14 +229,17 @@ export async function makeVoiceOver(
 export function voiceOverBrief(lines: VoiceLine[]): string {
   return [
     "This video has a voice-over. Each line and exactly when it is spoken:",
-    ...lines.map((l) => `${l.start.toFixed(2)}–${l.end.toFixed(2)} s: “${l.text}”`),
+    ...lines.map((l) => `${l.start.toFixed(2)}–${l.end.toFixed(2)} s: ${l.text ? `“${l.text}”` : "(a recorded voice-over; its words aren't known)"}`),
     "Pace the scenes to these times, so what is on screen matches what is being said at that moment.",
   ].join("\n");
 }
 
 const ext = (contentType: string) => (contentType.includes("wav") ? "wav" : "mp3");
 
-/** The video with the voice lines mixed in at their times and the music under them, cut to the video's length. */
+/**
+ * The video with the voice lines mixed in at their times and the music under them, cut to the
+ * video's length. Music shorter than the video loops.
+ */
 export async function mixVoiceOver(video: Buffer, lines: VoiceLine[], music: Music | null, seconds: number): Promise<Buffer> {
   const dir = await mkdtemp(path.join(tmpdir(), "gen-mix-"));
   try {
@@ -223,7 +257,7 @@ export async function mixVoiceOver(video: Buffer, lines: VoiceLine[], music: Mus
     if (music) {
       const f = path.join(dir, `music.${ext(music.contentType)}`);
       await writeFile(f, music.audio);
-      inputs.push("-i", f);
+      inputs.push("-stream_loop", "-1", "-i", f);
       const fade = Math.max(0, seconds - 1.5).toFixed(2);
       filters.push(`[${lines.length + 1}:a]volume=${lines.length ? MUSIC_VOLUME : MUSIC_ALONE_VOLUME},afade=t=out:st=${fade}:d=1.5[m]`);
       parts.push("[m]");

@@ -19,6 +19,8 @@ function system(width: number, height: number, seconds: number) {
     `The page is exactly ${width}x${height} px: body margin 0, overflow hidden. The video is ${seconds} seconds long; after the last motion, hold the final frame.`,
     "Animate ONLY with CSS @keyframes and transitions, element.animate(), requestAnimationFrame, setTimeout/setInterval, performance.now() or Date.now(). Everything must follow the time since page load, so the same moment always looks the same.",
     "No <video>, <audio>, <iframe>, web workers, Math.random() without a fixed seed, or anything loaded from a URL: no external fonts, images, scripts or stylesheets (the page has no network). Inline SVG and CSS gradients are fine. Use system fonts.",
+    // The server draws without a graphics card: one blur(90px) layer took a frame from 0.1 s to 2.3 s.
+    "It is rendered in software, without a graphics card, so never use CSS filter: blur(), backdrop-filter, SVG blur filters (feGaussianBlur) or box-shadow/text-shadow with a blur over 20px. Make glows, haze and soft light with radial-gradient() backgrounds that fade to transparent instead.",
     "Make it look professionally designed: clear hierarchy, good typography, considered colour, smooth easing, and pacing that fills the whole length.",
     "Reply with the HTML only, starting with <!doctype html>. No explanation and no code fence.",
   ].join("\n");
@@ -40,7 +42,14 @@ async function make(i: VideoInputs): Promise<Made> {
   // With sound on, the voice-over and music are made first, so the animation can be timed to what is said.
   // Jobs from before the two switches only have generateAudio, which meant both.
   const parts = { voice: i.voiceOver ?? i.generateAudio, music: i.music ?? i.generateAudio };
-  const vo = i.generateAudio && (parts.voice || parts.music) ? await makeVoiceOver(i.prompt, i.duration, i.voiceScript, parts) : null;
+  const vo = i.generateAudio && (parts.voice || parts.music) ? await makeVoiceOver(i.prompt, i.duration, {
+          script: i.voiceScript,
+          parts,
+          voiceModelId: i.voiceModelId,
+          voice: i.voice,
+          voiceAssetId: i.voiceAssetId,
+          musicAssetId: i.musicAssetId,
+        }) : null;
   const systemPrompt = [system(width, height, i.duration), vo?.lines.length ? voiceOverBrief(vo.lines) : ""].filter(Boolean).join("\n\n");
   const { text } = await runClaude({ prompt: i.prompt, systemPrompt, maxTurns: 1, effort: "medium" });
   const html = extractHtml(text);

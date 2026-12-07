@@ -6,6 +6,7 @@ import type { AssetView, GenerationView } from "@/lib/generations";
 import { estimateImageMicros, estimateVideoMicros, formatUsd } from "@/lib/pricing";
 import type { CharacterOption, ModelOption } from "../create-image";
 import { GenerationCard } from "../generation-card";
+import { AnimationSound, animationSoundIncomplete, animationSoundRequest, initialAnimationSound } from "./animation-sound";
 import { postGeneration, useGenerationStreams } from "../use-generation-streams";
 
 const field = "rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white";
@@ -55,8 +56,11 @@ export function CreateVideo({
   characters,
   initialCharacterId,
   keyframe,
+  voiceModels,
 }: {
   models: ModelOption[];
+  /** Text-to-speech models, for Animation's voice-over. */
+  voiceModels: ModelOption[];
   initial: GenerationView[];
   libraryImages: AssetView[];
   initialStart: AssetView | null;
@@ -80,7 +84,7 @@ export function CreateVideo({
   const [ratio, setRatio] = useState<string | null>(() => snap(model).ratio);
   const [duration, setDuration] = useState(() => snap(model).duration);
   const [audio, setAudio] = useState(true);
-  const [voiceScript, setVoiceScript] = useState("");
+  const [sound, setSound] = useState(() => initialAnimationSound(voiceModels));
   const [music, setMusic] = useState(true);
   const [start, setStart] = useState<AssetView | null>(initialStart);
   const [picking, setPicking] = useState(false);
@@ -118,12 +122,17 @@ export function CreateVideo({
   const voiceOn = Boolean(caps.supportsAudio && audio);
   const musicOn = split && music;
   const effectiveAudio = voiceOn || musicOn;
-  const showScript = split && voiceOn;
   let videoEstimate = 0;
   try {
     if (model) {
       const estRatio = characterId && !assetRefs && caps.startImageForcesRatio ? null : effectiveRatio;
-      videoEstimate = estimateVideoMicros(model.pricing, caps, { resolution, ratio: estRatio, duration, audio: split ? voiceOn : effectiveAudio, music: musicOn });
+      videoEstimate = estimateVideoMicros(model.pricing, caps, {
+        resolution,
+        ratio: estRatio,
+        duration,
+        audio: split ? voiceOn && sound.voiceSource === "generate" : effectiveAudio,
+        music: musicOn && sound.musicSource === "generate",
+      });
     }
   } catch {
     videoEstimate = 0; // settings not ready yet (just switched model)
@@ -166,8 +175,7 @@ export function CreateVideo({
       generateAudio: effectiveAudio,
       startAssetId: useStart ? start!.id : null,
       characterId,
-      voiceScript: showScript && voiceScript.trim() ? voiceScript : null,
-      ...(split ? { voiceOver: voiceOn, music: musicOn } : {}),
+      ...(split ? { voiceOver: voiceOn, music: musicOn, ...animationSoundRequest(sound, voiceOn, musicOn) } : {}),
     });
     setSubmitting(false);
     if (res.ok) add(res.generation);
@@ -349,23 +357,13 @@ export function CreateVideo({
             <span className="text-sm text-white/60" title="Based on the provider's published price">
               ≈ {formatUsd(estimate)}
             </span>
-            <button disabled={submitting || !prompt.trim() || !model} className="rounded-lg bg-white px-4 py-2 font-medium text-black disabled:opacity-50">
+            <button disabled={submitting || !prompt.trim() || !model || (split && animationSoundIncomplete(sound, voiceOn, musicOn))} className="rounded-lg bg-white px-4 py-2 font-medium text-black disabled:opacity-50">
               {submitting ? "Starting…" : "Generate"}
             </button>
           </div>
         </div>
-        {showScript && (
-          <label className="flex flex-col gap-1 text-xs text-white/60">
-            Voice-over script (optional): one spoken line per line. Leave empty and Claude writes it.
-            <textarea
-              value={voiceScript}
-              onChange={(e) => setVoiceScript(e.target.value)}
-              rows={3}
-              maxLength={3000}
-              placeholder={"The street is still waking up.\nThen, the smell of coffee.\nDawn Roast. Fresh every morning."}
-              className="w-full resize-y rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-white/40"
-            />
-          </label>
+        {split && (
+          <AnimationSound voiceModels={voiceModels} voiceOn={voiceOn} musicOn={musicOn} value={sound} onChange={setSound} duration={duration} />
         )}
         {model?.description && <p className="text-xs text-white/50">{model.description}</p>}
         {error && (

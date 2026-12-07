@@ -97,6 +97,11 @@ export type VideoInputs = {
   /** Animation: which parts of the sound are on (both when unset). */
   voiceOver?: boolean;
   music?: boolean;
+  /** Animation: the chosen voice (default: ElevenLabs "George"), and uploaded tracks used instead of generated ones. */
+  voiceModelId?: string;
+  voice?: string;
+  voiceAssetId?: string;
+  musicAssetId?: string;
 };
 
 export type ProviderOutput = {
