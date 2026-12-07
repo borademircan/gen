@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { env } from "@/lib/env";
@@ -84,12 +84,17 @@ export async function readObject(key: string): Promise<Buffer> {
   return readFile(localPath(key));
 }
 
-/** Local driver only: read a stored file for the /media route. Returns null if missing or invalid. */
-export async function readLocal(key: string): Promise<{ data: Buffer; contentType: string } | null> {
+/**
+ * Local driver only: finds a stored file for the /media route, which streams it from disk.
+ * Returns null if missing or invalid.
+ */
+export async function statLocal(key: string): Promise<{ file: string; size: number; contentType: string } | null> {
   try {
-    const data = await readFile(localPath(key));
+    const file = localPath(key);
+    const info = await stat(file);
+    if (!info.isFile()) return null;
     const ext = key.split(".").pop()?.toLowerCase() ?? "";
-    return { data, contentType: EXT_TYPES[ext] ?? "application/octet-stream" };
+    return { file, size: info.size, contentType: EXT_TYPES[ext] ?? "application/octet-stream" };
   } catch {
     return null;
   }

@@ -1,28 +1,72 @@
+import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
 import { getCurrentUser } from "@/lib/auth";
 import { env } from "@/lib/env";
-import { readLocal } from "@/lib/storage";
+import { statLocal } from "@/lib/storage";
+
+/**
+ * Parses a single-range "Range: bytes=…" header. Returns the inclusive byte range, "invalid" for a
+ * range that can't be served (416), or null to send the whole file (no header, or several ranges).
+ */
+function parseRange(header: string | null, size: number): { start: number; end: number } | "invalid" | null {
+  const m = header?.match(/^bytes=(\d*)-(\d*)$/);
+  if (!m) return null;
+  const [, from, to] = m;
+  if (!from && !to) return "invalid";
+  let start: number;
+  let end: number;
+  if (!from) {
+    // "bytes=-500": the last 500 bytes.
+    start = Math.max(0, size - Number(to));
+    end = size - 1;
+  } else {
+    start = Number(from);
+    end = to ? Math.min(Number(to), size - 1) : size - 1;
+  }
+  if (start >= size || start > end) return "invalid";
+  return { start, end };
+}
 
 // Serves files for STORAGE_DRIVER=local. Signed-in only. ?download=1 saves instead of showing.
+// Streams from disk and answers byte ranges, so a video thumbnail (preload="metadata") fetches only
+// the start of the file, and playback can begin and seek without downloading all of it.
 export async function GET(req: Request, ctx: RouteContext<"/media/[...key]">) {
   if (!(await getCurrentUser())) return new Response("Not signed in", { status: 401 });
   if (env().STORAGE_DRIVER !== "local") return new Response("Not found", { status: 404 });
 
   const { key } = await ctx.params;
-  const file = await readLocal(key.join("/"));
-  if (!file) return new Response("Not found", { status: 404 });
+  const found = await statLocal(key.join("/"));
+  if (!found) return new Response("Not found", { status: 404 });
 
   const download = new URL(req.url).searchParams.get("download") === "1";
   // Name downloads after the generation id, e.g. gen-<uuid>-0.mp4.
   const filename = `gen-${key.slice(-2).join("-")}`.replace(/[^\w.-]/g, "_");
 
-  return new Response(new Uint8Array(file.data), {
+  const headers: Record<string, string> = {
+    ...(download ? { "Content-Disposition": `attachment; filename="${filename}"` } : {}),
+    "Content-Type": found.contentType,
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "private, max-age=31536000, immutable",
+    // Stored files are never allowed to run script (matters for SVG).
+    "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
+    "X-Content-Type-Options": "nosniff",
+  };
+
+  if (found.size === 0) return new Response(null, { status: 200, headers: { ...headers, "Content-Length": "0" } });
+
+  const range = parseRange(req.headers.get("range"), found.size);
+  if (range === "invalid") {
+    return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${found.size}` } });
+  }
+  const { start, end } = range ?? { start: 0, end: found.size - 1 };
+
+  const body = Readable.toWeb(createReadStream(found.file, { start, end })) as ReadableStream<Uint8Array>;
+  return new Response(body, {
+    status: range ? 206 : 200,
     headers: {
-      ...(download ? { "Content-Disposition": `attachment; filename="${filename}"` } : {}),
-      "Content-Type": file.contentType,
-      "Cache-Control": "private, max-age=31536000, immutable",
-      // Stored files are never allowed to run script (matters for SVG).
-      "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
-      "X-Content-Type-Options": "nosniff",
+      ...headers,
+      "Content-Length": String(end - start + 1),
+      ...(range ? { "Content-Range": `bytes ${start}-${end}/${found.size}` } : {}),
     },
   });
 }
