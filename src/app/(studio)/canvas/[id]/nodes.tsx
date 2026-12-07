@@ -338,7 +338,7 @@ export function FieldNode({ id, data }: P) {
             <input value={String(data.value ?? "")} onChange={(e) => update(id, { value: e.target.value })} maxLength={max} className={field} />
           )}
         </label>
-        <p className="text-[10px] leading-snug text-white/40">Connect the yellow dot on the right to a Prompt or Script. It adds a line “Label: your text”.</p>
+        <p className="text-[10px] leading-snug text-white/40">Connect the yellow dot on the right to a Prompt or Script. A prompt gets “Label: your text”; a script gets just the text.</p>
       </Shell>
     );
   }
@@ -386,7 +386,7 @@ export function FieldNode({ id, data }: P) {
           )}
           {offered.length > 0 ? startsWith : <p className="text-[10px] text-amber-300/80">{fieldType === "slider" ? "Max must be at least min, and step above 0." : "Add at least one option."}</p>}
           {fieldType === "slider" && offered.length === 100 && <p className="text-[10px] text-white/40">The slider stops at 100 notches.</p>}
-          <p className="text-[10px] leading-snug text-white/40">Connect the yellow dot on the right to a Prompt or Script. It adds a line “Label: your pick”.</p>
+          <p className="text-[10px] leading-snug text-white/40">Connect the yellow dot on the right to a Prompt or Script. A prompt gets “Label: your pick”; a script gets just the pick.</p>
         </>
       ) : choices.length === 0 ? (
         <p className="text-[10px] leading-snug text-white/40">

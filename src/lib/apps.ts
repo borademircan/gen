@@ -6,7 +6,7 @@ import type { Model, User } from "@/db/schema";
 import { getCharacter } from "@/lib/characters";
 import { estimateTalkMicros, InputError, listGenerations, listModels } from "@/lib/generations";
 import { runGraph, validateGraph } from "@/lib/graph";
-import { applyFields, fieldPutsOutText, fieldText, fieldTypeOf, hasCustomValues, isTextField, settingOf, type NodeType } from "@/lib/graph-ports";
+import { applyFields, fieldPutsOutText, fieldTypeOf, hasCustomValues, isTextField, settingOf, type NodeType } from "@/lib/graph-ports";
 import { estimateImageMicros, estimateVideoMicros, type ImageSize } from "@/lib/pricing";
 
 // One-click apps (Phase 6, milestone 3): an app is a board graph plus the inputs a person fills in.
@@ -236,8 +236,10 @@ function fill(template: string, recipe: Recipe, values: Record<string, string>) 
       if (def?.type === "choice") return def.options.find((o) => o.value === v)?.value ?? "";
       return v;
     })
-    .replace(/\s+/g, " ")
-    .replace(/\s+([.,])/g, "$1")
+    // Tidy the gaps an empty value leaves, but keep line breaks (a script's pauses).
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/ +([.,])/g, "$1")
     .trim();
 }
 
@@ -267,11 +269,11 @@ async function appGraph(recipe: Recipe, values: Record<string, string>) {
   const nodes: { id: string; type: string; data: Record<string, unknown> }[] = [];
   for (const n of applyFields(filled, recipe.graph.edges)) {
     if (n.type === "field") {
-      // A text field's answer feeds prompts, so it runs as a Text node; a choice is already in its settings.
+      // A text field's answer feeds prompts and scripts; a choice is already in its settings.
       if (fieldPutsOutText(n.data)) {
-        // Goes into the prompt as "Label: value", with the label the app shows.
+        // Runs as a field with the label the app shows: prompts get "Label: value", scripts the value.
         const label = recipe.inputs.find((i) => i.id === n.data.input)?.label ?? n.data.label;
-        nodes.push({ id: n.id, type: "text", data: { text: fieldText({ ...n.data, label }) } });
+        nodes.push({ id: n.id, type: "field", data: { ...n.data, label } });
       }
       continue;
     }

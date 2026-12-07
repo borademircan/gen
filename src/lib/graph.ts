@@ -180,7 +180,7 @@ function withFields(raw: unknown): unknown {
 
 /** A value flowing along an edge: known now, or the output of a job still to finish. */
 type Value =
-  | { kind: "text"; text: string }
+  | { kind: "text"; text: string; /** a Form field's label: prompts get "Label: text", scripts just the text */ label?: string }
   | { kind: "character"; characterId: string }
   | { kind: "asset"; assetId: string }
   | { kind: "lora"; lora: ExtraLora }
@@ -232,14 +232,14 @@ export async function runGraph(
     const upstream = hashes.get(e.source);
     if (upstream) return `node:${upstream}:${outputIndex(e.sourceHandle)}`;
     if (v.kind === "lora") return `lora:${v.lora.url}:${v.lora.scale}:${v.lora.triggerWords ?? ""}`;
-    return v.kind === "asset" ? `asset:${v.assetId}` : v.kind === "text" ? `text:${v.text}` : v.kind === "character" ? `char:${v.characterId}` : `job:${v.generationId}`;
+    return v.kind === "asset" ? `asset:${v.assetId}` : v.kind === "text" ? `text:${v.label ?? ""}:${v.text}` : v.kind === "character" ? `char:${v.characterId}` : `job:${v.generationId}`;
   };
 
   try {
     for (const node of order) {
       if (node.type === "field") {
-        // Text fields and custom-value choices feed prompts as "Label: value"; a setting choice is already in the settings it fills.
-        if (fieldPutsOutText(node.data)) out.set(node.id, [{ kind: "text", text: fieldText(node.data) }]);
+        // Text fields and custom-value choices add "Label: value" to prompts (just the value to a spoken script); a setting choice is already in the settings it fills.
+        if (fieldPutsOutText(node.data)) out.set(node.id, [{ kind: "text", text: String(node.data.value ?? ""), label: String(node.data.label ?? "").trim() || undefined }]);
         continue;
       }
       if (node.type === "text") {
@@ -297,7 +297,8 @@ export async function runGraph(
       }
 
       const meta = { ...opts.meta, graphRunId: runId, graphNodeId: node.id, graphHash: hash };
-      const texts = (port: string) => inputs[port]?.map(({ value }) => (value.kind === "text" ? value.text : "")) ?? [];
+      // A Form field adds "Label: value" to a prompt; a spoken script gets only the value, so the label isn't read aloud.
+      const texts = (port: string) => inputs[port]?.map(({ value }) => (value.kind !== "text" ? "" : port === "script" ? value.text : fieldText({ label: value.label, value: value.text }))) ?? [];
       // Text a Read image node is still to write: the job waits for it, then adds it to the prompt.
       const pendingTexts = (port: string): PendingOutput[] =>
         (inputs[port] ?? [])
