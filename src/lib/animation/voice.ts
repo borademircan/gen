@@ -75,7 +75,7 @@ async function writeNarration(brief: string, seconds: number, script: string | n
 }
 
 /** Instrumental music the length of the video (ElevenLabs Music through fal), or null when it can't be made. */
-async function makeMusic(brief: string, seconds: number): Promise<{ audio: Buffer; contentType: string; costMicros: number } | null> {
+export async function makeMusic(brief: string, seconds: number): Promise<{ audio: Buffer; contentType: string; costMicros: number } | null> {
   const key = secret("FAL_KEY");
   if (!key) return null;
   try {

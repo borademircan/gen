@@ -33,14 +33,16 @@ const SIZES: Record<(typeof RESOLUTIONS)[number], Record<(typeof RATIOS)[number]
   "1080p": { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080] },
 };
 
+/** Loudness: 1 is as recorded, 0 silent, up to 2 (twice as loud). */
+const level = z.number().min(0).max(2);
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Colors are #rrggbb");
 const length = z.number().min(MIN_SCENE_S).max(MAX_SCENE_S);
 /** `prompt`: the storyboard's note for the shot (what happens in it), used when it's animated. */
 const base = { id: z.string().min(1).max(64), name: z.string().max(80), d: length, prompt: z.string().max(2000).optional() };
 
 export const sceneSchema = z.discriminatedUnion("type", [
-  /** A library video, from `inS` seconds in. If it's shorter than the scene, its last frame holds. */
-  z.object({ ...base, type: z.literal("video"), assetId: z.string().uuid(), inS: z.number().min(0).max(3600) }),
+  /** A library video, from `inS` seconds in. If it's shorter than the scene, its last frame holds. `volume`: its own sound. */
+  z.object({ ...base, type: z.literal("video"), assetId: z.string().uuid(), inS: z.number().min(0).max(3600), volume: level.optional() }),
   z.object({ ...base, type: z.literal("image"), assetId: z.string().uuid() }),
   z.object({ ...base, type: z.literal("color"), color: hex }),
   z.object({ ...base, type: z.literal("text"), color: hex, textColor: hex, text: z.string().max(200) }),
@@ -49,6 +51,47 @@ export const sceneSchema = z.discriminatedUnion("type", [
   z.object({ ...base, type: z.literal("gen"), generationId: z.string().uuid(), startAssetId: z.string().uuid().optional() }),
 ]);
 export type Scene = z.infer<typeof sceneSchema>;
+
+export const MAX_SOUNDS = 50;
+export const SOUND_KINDS = ["voice", "music"] as const;
+
+/**
+ * A sound under the scenes: a voice-over or music placed at `start` seconds into the video, playing
+ * `d` seconds of its audio from `inS`. A generated voice has only `generationId` until it's made.
+ */
+export const soundSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    kind: z.enum(SOUND_KINDS),
+    name: z.string().max(80),
+    assetId: z.string().uuid().optional(),
+    generationId: z.string().uuid().optional(),
+    start: z.number().min(0).max(3600),
+    inS: z.number().min(0).max(3600),
+    d: z.number().min(0.1).max(3600),
+    volume: level,
+    fadeIn: z.number().min(0).max(10),
+    fadeOut: z.number().min(0).max(10),
+  })
+  .refine((s) => s.assetId || s.generationId, "A sound needs its audio");
+export type Sound = z.infer<typeof soundSchema>;
+
+export const MAX_OVERLAYS = 20;
+
+/**
+ * An overlay over the picture: an animated HTML page with a see-through background (titles, lower
+ * thirds, captions, callouts) that Claude writes from `prompt`. It plays from `start` for `d`
+ * seconds, its own clock starting at 0 there, and is drawn over whatever scenes show then.
+ */
+export const overlaySchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().max(80),
+  prompt: z.string().max(2000),
+  html: z.string().min(1).max(150_000),
+  start: z.number().min(0).max(3600),
+  d: z.number().min(0.5).max(MAX_SCENE_S),
+});
+export type Overlay = z.infer<typeof overlaySchema>;
 
 export const transitionSchema = z.object({ name: z.enum(TRANSITION_NAMES), d: z.number().min(0).max(2) });
 export type Transition = z.infer<typeof transitionSchema>;
@@ -59,11 +102,15 @@ export const timelineSchema = z
     resolution: z.enum(RESOLUTIONS),
     scenes: z.array(sceneSchema).max(MAX_SCENES, `A video can have at most ${MAX_SCENES} scenes`),
     transitions: z.array(transitionSchema),
+    sounds: z.array(soundSchema).max(MAX_SOUNDS, `A video can have at most ${MAX_SOUNDS} sounds`).default([]),
+    overlays: z.array(overlaySchema).max(MAX_OVERLAYS, `A video can have at most ${MAX_OVERLAYS} overlays`).default([]),
+    /** A level for each lane, on top of each item's own: the clips' sound, voice-overs, music. */
+    mix: z.object({ video: level, voice: level, music: level }).default({ video: 1, voice: 1, music: 1 }),
   })
   .refine((t) => t.transitions.length === Math.max(0, t.scenes.length - 1), "There must be one transition between each pair of scenes");
 export type Timeline = z.infer<typeof timelineSchema>;
 
-export const emptyTimeline = (): Timeline => ({ ratio: "16:9", resolution: "1080p", scenes: [], transitions: [] });
+export const emptyTimeline = (): Timeline => ({ ratio: "16:9", resolution: "1080p", scenes: [], transitions: [], sounds: [], overlays: [], mix: { video: 1, voice: 1, music: 1 } });
 
 export function outputSize(t: Pick<Timeline, "ratio" | "resolution">): [number, number] {
   return SIZES[t.resolution][t.ratio];
@@ -127,4 +174,17 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 export function titleCardHtml(s: { color: string; textColor: string; text: string }, width: number, height: number): string {
   const font = TITLE_FONT.replace("{size}", `${Math.round(height * TITLE_SIZE)}px`);
   return `<!doctype html><html><body style="margin:0;width:${width}px;height:${height}px;background:${s.color};display:flex;align-items:center;justify-content:center;overflow:hidden"><div style="color:${s.textColor};font:${font};line-height:1.15;text-align:center;padding:0 8%;white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(s.text)}</div></body></html>`;
+}
+
+/**
+ * An overlay page made ready to show: no network (a content policy), and a see-through page
+ * background, so only what it draws covers the video. `head` goes first in the head (before the
+ * page's own scripts), `body` at the end of the body.
+ */
+export function overlayDoc(html: string, add: { head?: string; body?: string } = {}): string {
+  const head = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:"><style>html,body{background:transparent!important}</style>${add.head ?? ""}`;
+  const withHead = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + head) : head + html;
+  const body = add.body ?? "";
+  if (!body) return withHead;
+  return /<\/body>/i.test(withHead) ? withHead.replace(/<\/body>/i, () => body + "</body>") : withHead + body;
 }

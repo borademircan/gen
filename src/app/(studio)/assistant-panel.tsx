@@ -7,6 +7,14 @@ import type { AgentEvent, AgentMessageView, AgentQuoteView, AgentSessionView } f
 import { formatUsd } from "@/lib/pricing";
 import { ChatMarkdown } from "./chat-markdown";
 import { ConfirmDeleteButton } from "./confirm-delete-button";
+import { STUDIO_CHANGED } from "./studio/studio-events";
+
+const WIDTH_KEY = "assistant-width";
+const DEFAULT_WIDTH = 416;
+const MIN_WIDTH = 320;
+const MAX_WIDTH = 960;
+// Never so wide that the page beside it gets squeezed out.
+const clampWidth = (w: number) => Math.round(Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, typeof window === "undefined" ? w : window.innerWidth - 640, w)));
 
 type SessionItem = { id: string; title: string; updatedAt: string };
 type AnyBlock = { type: string; text?: string; name?: string; input?: unknown; content?: unknown; is_error?: boolean; tool_use_id?: string };
@@ -48,7 +56,24 @@ const ACTIVE_LABELS: Record<string, string> = {
   get_board: "Reading the board",
   create_board: "Building a board",
   run_quote: "Starting the job",
+  list_studio_projects: "Looking up Studio projects",
+  get_studio_project: "Reading the Studio project",
+  search_stock: "Searching stock on Pexels",
+  add_stock_to_studio: "Adding it to the project",
+  create_studio_project: "Creating a Studio project",
+  add_studio_scene: "Adding a scene",
+  update_studio_scene: "Changing a scene",
+  list_library_audio: "Looking up audio",
+  add_studio_sound: "Adding a sound",
+  add_studio_overlay: "Writing an overlay",
+  change_studio_overlay: "Changing an overlay",
+  quote_studio_clip: "Pricing a scene clip",
+  quote_studio_voice: "Pricing a voice-over line",
+  quote_studio_music: "Pricing the music",
+  render_studio_project: "Starting the render",
 };
+/** Tools that change a Studio project; the open editor reloads it after the turn. */
+const STUDIO_EDITS = new Set(["add_stock_to_studio", "add_studio_scene", "update_studio_scene", "add_studio_sound", "add_studio_overlay", "change_studio_overlay", "run_quote", "render_studio_project"]);
 
 function resultText(b: AnyBlock): string {
   if (typeof b.content === "string") return b.content;
@@ -140,6 +165,34 @@ function Message({ blocks, role, quotes, onApprove, busy }: {
 export function AssistantPanel() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  // Width of the panel on wide screens: drag its left edge (or use the arrow keys on it); remembered.
+  const [width, setWidth] = useState(DEFAULT_WIDTH);
+  useEffect(() => {
+    const saved = Number(window.localStorage.getItem(WIDTH_KEY));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- read once after mount, so the server render matches
+    if (saved) setWidth(clampWidth(saved));
+  }, []);
+  function resizeTo(w: number) {
+    const v = clampWidth(w);
+    setWidth(v);
+    window.localStorage.setItem(WIDTH_KEY, String(v));
+  }
+  function startResize(e: React.PointerEvent<HTMLDivElement>) {
+    e.preventDefault();
+    const x0 = e.clientX;
+    const w0 = width;
+    const mv = (ev: PointerEvent) => resizeTo(w0 + (x0 - ev.clientX));
+    const up = () => {
+      window.removeEventListener("pointermove", mv);
+      window.removeEventListener("pointerup", up);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", mv);
+    window.addEventListener("pointerup", up);
+  }
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [session, setSession] = useState<AgentSessionView | null>(null);
   const [text, setText] = useState("");
@@ -229,7 +282,7 @@ export function AssistantPanel() {
     const res = await fetch(`/api/agent/sessions/${id}/messages`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: message }),
+      body: JSON.stringify({ text: message, page: window.location.pathname }),
     });
     if (!res.ok || !res.body) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -240,6 +293,7 @@ export function AssistantPanel() {
     let buffer = "";
     // Set while a job is being started, so the page behind the chat shows it once it exists.
     let startingJob = false;
+    let editedStudio = false;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -258,6 +312,7 @@ export function AssistantPanel() {
         } else if (event === "tool" && payload.type === "tool") {
           setActivity(ACTIVE_LABELS[payload.name] ?? payload.name);
           if (payload.name === "run_quote") startingJob = true;
+          if (STUDIO_EDITS.has(payload.name)) editedStudio = true;
         } else if (event === "message" && payload.type === "message") {
           addMessage(payload.message);
           // The tool's result has arrived: the job is in the library now.
@@ -269,6 +324,7 @@ export function AssistantPanel() {
           if (payload.message.role === "assistant" && (payload.message.content as AnyBlock[]).some((b) => b.type === "text")) setLive("");
         } else if (event === "done" || event === "error") {
           if (payload.session) setSession(payload.session);
+          if (editedStudio) window.dispatchEvent(new Event(STUDIO_CHANGED));
           if (event === "error") setError(payload.error ?? "Something went wrong");
         }
       }
@@ -291,9 +347,29 @@ export function AssistantPanel() {
 
       {open && (
         <aside
-          className="fixed top-0 right-0 bottom-0 z-30 flex w-full max-w-md flex-col border-l border-white/10 bg-neutral-950 shadow-2xl md:sticky md:z-auto md:h-screen md:w-[26rem] md:shrink-0 md:shadow-none"
+          className="fixed top-0 right-0 bottom-0 z-30 flex w-full max-w-md flex-col border-l border-white/10 bg-neutral-950 shadow-2xl md:sticky md:z-auto md:h-screen md:w-[var(--chat-w)] md:max-w-none md:shrink-0 md:shadow-none"
+          style={{ "--chat-w": `${width}px` } as React.CSSProperties}
           aria-label="Assistant"
         >
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize the Assistant (drag, or use the arrow keys; double-click resets)"
+            aria-valuenow={width}
+            aria-valuemin={MIN_WIDTH}
+            aria-valuemax={MAX_WIDTH}
+            tabIndex={0}
+            title="Drag to resize · double-click to reset"
+            onPointerDown={startResize}
+            onDoubleClick={() => resizeTo(DEFAULT_WIDTH)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                e.preventDefault();
+                resizeTo(width + (e.key === "ArrowLeft" ? 32 : -32));
+              }
+            }}
+            className="absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize hover:bg-sky-400/40 focus-visible:bg-sky-400/60 focus-visible:outline-none md:block"
+          />
           <header className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
             <select
               value={session?.id ?? ""}

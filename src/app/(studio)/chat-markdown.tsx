@@ -33,6 +33,19 @@ const components: Components = {
   pre: ({ children }) => <pre className="my-2 overflow-x-auto rounded-md bg-black/60 p-2 font-mono text-xs">{children}</pre>,
   blockquote: ({ children }) => <blockquote className="my-2 border-l-2 border-white/20 pl-3 text-white/70">{children}</blockquote>,
   hr: () => <hr className="my-3 border-white/10" />,
+  // Pictures only from this app and Pexels' image server (stock choices); anything else shows as a link.
+  img: ({ src, alt }) => {
+    const url = typeof src === "string" ? src : "";
+    if (!url.startsWith("/") && !url.startsWith("https://images.pexels.com/")) {
+      return url ? (
+        <a href={url} target="_blank" rel="noreferrer" className="underline hover:text-white">
+          {alt || "image"}
+        </a>
+      ) : null;
+    }
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={url} alt={alt ?? ""} loading="lazy" className="my-1 inline-block max-h-32 max-w-full rounded-md border border-white/10 align-top" />;
+  },
   table: ({ children }) => (
     <div className="my-2 overflow-x-auto">
       <table className="w-full border-collapse text-left text-xs">{children}</table>

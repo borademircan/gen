@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { renderAnimation } from "@/lib/animation/render";
-import { applyEdits, EDIT_FORMAT, parseScenes, scenesInstruction, type SoundSpec } from "@/lib/animation/source";
+import { applyEdits, EDIT_FORMAT, extractHtml, parseScenes, scenesInstruction, type SoundSpec } from "@/lib/animation/source";
 import { makeVoiceOver, mixVoiceOver, voiceOverBrief, type Music, type VoiceLine } from "@/lib/animation/voice";
 import { runClaude } from "@/lib/claude-cli";
 import { extForContentType, readObject } from "@/lib/storage";
@@ -28,14 +28,6 @@ function system(width: number, height: number, seconds: number) {
     "Make it look professionally designed: clear hierarchy, good typography, considered colour, smooth easing, and pacing that fills the whole length.",
     "Reply with the HTML only, starting with <!doctype html>. No explanation and no code fence.",
   ].join("\n");
-}
-
-/** The HTML document in Claude's reply (it may wrap it in a code fence despite being asked not to). */
-function extractHtml(text: string): string | null {
-  const start = text.search(/<!doctype html|<html/i);
-  if (start < 0) return null;
-  const end = text.toLowerCase().lastIndexOf("</html>");
-  return end > start ? text.slice(start, end + 7) : text.slice(start);
 }
 
 type SourceFile = { name: string; data: Buffer; contentType: string };

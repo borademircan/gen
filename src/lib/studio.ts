@@ -3,10 +3,14 @@ import { and, desc, eq, inArray, isNull, notLike, or } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { Generation, User } from "@/db/schema";
-import { reserveAndCreateGeneration } from "@/lib/budget";
-import { createVideoGeneration, enqueueOrRelease, InputError } from "@/lib/generations";
+import { isDryRun, reserveAndCreateGeneration } from "@/lib/budget";
+import { estimateSpeechSeconds } from "@/lib/audio";
+import { createSpeechGeneration, createVideoGeneration, enqueueOrRelease, InputError } from "@/lib/generations";
 import { publicUrl } from "@/lib/storage";
-import { emptyTimeline, MAX_SCENE_S, MAX_SCENES, timelineSchema, totalLength, type Scene, type Timeline } from "@/lib/studio-timeline";
+import { MICROS } from "@/lib/pricing";
+import { secret } from "@/lib/secrets";
+import { emptyTimeline, MAX_OVERLAYS, MAX_SCENE_S, MAX_SCENES, MAX_SOUNDS, outputSize, sceneStarts, TRANSITIONS, timelineSchema, totalLength, type Overlay, type Scene, type Sound, type Timeline } from "@/lib/studio-timeline";
+import { changeOverlay, writeOverlay } from "@/lib/studio-overlay";
 
 // Studio projects: a timeline of library clips, images, color screens and title cards, saved as
 // you edit and rendered to a video job by the worker (providers/studio). Projects are private to
@@ -29,6 +33,8 @@ export type MediaItem = {
   scenes?: AnimationScene[];
 };
 export type AnimationScene = { title: string; start: number; end: number };
+/** A library audio track (an upload, or a voice made from a script) to use as a sound. */
+export type SoundItem = { id: string; url: string; label: string; durationS: number | null };
 
 function animationScenes(inputs: Record<string, unknown> | null | undefined): AnimationScene[] | undefined {
   const raw = inputs?.scenes;
@@ -57,6 +63,14 @@ async function ownProject(user: User, id: string) {
   return p;
 }
 
+/** Saves a changed timeline. Inside a quote (a dry run) nothing is written: it only shows what would happen. */
+async function writeTimeline(p: StudioProject, raw: Timeline): Promise<StudioProject> {
+  const timeline = timelineSchema.parse(raw);
+  if (isDryRun()) return { ...p, timeline };
+  const [row] = await db().update(studioProjects).set({ timeline, updatedAt: new Date() }).where(eq(studioProjects.id, p.id)).returning();
+  return view(row);
+}
+
 export async function listStudioProjects(user: User): Promise<StudioProject[]> {
   const rows = await db().select().from(studioProjects).where(eq(studioProjects.userId, user.id)).orderBy(desc(studioProjects.updatedAt));
   return rows.map(view);
@@ -76,17 +90,20 @@ export async function getStudioProject(user: User, id: string): Promise<StudioPr
   return { ...v, timeline: resolved.timeline };
 }
 
-/** Generated scenes whose job has finished become ordinary video scenes; the rest are reported. */
-async function resolveGenerated(t: Timeline): Promise<{ timeline: Timeline; changed: boolean; pending: { i: number; failed: string | null }[] }> {
-  const ids = t.scenes.flatMap((s) => (s.type === "gen" ? [s.generationId] : []));
+type Pending = { what: string; failed: string | null };
+
+/** Generated scenes and voices whose job has finished get their clip or track; the rest are reported. */
+async function resolveGenerated(t: Timeline): Promise<{ timeline: Timeline; changed: boolean; pending: Pending[] }> {
+  const ids = [...t.scenes.flatMap((s) => (s.type === "gen" ? [s.generationId] : [])), ...t.sounds.flatMap((s) => (!s.assetId && s.generationId ? [s.generationId] : []))];
   if (!ids.length) return { timeline: t, changed: false, pending: [] };
   const gens = await db().select({ id: generations.id, status: generations.status, error: generations.error }).from(generations).where(inArray(generations.id, ids));
   const outs = await db()
-    .select({ id: assets.id, generationId: assets.generationId, type: assets.type })
+    .select({ id: assets.id, generationId: assets.generationId, type: assets.type, durationS: assets.durationS })
     .from(assets)
     .where(inArray(assets.generationId, ids));
   let changed = false;
-  const pending: { i: number; failed: string | null }[] = [];
+  const pending: Pending[] = [];
+  const failure = (g: (typeof gens)[number] | undefined) => (!g ? "The job is gone" : g.status === "failed" ? (g.error ?? "It failed") : null);
   const scenes = t.scenes.map((s, i): Scene => {
     if (s.type !== "gen") return s;
     const g = gens.find((x) => x.id === s.generationId);
@@ -95,10 +112,21 @@ async function resolveGenerated(t: Timeline): Promise<{ timeline: Timeline; chan
       changed = true;
       return { id: s.id, type: "video", name: s.name, d: s.d, assetId: out.id, inS: 0, ...(s.prompt ? { prompt: s.prompt } : {}) };
     }
-    pending.push({ i, failed: !g ? "The job is gone" : g.status === "failed" ? (g.error ?? "It failed") : null });
+    pending.push({ what: `Scene ${i + 1}`, failed: failure(g) });
     return s;
   });
-  return { timeline: { ...t, scenes }, changed, pending };
+  const sounds = t.sounds.map((s): Sound => {
+    if (s.assetId || !s.generationId) return s;
+    const g = gens.find((x) => x.id === s.generationId);
+    const out = outs.find((o) => o.generationId === s.generationId && o.type === "audio");
+    if (g?.status === "succeeded" && out) {
+      changed = true;
+      return { ...s, assetId: out.id, d: out.durationS ?? s.d };
+    }
+    pending.push({ what: `The voice-over “${s.name}”`, failed: failure(g) });
+    return s;
+  });
+  return { timeline: { ...t, scenes, sounds }, changed, pending };
 }
 
 export async function createStudioProject(user: User, name?: string): Promise<StudioProject> {
@@ -167,9 +195,30 @@ export async function studioMedia(limit = 120): Promise<MediaItem[]> {
   });
 }
 
-/** Checks every clip and image is still in the library and is the right kind. */
-async function checkMedia(t: Timeline) {
-  const wanted = t.scenes.flatMap((s, i) => (s.type === "video" || s.type === "image" ? [{ i, id: s.assetId, type: s.type }] : []));
+/** Library audio for sounds: uploads and voices made from a script, newest first (not voice samples). */
+export async function studioAudio(limit = 80): Promise<SoundItem[]> {
+  const rows = await db()
+    .select({ a: assets, inputs: generations.inputs })
+    .from(assets)
+    .leftJoin(generations, eq(generations.id, assets.generationId))
+    .where(and(eq(assets.type, "audio"), or(isNull(assets.generationId), eq(generations.status, "succeeded")), isNull(generations.privateTo)))
+    .orderBy(desc(assets.createdAt))
+    .limit(limit * 2);
+  return rows
+    .filter(({ inputs }) => inputs?.preview !== true)
+    .slice(0, limit)
+    .map(({ a, inputs }) => {
+      const text = typeof inputs?.text === "string" ? inputs.text.trim() : "";
+      return { id: a.id, url: publicUrl(a.storageKey), label: (text ? `Voice: ${text}` : a.storageKey.split("/").pop() || "Audio").slice(0, 60), durationS: a.durationS };
+    });
+}
+
+/** Checks every clip, image and sound is still in the library and is the right kind. */
+async function checkMedia(t: Pick<Timeline, "scenes"> & { sounds?: Sound[] }) {
+  const wanted = [
+    ...t.scenes.flatMap((s, i) => (s.type === "video" || s.type === "image" ? [{ what: `Scene ${i + 1}'s ${s.type}`, id: s.assetId, type: s.type as string }] : [])),
+    ...(t.sounds ?? []).flatMap((s) => (s.assetId ? [{ what: `The sound “${s.name}”`, id: s.assetId, type: "audio" }] : [])),
+  ];
   if (!wanted.length) return;
   const rows = await db()
     .select({ id: assets.id, type: assets.type })
@@ -177,8 +226,8 @@ async function checkMedia(t: Timeline) {
     .where(inArray(assets.id, [...new Set(wanted.map((w) => w.id))]));
   for (const w of wanted) {
     const r = rows.find((x) => x.id === w.id);
-    if (!r) throw new InputError(`Scene ${w.i + 1}'s ${w.type} is no longer in the library. Replace it or remove the scene.`);
-    if (r.type !== w.type) throw new InputError(`Scene ${w.i + 1} expects a ${w.type}`);
+    if (!r) throw new InputError(`${w.what} is no longer in the library. Replace it or remove it.`);
+    if (r.type !== w.type) throw new InputError(`${w.what} should be ${w.type === "audio" ? "audio" : `a ${w.type}`}`);
   }
 }
 
@@ -188,7 +237,7 @@ async function startRender(user: User, projectId: string, name: string, timeline
   if (pending.length) {
     const p = pending[0];
     throw new InputError(
-      p.failed ? `Scene ${p.i + 1} couldn't be generated (${p.failed}). Remove it or generate it again.` : `Scene ${p.i + 1} is still being generated. Render once it's done.`,
+      p.failed ? `${p.what} couldn't be generated (${p.failed}). Remove it or generate it again.` : `${p.what} is still being generated. Render once it's done.`,
     );
   }
   await checkMedia(t);
@@ -246,7 +295,7 @@ export async function animateScene(user: User, id: string, raw: unknown): Promis
   const t = p.timeline;
   const scene = t.scenes[index];
   if (!scene || scene.type !== "image") throw new InputError("Only an image scene can be animated");
-  await checkMedia({ ...t, scenes: [scene], transitions: [] });
+  await checkMedia({ scenes: [scene] });
 
   const [video] = await db().select().from(models).where(eq(models.id, modelId));
   if (!video || video.kind !== "video" || !video.capabilities.supportsStartImage) throw new InputError("Pick a video model that can start on an image");
@@ -262,9 +311,7 @@ export async function animateScene(user: User, id: string, raw: unknown): Promis
     { meta: { studioBridgeOf: p.id } },
   );
   const scenes = t.scenes.map((s, i): Scene => (i === index ? { id: s.id, type: "gen", name: s.name, d: duration, prompt, generationId: generation.id, startAssetId: scene.assetId } : s));
-  const timeline = timelineSchema.parse({ ...t, scenes });
-  const [row] = await db().update(studioProjects).set({ timeline, updatedAt: new Date() }).where(eq(studioProjects.id, p.id)).returning();
-  return { project: view(row), generation };
+  return { project: await writeTimeline(p, { ...t, scenes }), generation };
 }
 
 const bridgeInput = z.object({
@@ -293,7 +340,7 @@ export async function createBridgeScene(user: User, id: string, raw: unknown): P
   if (!before || !next) throw new InputError("Pick two neighbouring scenes");
   if (before.type === "gen" || next.type === "gen") throw new InputError("Wait for the generated scene next to it to finish first");
   if (t.scenes.length >= MAX_SCENES) throw new InputError(`A video can have at most ${MAX_SCENES} scenes`);
-  await checkMedia({ ...t, scenes: [before, next], transitions: [t.transitions[after]] });
+  await checkMedia({ scenes: [before, next] });
 
   const [frameModel] = await db()
     .select()
@@ -339,7 +386,340 @@ export async function createBridgeScene(user: User, id: string, raw: unknown): P
   const scene: Scene = { id: randomUUID().slice(0, 13), type: "gen", name: prompt.slice(0, 80), d: duration, generationId: generation.id };
   const scenes = [...t.scenes.slice(0, after + 1), scene, ...t.scenes.slice(after + 1)];
   const transitions = [...t.transitions.slice(0, after), { name: "Cut" as const, d: 0 }, { name: "Cut" as const, d: 0 }, ...t.transitions.slice(after + 1)];
-  const timeline = timelineSchema.parse({ ...t, scenes, transitions });
-  const [row] = await db().update(studioProjects).set({ timeline, updatedAt: new Date() }).where(eq(studioProjects.id, p.id)).returning();
-  return { project: view(row), generation };
+  return { project: await writeTimeline(p, { ...t, scenes, transitions }), generation };
+}
+
+// ---------- Voice-overs made from a script ----------
+
+const voiceInput = z.object({
+  text: z.string().trim().min(1, "Write what the voice should say").max(5000),
+  voiceModelId: z.string().min(1),
+  voice: z.string().min(1).max(200),
+  speed: z.number().min(0.5).max(2).default(1),
+  /** Where it starts on the timeline, in seconds. */
+  start: z.number().min(0).max(3600).default(0),
+});
+
+/** Speaks the script with the chosen voice and puts it on the project's sound track at `start`; it plays once made. */
+export async function addVoiceSound(user: User, id: string, raw: unknown): Promise<{ project: StudioProject; generation: Generation }> {
+  const parsed = voiceInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const { text, voiceModelId, voice, speed, start } = parsed.data;
+  const p = view(await ownProject(user, id));
+  if (p.timeline.sounds.length >= MAX_SOUNDS) throw new InputError(`A video can have at most ${MAX_SOUNDS} sounds`);
+  const generation = await createSpeechGeneration(user, { text, voiceModelId, voice, speed }, { meta: { studioVoiceOf: p.id } });
+  const sound: Sound = { id: randomUUID().slice(0, 13), kind: "voice", name: text.slice(0, 80), generationId: generation.id, start, inS: 0, d: estimateSpeechSeconds(text, speed), volume: 1, fadeIn: 0, fadeOut: 0 };
+  return { project: await writeTimeline(p, { ...p.timeline, sounds: [...p.timeline.sounds, sound] }), generation };
+}
+
+// ---------- For the Assistant: what's in a project, and putting a library item in it ----------
+
+/** A project as the Assistant reads it: scenes in order (index from 0), transitions and sounds. */
+export async function studioProjectSummary(user: User, id: string) {
+  // As the editor loads it: clips, voices and music that are done are filled in.
+  const p = await getStudioProject(user, id);
+  if (!p) throw new InputError("Project not found");
+  const t = p.timeline;
+  const starts = sceneStarts(t);
+  return {
+    id: p.id,
+    name: p.name,
+    ratio: t.ratio,
+    resolution: t.resolution,
+    lengthS: Math.round(totalLength(t) * 10) / 10,
+    scenes: t.scenes.map((s, index) => ({
+      index,
+      startS: Math.round(starts[index] * 100) / 100,
+      type: s.type,
+      name: s.name,
+      lengthS: s.d,
+      ...(s.prompt ? { description: s.prompt } : {}),
+      ...(s.type === "video" || s.type === "image" ? { assetId: s.assetId } : {}),
+      ...(s.type === "text" ? { text: s.text } : {}),
+      ...(s.type === "gen" ? { status: "being generated" } : {}),
+    })),
+    transitions: t.transitions.map((x, i) => `${i}→${i + 1}: ${x.name}${x.name === "Cut" ? "" : ` ${x.d}s`}`),
+    sounds: t.sounds.map((x) => ({ kind: x.kind, name: x.name, startS: x.start, lengthS: x.d, ready: Boolean(x.assetId) })),
+    overlays: t.overlays.map((x, i) => ({ index: i, name: x.name, startS: x.start, lengthS: x.d, description: x.prompt })),
+  };
+}
+
+const placeInput = z.object({
+  mode: z.enum(["replace", "after", "end"]),
+  index: z.number().int().min(0).optional(),
+});
+type Place = z.infer<typeof placeInput>;
+
+/** Puts `scene` in place of scene `index` (keeping its place, name, length and description), after it, or at the end. */
+function insertScene(t: Timeline, scene: Scene, { mode, index }: Place): Timeline {
+  const d = structuredClone(t);
+  if (mode === "end") {
+    if (d.scenes.length >= MAX_SCENES) throw new InputError(`A video can have at most ${MAX_SCENES} scenes`);
+    if (d.scenes.length) d.transitions.push({ name: "Crossfade", d: 0.8 });
+    d.scenes.push(scene);
+    return d;
+  }
+  if (index == null || !d.scenes[index]) throw new InputError(`There's no scene ${index ?? ""} (scenes are numbered from 0)`);
+  if (mode === "replace") {
+    const old = d.scenes[index];
+    d.scenes[index] = { ...scene, id: old.id, name: old.name, d: old.d, ...(old.prompt && !scene.prompt ? { prompt: old.prompt } : {}) } as Scene;
+  } else {
+    if (d.scenes.length >= MAX_SCENES) throw new InputError(`A video can have at most ${MAX_SCENES} scenes`);
+    d.scenes.splice(index + 1, 0, scene);
+    d.transitions.splice(index, 0, { name: "Crossfade", d: 0.8 });
+  }
+  return d;
+}
+
+const sceneId = () => randomUUID().slice(0, 13);
+const clampScene = (v: number) => Math.min(MAX_SCENE_S, Math.max(0.5, v));
+
+function parsePlace(raw: unknown): Place {
+  const p = placeInput.safeParse(raw);
+  if (!p.success) throw new InputError(p.error.issues[0]?.message ?? "Invalid input");
+  return p.data;
+}
+
+/**
+ * Puts a library video or image in the project: in place of scene `index` (it keeps its place,
+ * name and length), as a new scene after scene `index`, or at the end.
+ */
+export async function placeInProject(user: User, id: string, item: MediaItem, raw: unknown): Promise<StudioProject> {
+  const place = parsePlace(raw);
+  const p = view(await ownProject(user, id));
+  const scene: Scene =
+    item.type === "image"
+      ? { id: sceneId(), type: "image", name: item.label.slice(0, 80), assetId: item.id, d: 3 }
+      : { id: sceneId(), type: "video", name: item.label.slice(0, 80), assetId: item.id, inS: 0, d: clampScene(item.durationS ?? 5) };
+  return writeTimeline(p, insertScene(p.timeline, scene, place));
+}
+
+// ---------- Building a video from a script (the Assistant) ----------
+
+const newSceneInput = z.object({
+  type: z.enum(["title", "color", "image", "video"]),
+  name: z.string().trim().max(80).optional(),
+  lengthS: z.number().min(0.5).max(MAX_SCENE_S).optional(),
+  /** The shot's description (what happens in it). */
+  description: z.string().trim().max(2000).optional(),
+  text: z.string().max(200).optional(),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  textColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  assetId: z.string().uuid().optional(),
+});
+
+/** Adds a title card, color screen, or library image or video as a scene. Free. */
+export async function addSceneToProject(user: User, id: string, raw: unknown): Promise<StudioProject> {
+  const parsed = newSceneInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const a = parsed.data;
+  const place = parsePlace(raw);
+  const p = view(await ownProject(user, id));
+  const base = { id: sceneId(), ...(a.description ? { prompt: a.description } : {}) };
+  let scene: Scene;
+  if (a.type === "title") scene = { ...base, type: "text", name: a.name || "Title", text: a.text ?? a.name ?? "Title", color: a.color ?? "#111111", textColor: a.textColor ?? "#ffffff", d: a.lengthS ?? 2 };
+  else if (a.type === "color") scene = { ...base, type: "color", name: a.name || "Color", color: a.color ?? "#111111", d: a.lengthS ?? 1 };
+  else {
+    if (!a.assetId) throw new InputError(`Give the library ${a.type}'s assetId`);
+    const [asset] = await db().select().from(assets).where(eq(assets.id, a.assetId));
+    if (!asset || asset.type !== a.type) throw new InputError(`That isn't a library ${a.type}`);
+    scene =
+      a.type === "image"
+        ? { ...base, type: "image", name: a.name || "Image", assetId: asset.id, d: a.lengthS ?? 3 }
+        : { ...base, type: "video", name: a.name || "Video", assetId: asset.id, inS: 0, d: a.lengthS ?? clampScene(asset.durationS ?? 5) };
+  }
+  return writeTimeline(p, insertScene(p.timeline, scene, place));
+}
+
+const updateSceneInput = z.object({
+  index: z.number().int().min(0),
+  name: z.string().trim().min(1).max(80).optional(),
+  lengthS: z.number().min(0.5).max(MAX_SCENE_S).optional(),
+  description: z.string().trim().max(2000).optional(),
+  text: z.string().max(200).optional(),
+  /** The transition from this scene into the next. */
+  transitionAfter: z.object({ name: z.enum(TRANSITIONS.map((x) => x.name) as [string, ...string[]]), lengthS: z.number().min(0).max(2).optional() }).optional(),
+  remove: z.boolean().optional(),
+});
+
+/** Renames, retimes, describes or removes scene `index`, or sets the transition after it. Free. */
+export async function updateProjectScene(user: User, id: string, raw: unknown): Promise<StudioProject> {
+  const parsed = updateSceneInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const a = parsed.data;
+  const p = view(await ownProject(user, id));
+  const t = structuredClone(p.timeline);
+  const s = t.scenes[a.index];
+  if (!s) throw new InputError(`There's no scene ${a.index} (scenes are numbered from 0)`);
+  if (a.remove) {
+    t.scenes.splice(a.index, 1);
+    if (t.transitions.length) t.transitions.splice(Math.min(a.index, t.transitions.length - 1), 1);
+    return writeTimeline(p, t);
+  }
+  if (a.name) s.name = a.name;
+  if (a.lengthS) s.d = a.lengthS;
+  if (a.description != null) s.prompt = a.description || undefined;
+  if (a.text != null && s.type === "text") s.text = a.text;
+  if (a.transitionAfter) {
+    if (a.index >= t.transitions.length) throw new InputError("The last scene has no transition after it");
+    const name = a.transitionAfter.name as Timeline["transitions"][number]["name"];
+    t.transitions[a.index] = { name, d: name === "Cut" ? 0 : (a.transitionAfter.lengthS ?? 0.8) };
+  }
+  return writeTimeline(p, t);
+}
+
+const genSceneInput = z.object({
+  modelId: z.string().min(1),
+  prompt: z.string().trim().min(1, "Describe what happens in the scene").max(2000),
+  duration: z.number().int().min(1).max(MAX_SCENE_S),
+  resolution: z.string().nullish(),
+  generateAudio: z.boolean().default(false),
+  name: z.string().trim().max(80).optional(),
+});
+
+/** A new scene made by a video model from a description (no start image); it waits in the timeline until ready. */
+export async function generateProjectScene(user: User, id: string, raw: unknown): Promise<{ project: StudioProject; generation: Generation }> {
+  const parsed = genSceneInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const { modelId, prompt, duration, generateAudio, name } = parsed.data;
+  const place = parsePlace(raw);
+  const p = view(await ownProject(user, id));
+  const t = p.timeline;
+  const [video] = await db().select().from(models).where(eq(models.id, modelId));
+  if (!video || video.kind !== "video" || video.capabilities.hidden) throw new InputError("Pick a video model");
+  const caps = video.capabilities;
+  const resolution = caps.resolutions
+    ? (parsed.data.resolution && caps.resolutions.includes(parsed.data.resolution) ? parsed.data.resolution : caps.resolutions.includes(t.resolution) ? t.resolution : caps.resolutions[0])
+    : null;
+  const ratio = caps.ratios?.includes(t.ratio) ? t.ratio : (caps.ratios?.[0] ?? null);
+  const generation = await createVideoGeneration(user, { modelId, prompt, duration, resolution, ratio, generateAudio }, { meta: { studioBridgeOf: p.id } });
+  const scene: Scene = { id: sceneId(), type: "gen", name: (name || prompt).slice(0, 80), d: duration, prompt, generationId: generation.id };
+  return { project: await writeTimeline(p, insertScene(t, scene, place)), generation };
+}
+
+const soundInput = z.object({
+  assetId: z.string().uuid(),
+  kind: z.enum(["voice", "music"]),
+  startS: z.number().min(0).max(3600).default(0),
+  lengthS: z.number().min(0.1).max(3600).optional(),
+  volume: z.number().min(0).max(2).optional(),
+  fadeInS: z.number().min(0).max(10).optional(),
+  fadeOutS: z.number().min(0).max(10).optional(),
+});
+
+/** Puts library audio on the voice-over or music lane. Free. */
+export async function addLibrarySound(user: User, id: string, raw: unknown): Promise<StudioProject> {
+  const parsed = soundInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const a = parsed.data;
+  const p = view(await ownProject(user, id));
+  if (p.timeline.sounds.length >= MAX_SOUNDS) throw new InputError(`A video can have at most ${MAX_SOUNDS} sounds`);
+  const [asset] = await db().select().from(assets).where(eq(assets.id, a.assetId));
+  if (!asset || asset.type !== "audio") throw new InputError("That isn't library audio");
+  const music = a.kind === "music";
+  const sound: Sound = {
+    id: sceneId(),
+    kind: a.kind,
+    name: (music ? "Music" : "Voice-over").slice(0, 80),
+    assetId: asset.id,
+    start: a.startS,
+    inS: 0,
+    d: a.lengthS ?? asset.durationS ?? 10,
+    volume: a.volume ?? (music ? 0.4 : 1),
+    fadeIn: a.fadeInS ?? 0,
+    fadeOut: a.fadeOutS ?? (music ? 2 : 0),
+  };
+  return writeTimeline(p, { ...p.timeline, sounds: [...p.timeline.sounds, sound] });
+}
+
+// fal's price for ElevenLabs Music: $0.60 per minute of output, rounded up to whole minutes.
+const MUSIC_USD_PER_MINUTE = 0.6;
+const musicInput = z.object({
+  brief: z.string().trim().min(3, "Describe the music").max(500),
+  lengthS: z.number().min(3).max(300),
+  startS: z.number().min(0).max(3600).default(0),
+  volume: z.number().min(0).max(2).default(0.4),
+});
+
+/** Instrumental music made to a brief (ElevenLabs Music through fal), put on the music lane once made. */
+export async function addMusicSound(user: User, id: string, raw: unknown): Promise<{ project: StudioProject; generation: Generation }> {
+  const parsed = musicInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const { brief, lengthS, startS, volume } = parsed.data;
+  const p = view(await ownProject(user, id));
+  if (p.timeline.sounds.length >= MAX_SOUNDS) throw new InputError(`A video can have at most ${MAX_SOUNDS} sounds`);
+  if (!secret("FAL_KEY")) throw new InputError("Making music needs a fal key (Keys page)");
+  const [model] = await db()
+    .select()
+    .from(models)
+    .where(and(eq(models.id, "studio-music"), eq(models.enabled, true)));
+  if (!model) throw new InputError("Music isn't set up on this server yet (run the seed)");
+  const seconds = Math.round(lengthS);
+  const generation = await reserveAndCreateGeneration({
+    userId: user.id,
+    model,
+    kind: "tts",
+    inputs: { prompt: brief, music: { brief, seconds }, studioVoiceOf: p.id },
+    estCostMicros: Math.round(Math.ceil(seconds / 60) * MUSIC_USD_PER_MINUTE * MICROS),
+  });
+  await enqueueOrRelease(generation);
+  const sound: Sound = { id: sceneId(), kind: "music", name: brief.slice(0, 80), generationId: generation.id, start: startS, inS: 0, d: seconds, volume, fadeIn: 0, fadeOut: 2 };
+  return { project: await writeTimeline(p, { ...p.timeline, sounds: [...p.timeline.sounds, sound] }), generation };
+}
+
+const overlayInput = z.object({
+  prompt: z.string().trim().min(3, "Describe the overlay").max(2000),
+  name: z.string().trim().max(80).optional(),
+  startS: z.number().min(0).max(3600).default(0),
+  lengthS: z.number().min(0.5).max(MAX_SCENE_S).default(4),
+});
+
+/** Claude writes an animated overlay (text or graphics over the video) and it's placed at startS. Free. */
+export async function addOverlay(user: User, id: string, raw: unknown): Promise<StudioProject> {
+  const parsed = overlayInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const a = parsed.data;
+  const p = view(await ownProject(user, id));
+  if (p.timeline.overlays.length >= MAX_OVERLAYS) throw new InputError(`A video can have at most ${MAX_OVERLAYS} overlays`);
+  const [width, height] = outputSize(p.timeline);
+  const seconds = Math.round(a.lengthS * 10) / 10;
+  if (isDryRun()) return p;
+  const html = await writeOverlay({ prompt: a.prompt, width, height, seconds });
+  // Read again: the project may have changed while Claude was writing.
+  const now = view(await ownProject(user, id));
+  const overlay: Overlay = { id: sceneId(), name: (a.name || a.prompt).slice(0, 80), prompt: a.prompt, html, start: a.startS, d: seconds };
+  return writeTimeline(now, { ...now.timeline, overlays: [...now.timeline.overlays, overlay] });
+}
+
+const overlayChange = z.object({
+  index: z.number().int().min(0),
+  change: z.string().trim().max(2000).optional(),
+  name: z.string().trim().max(80).optional(),
+  startS: z.number().min(0).max(3600).optional(),
+  lengthS: z.number().min(0.5).max(MAX_SCENE_S).optional(),
+  remove: z.boolean().optional(),
+});
+
+/** Moves, renames, removes or (through Claude) changes an overlay. */
+export async function updateOverlay(user: User, id: string, raw: unknown): Promise<StudioProject> {
+  const parsed = overlayChange.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const a = parsed.data;
+  const p = view(await ownProject(user, id));
+  const ov = p.timeline.overlays[a.index];
+  if (!ov) throw new InputError(`There's no overlay ${a.index}`);
+  if (a.remove) return writeTimeline(p, { ...p.timeline, overlays: p.timeline.overlays.filter((_, i) => i !== a.index) });
+  const d = a.lengthS != null ? Math.round(a.lengthS * 10) / 10 : ov.d;
+  let html = ov.html;
+  let prompt = ov.prompt;
+  if (a.change && !isDryRun()) {
+    html = await changeOverlay({ html: ov.html, change: a.change, seconds: d });
+    prompt = `${ov.prompt}\nThen: ${a.change}`.slice(-2000);
+  }
+  const now = view(await ownProject(user, id));
+  const at = now.timeline.overlays.findIndex((x) => x.id === ov.id);
+  if (at < 0) throw new InputError("That overlay was removed meanwhile");
+  const overlays = [...now.timeline.overlays];
+  overlays[at] = { ...ov, html, prompt, d, name: a.name || ov.name, start: a.startS ?? ov.start };
+  return writeTimeline(now, { ...now.timeline, overlays });
 }

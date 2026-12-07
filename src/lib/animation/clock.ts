@@ -1,4 +1,6 @@
-// Injected before any page script runs. Replaces the page's clock with a virtual one that only moves
+// The virtual clock injected into animation pages (kept as a string so both the worker's renderer
+// and the Studio editor's overlay preview can use it).
+export const CLOCK_JS = String.raw`// Injected before any page script runs. Replaces the page's clock with a virtual one that only moves
 // when the renderer calls window.__seek(ms), so every frame shows exactly that moment, however long
 // the frame takes to capture.
 //
@@ -65,9 +67,9 @@
     }
   };
 
-  /** Moves the clock forward to `t` ms: due timers fire in order, then one animation frame. */
+  /** Moves the clock forward to t ms: due timers fire in order, then one animation frame. */
   window.__seek = (t) => {
-    if (t < now) throw new Error(`clock can't go back (${now} → ${t})`);
+    if (t < now) throw new Error("clock can't go back (" + now + " → " + t + ")");
     for (let guard = 0; guard < 100_000; guard++) {
       let due;
       for (const [id, tm] of timers) if (tm.at <= t && (!due || tm.at < due[1].at)) due = [id, tm];
@@ -102,3 +104,4 @@
     );
   };
 })();
+`;

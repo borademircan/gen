@@ -493,6 +493,19 @@ const FAL_VIDEO_MODELS: NewModel[] = [
     priceSource: "Drawn on this server with ffmpeg: no charge",
     sortOrder: 53,
   },
+  {
+    id: "studio-music",
+    provider: "studio",
+    endpoint: "fal-ai/elevenlabs/music",
+    kind: "tts",
+    name: "Studio music",
+    description: "Instrumental music for a Studio video's music lane, made to a brief.",
+    tier: "budget",
+    pricing: { unit: "second", usd: 0.01 },
+    capabilities: { hidden: true },
+    priceSource: "fal: ElevenLabs Music, $0.60 per minute of output, rounded up to whole minutes",
+    sortOrder: 54,
+  },
 ];
 
 // ---------- Video (BytePlus direct): Seedance. USD per million tokens, no input video. ----------

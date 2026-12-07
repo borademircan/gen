@@ -1,14 +1,16 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { snapshotHtml } from "@/lib/animation/render";
+import { renderTransparentFrames, snapshotHtml } from "@/lib/animation/render";
 import { FPS, outputSize, overlap, titleCardHtml, totalLength, xfadeName, type Scene, type Timeline } from "@/lib/studio-timeline";
 
 // Renders a Studio timeline to MP4 with ffmpeg: every scene is scaled to the output size (fitted,
 // with black bars where the shape differs), given a sound track (its own, or silence), then joined
 // pairwise with an xfade/acrossfade (or a plain concat for a cut). Title cards are drawn to a PNG
-// in the headless browser first, so they look the same as in the editor. Runs in the worker.
+// in the headless browser first, so they look the same as in the editor. Voice-overs and music are
+// then mixed over the joined sound, each at its place, volume and fades. Overlays (animated HTML
+// with a see-through background) are recorded to PNG frames and laid over the picture. Runs in the worker.
 
 export type StudioMedia = Map<string, { data: Buffer; contentType: string }>;
 
@@ -140,7 +142,9 @@ export async function renderStudio(
         args.push("-f", "lavfi", "-t", d, "-i", "anullsrc=r=48000:cl=stereo");
         a = input++;
       }
-      filters.push(`[${a}:a]${audio},apad,atrim=duration=${d},asetpts=PTS-STARTPTS[a${i}]`);
+      // A clip's own sound at its volume and the video lane's level.
+      const gain = s.type === "video" ? (s.volume ?? 1) * t.mix.video : 1;
+      filters.push(`[${a}:a]${audio}${gain !== 1 ? `,volume=${gain.toFixed(3)}` : ""},apad,atrim=duration=${d},asetpts=PTS-STARTPTS[a${i}]`);
     }
 
     // Join scene by scene; `len` is how long the joined part is so far.
@@ -166,6 +170,55 @@ export async function renderStudio(
       }
       cv = nv;
       ca = na;
+    }
+
+    // Overlays: each page recorded as see-through frames, shifted to its start and laid over the
+    // joined picture (cut at the end of the video).
+    for (const [k, ov] of t.overlays.entries()) {
+      if (ov.start >= len) continue;
+      if (signal?.aborted) throw new Error("Cancelled");
+      const dir = path.join(work, `overlay-${k}`);
+      await mkdir(dir);
+      const d = Math.min(ov.d, len - ov.start);
+      await renderTransparentFrames({ html: ov.html, width: W, height: H, durationS: d, fps: FPS, dir, signal });
+      args.push("-framerate", String(FPS), "-i", path.join(dir, "f-%05d.png"));
+      const nv = `ov${k}`;
+      filters.push(
+        `[${input++}:v]format=rgba,setpts=PTS-STARTPTS+${n(ov.start)}/TB[o${k}]`,
+        // overlay shows the first frame before it's due, so it's switched on only for its span.
+        `[${cv}][o${k}]overlay=eof_action=pass:repeatlast=0:enable='between(t,${n(ov.start)},${n(ov.start + d)})',format=yuv420p[${nv}]`,
+      );
+      cv = nv;
+    }
+
+    // Sounds: each trimmed, faded and delayed to its place, then mixed over the scenes' own sound
+    // (which sets the length; a sound running past the end is cut there).
+    const mix: string[] = [];
+    for (const [k, snd] of t.sounds.entries()) {
+      if (!snd.assetId || snd.start >= len) continue;
+      const m = media.get(snd.assetId);
+      if (!m) throw new Error(`The sound "${snd.name}" is no longer in the library`);
+      const file = path.join(work, `sound-${k}`);
+      await writeFile(file, m.data);
+      args.push("-ss", n(snd.inS), "-t", n(snd.d), "-i", file);
+      const fi = Math.min(snd.fadeIn, snd.d);
+      const fo = Math.min(snd.fadeOut, snd.d);
+      const ms = Math.round(snd.start * 1000);
+      filters.push(
+        [
+          `[${input++}:a]${audio}`,
+          "asetpts=PTS-STARTPTS",
+          `volume=${(snd.volume * t.mix[snd.kind]).toFixed(3)}`,
+          ...(fi > 0 ? [`afade=t=in:st=0:d=${n(fi)}`] : []),
+          ...(fo > 0 ? [`afade=t=out:st=${n(Math.max(0, snd.d - fo))}:d=${n(fo)}`] : []),
+          ...(ms > 0 ? [`adelay=${ms}:all=1`] : []),
+        ].join(",") + `[s${k}]`,
+      );
+      mix.push(`[s${k}]`);
+    }
+    if (mix.length) {
+      filters.push(`[${ca}]${mix.join("")}amix=inputs=${mix.length + 1}:duration=first:dropout_transition=0:normalize=0[mix]`);
+      ca = "mix";
     }
 
     const out = path.join(work, "out.mp4");

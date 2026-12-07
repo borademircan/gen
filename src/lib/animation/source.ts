@@ -69,3 +69,11 @@ export function applyEdits(html: string, reply: string): string {
   }
   return out;
 }
+
+/** The HTML document in Claude's reply (it may wrap it in a code fence despite being asked not to). */
+export function extractHtml(text: string): string | null {
+  const start = text.search(/<!doctype html|<html/i);
+  if (start < 0) return null;
+  const end = text.toLowerCase().lastIndexOf("</html>");
+  return end > start ? text.slice(start, end + 7) : text.slice(start);
+}

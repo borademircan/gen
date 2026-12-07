@@ -32,6 +32,10 @@ const PATHS = {
   upload: "M12 16V4 M7 9l5-5 5 5 M4 17v3h16v-3",
   refresh: "M20 12a8 8 0 1 1-2.3-5.7 M20 4v5h-5",
   back: "M15 6l-6 6 6 6",
+  music: "M9 18V5l11-2v13 M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0z M20 16a3 3 0 1 1-6 0a3 3 0 1 1 6 0z",
+  mic: "M9 4a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 11a7 7 0 0 0 14 0 M12 18v3",
+  playhead: "M12 3v18 M8 3h8l-4 4z",
+  layers: "M12 3 2 8l10 5 10-5z M2 13l10 5 10-5 M2 17.5l10 5 10-5",
 };
 export type IconName = keyof typeof PATHS;
 

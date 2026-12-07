@@ -1,20 +1,18 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { CLOCK_JS } from "@/lib/animation/clock";
+import { overlayDoc } from "@/lib/studio-timeline";
 
-// Records an HTML animation to MP4, frame by frame. clock.js replaces the page's clock, so every
+// Records an HTML animation to MP4, frame by frame. clock.ts replaces the page's clock, so every
 // frame shows exactly its moment however long it takes to capture. Several tabs each render a slice
 // of the frames, and the slices are joined without re-encoding. Runs in the worker (Chromium + ffmpeg).
 
 export type RenderOptions = { html: string; width: number; height: number; durationS: number; fps?: number; signal?: AbortSignal };
 
-// Read on first render (the worker runs from source; the web app imports this module but never renders).
-let clock: string | undefined;
-const clockScript = () => (clock ??= readFileSync(path.join(process.cwd(), "src/lib/animation/clock.js"), "utf8"));
 
 function chromePath(): string {
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
@@ -51,13 +49,25 @@ const TABS = Math.max(1, Number(process.env.ANIMATION_TABS) || 4);
 
 // One render at a time, so a burst of jobs can't swamp a shared server.
 let queue: Promise<unknown> = Promise.resolve();
-export function renderAnimation(o: RenderOptions): Promise<Buffer> {
+function queued<T>(job: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   const run = queue.then(() => {
-    if (o.signal?.aborted) throw new Error("Cancelled");
-    return render(o);
+    if (signal?.aborted) throw new Error("Cancelled");
+    return job();
   });
   queue = run.catch(() => {});
   return run;
+}
+
+export function renderAnimation(o: RenderOptions): Promise<Buffer> {
+  return queued(() => render(o), o.signal);
+}
+
+/**
+ * Records a page with a see-through background (a Studio overlay) as PNG frames with alpha,
+ * f-00001.png, f-00002.png… in `dir`, for ffmpeg to lay over a video.
+ */
+export function renderTransparentFrames(o: RenderOptions & { dir: string }): Promise<number> {
+  return queued(() => capture(o, o.dir), o.signal);
 }
 
 async function ffmpeg(args: string[]) {
@@ -69,12 +79,31 @@ async function ffmpeg(args: string[]) {
 }
 
 async function render(o: RenderOptions): Promise<Buffer> {
+  const work = await mkdtemp(path.join(tmpdir(), "gen-anim-"));
+  try {
+    const slices = await capture(o, null, work);
+    const list = path.join(work, "list.txt");
+    await writeFile(list, Array.from({ length: slices }, (_, w) => `file '${path.join(work, `seg-${w}.mp4`)}'`).join("\n"));
+    const out = path.join(work, "out.mp4");
+    await ffmpeg(["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", "-movflags", "+faststart", out]);
+    return await readFile(out);
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Steps the page through every frame in several browsers at once. With `pngDir`, each frame is
+ * saved there as a see-through PNG (returns the frame count); otherwise each browser encodes its
+ * slice to seg-N.mp4 in `work` (returns the slice count).
+ */
+async function capture(o: RenderOptions, pngDir: string | null, segDir?: string): Promise<number> {
   const fps = o.fps ?? 30;
   const frames = Math.round(o.durationS * fps);
   const tabs = Math.min(TABS, frames);
   const work = await mkdtemp(path.join(tmpdir(), "gen-anim-"));
   const page = path.join(work, "index.html");
-  await writeFile(page, o.html);
+  await writeFile(page, pngDir ? overlayDoc(o.html) : o.html);
   const { default: puppeteer } = await import("puppeteer-core");
   // One browser per slice: on Linux, tabs of one headless browser capturing at the same time
   // wait on each other (each screenshot brings its tab to the front) and stall.
@@ -87,13 +116,13 @@ async function render(o: RenderOptions): Promise<Buffer> {
   const errors: string[] = [];
   try {
     const per = Math.ceil(frames / tabs);
-    const slices = Array.from({ length: tabs }, (_, w) => ({ from: w * per, to: Math.min(frames, (w + 1) * per), file: path.join(work, `seg-${w}.mp4`) })).filter((s) => s.from < s.to);
+    const slices = Array.from({ length: tabs }, (_, w) => ({ from: w * per, to: Math.min(frames, (w + 1) * per), file: path.join(segDir ?? work, `seg-${w}.mp4`) })).filter((s) => s.from < s.to);
 
     await Promise.all(
       slices.map(async (s) => {
         const tab = await (await launch()).newPage();
         await tab.setViewport({ width: o.width, height: o.height, deviceScaleFactor: 1 });
-        await tab.evaluateOnNewDocument(clockScript());
+        await tab.evaluateOnNewDocument(CLOCK_JS);
         // The page may only load its own inline content: no network.
         await tab.setRequestInterception(true);
         tab.on("request", (r) => (r.url().startsWith("file:") || r.url().startsWith("data:") ? r.continue() : r.abort()));
@@ -101,6 +130,17 @@ async function render(o: RenderOptions): Promise<Buffer> {
         await tab.goto(pathToFileURL(page).href, { waitUntil: "load", timeout: 30_000 });
         await tab.evaluate(() => (window as unknown as { __ready: () => Promise<void> }).__ready());
 
+        if (pngDir) {
+          for (let f = 0; f < s.to; f++) {
+            if (o.signal?.aborted) throw new Error("Cancelled");
+            await tab.evaluate((t) => (window as unknown as { __seek: (t: number) => void }).__seek(t), (f * 1000) / fps);
+            if (f < s.from) continue;
+            const png = await tab.screenshot({ type: "png", omitBackground: true, optimizeForSpeed: true });
+            await writeFile(path.join(pngDir, `f-${String(f + 1).padStart(5, "0")}.png`), png);
+          }
+          await tab.close();
+          return;
+        }
         const enc = spawn(
           "ffmpeg",
           ["-y", "-v", "error", "-f", "image2pipe", "-framerate", String(fps), "-c:v", "mjpeg", "-i", "-",
@@ -125,12 +165,8 @@ async function render(o: RenderOptions): Promise<Buffer> {
       }),
     );
 
-    const list = path.join(work, "list.txt");
-    await writeFile(list, slices.map((s) => `file '${s.file}'`).join("\n"));
-    const out = path.join(work, "out.mp4");
-    await ffmpeg(["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", "-movflags", "+faststart", out]);
     if (errors.length) console.warn(`[animation] page errors while rendering: ${errors.join(" | ")}`);
-    return await readFile(out);
+    return pngDir ? frames : slices.length;
   } finally {
     await Promise.all(browsers.map((b) => b.close().catch(() => {})));
     await rm(work, { recursive: true, force: true });

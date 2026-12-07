@@ -1,21 +1,24 @@
 import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
+import { makeMusic } from "@/lib/animation/voice";
+import { refreshSecrets } from "@/lib/secrets";
 import { readObject } from "@/lib/storage";
 import { bridgeFrames, renderStudio, type StudioMedia } from "@/lib/studio-render";
-import { sceneSchema, timelineSchema, type Scene } from "@/lib/studio-timeline";
+import { sceneSchema, timelineSchema, type Scene, type Sound } from "@/lib/studio-timeline";
 import type { ModelProvider, ProviderResult } from "./types";
 
 // Studio jobs run inside the worker (like Animation, so a restart loses one in progress), free:
 // - studio-render joins the timeline's scenes with ffmpeg (lib/studio-render);
+// - studio-music makes instrumental music for a sound lane (ElevenLabs Music through fal);
 // - studio-frames draws the last frame of one scene and the first of the next, which a video
 //   model then uses as the start and end of a scene generated to go between them.
 
 type Made = ProviderResult["outputs"];
 const jobs = new Map<string, { done: false } | { done: true; outputs: Made } | { done: true; error: string }>();
 
-async function loadMedia(scenes: Scene[]): Promise<StudioMedia> {
-  const ids = [...new Set(scenes.flatMap((s) => ("assetId" in s ? [s.assetId] : [])))];
+async function loadMedia(scenes: Scene[], sounds: Sound[] = []): Promise<StudioMedia> {
+  const ids = [...new Set([...scenes.flatMap((s) => ("assetId" in s ? [s.assetId] : [])), ...sounds.flatMap((s) => (s.assetId ? [s.assetId] : []))])];
   const rows = ids.length ? await db().select().from(schema.assets).where(inArray(schema.assets.id, ids)) : [];
   const media: StudioMedia = new Map();
   for (const r of rows) media.set(r.id, { data: await readObject(r.storageKey), contentType: r.contentType });
@@ -23,6 +26,16 @@ async function loadMedia(scenes: Scene[]): Promise<StudioMedia> {
 }
 
 async function make(inputs: Record<string, unknown>, signal: AbortSignal): Promise<Made> {
+  if (inputs.music) {
+    // Music for a Studio sound lane: instrumental, made to a brief.
+    const m = inputs.music as { brief?: unknown; seconds?: unknown };
+    const seconds = Number(m.seconds);
+    if (typeof m.brief !== "string" || !(seconds > 0)) throw new Error("This music job is damaged. Make it again from Studio.");
+    await refreshSecrets();
+    const made = await makeMusic(m.brief, seconds);
+    if (!made) throw new Error("Couldn't make the music. Try again.");
+    return [{ data: made.audio, contentType: made.contentType, durationS: Math.round(seconds) }];
+  }
   if (inputs.frames) {
     const f = inputs.frames as { ratio?: unknown; resolution?: unknown; before?: unknown; after?: unknown };
     const shape = timelineSchema.safeParse({ ratio: f.ratio, resolution: f.resolution, scenes: [], transitions: [] });
@@ -35,7 +48,7 @@ async function make(inputs: Record<string, unknown>, signal: AbortSignal): Promi
   const parsed = timelineSchema.safeParse(inputs.timeline);
   if (!parsed.success) throw new Error("This render's timeline is damaged. Render it again from Studio.");
   const t = parsed.data;
-  const r = await renderStudio(t, await loadMedia(t.scenes), signal);
+  const r = await renderStudio(t, await loadMedia(t.scenes, t.sounds), signal);
   return [{ data: r.video, contentType: "video/mp4", width: r.width, height: r.height, durationS: Math.max(1, Math.round(r.seconds)) }];
 }
 

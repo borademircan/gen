@@ -21,6 +21,25 @@ import {
   listModels,
 } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
+import { importStock, searchStock } from "@/lib/stock";
+import {
+  addLibrarySound,
+  addOverlay,
+  updateOverlay,
+  addMusicSound,
+  addSceneToProject,
+  addVoiceSound,
+  animateScene,
+  createStudioProject,
+  generateProjectScene,
+  listStudioProjects,
+  placeInProject,
+  renderStudioProject,
+  saveStudioProject,
+  studioAudio,
+  studioProjectSummary,
+  updateProjectScene,
+} from "@/lib/studio";
 
 // The AI assistant (Phase 5). Claude runs through Claude Code on your own Claude plan (see
 // claude-cli.ts) and works only through this app's tools: it can look things up freely, but
@@ -70,7 +89,21 @@ Boards (the Canvas): a board is a pipeline of connected nodes. Look at them with
   - video: { modelId, prompt, duration, resolution, ratio, generateAudio }. Inputs: prompt, start (image: first frame), character. Output "video".
   - talk: { talkModelId, script, voiceModelId, voice }. Inputs: script (text), face (image). Output "video".
   - read: { prompt } (what to write from the image, e.g. "Describe the outfit in one sentence" or "Write a video prompt for this scene"). Claude reads the connected image and writes it, on the person's Claude plan: no charge, no model to pick. Inputs: image (image, exactly 1), prompt (text, up to 8). Output "text"; connect it to an image or video prompt, or another read's prompt. Not to a talk script unless the read has already run (a clip is priced by its script). Not to the prompt of a video that also has a character connected.
-  - Connections: { source, target, targetHandle } where targetHandle is one of the input names above.`;
+  - Connections: { source, target, targetHandle } where targetHandle is one of the input names above.
+
+Studio (video projects: scenes on a timeline): see them with list_studio_projects and get_studio_project; link one as [name](/studio/<id>). When the person is on a Studio page, that's the project they mean.
+- For stock footage or photos for a scene, use search_stock (Pexels, free) and offer 3–6 numbered choices, each with its thumbnail as a Markdown image ![short description](thumb), its length for videos, and the creator. Search with concrete visual words from the scene's name and description. Then wait for the person to pick.
+- Overlays: add_studio_overlay has Claude write animated text or graphics (an HTML page with a see-through background) laid over the video from startS for lengthS seconds, over whatever scenes show then. Free, no quote needed. change_studio_overlay changes one (Claude edits it), moves it or removes it.
+- add_stock_to_studio puts the picked one in the project: mode "replace" swaps scene \`index\` (keeping its place and length), "after" inserts a new scene after scene \`index\`, "end" appends. It's free, but only do it once the person has chosen. Scene indexes count from 0; when talking to the person, call scene 0 "scene 1".
+
+Making a whole video from a script (in a Studio project: the open one, or create_studio_project with the right shape):
+1. Plan first: split the script into scenes, and for each give its picture (stock, a library item, a title card, or a generated clip), its length, and its voice-over line. Show the plan as a short table and agree it with the person.
+2. Lay out the free parts: add_studio_scene for title cards, library items and placeholders (a dark color screen with the scene's description, to be replaced), stock via search_stock choices + add_stock_to_studio. Set lengths and transitions with update_studio_scene.
+3. Paid parts go one at a time, each quoted and approved on its own: quote_studio_clip for a generated clip (mode "animate" on an image scene, or "new"; to replace a placeholder, make it "new" after it, then remove the placeholder), then wait for approval, run_quote, and only then quote the next. Never bundle several paid parts into one approval.
+4. Voice-over: one quote_studio_voice per line, placed at its scene's startS (get_studio_project), each approved on its own. Use one voice for the whole video. Keep each line shorter than its scene; lengthen the scene if needed.
+5. Music: library audio with add_studio_sound (free), or quote_studio_music for the whole length (volume ~0.35 under a voice-over).
+6. Text and graphics over the picture (titles, lower thirds, captions, callouts): add_studio_overlay, free, over any scene (stock, library or generated). Describe the text exactly, the look and the motion.
+7. When everything is made (get_studio_project shows no pending parts), offer render_studio_project (free). Link the project as [name](/studio/<id>).`;
 
 const id = z.string();
 const TOOLS = {
@@ -170,6 +203,127 @@ const TOOLS = {
       'Prices running a board without starting it: mode "all", "node" (that node and what feeds it) or "from" (that node and everything after it). Unchanged nodes are reused at no cost. Returns a quote_id for run_quote.',
     shape: { boardId: id, mode: z.enum(["all", "node", "from"]), nodeId: z.string().optional() },
   },
+  list_studio_projects: { description: "Lists your Studio video projects: id, name, number of scenes and length.", shape: {} },
+  get_studio_project: {
+    description: "Gets one Studio project: its scenes in order (index from 0, type, name, length, description), transitions and sounds.",
+    shape: { projectId: id },
+  },
+  search_stock: {
+    description:
+      "Searches Pexels for free stock photos or videos, or looks up a pasted pexels.com link. Free. Returns each one's id (for add_stock_to_studio), thumb (a preview image url), size, length (videos) and creator.",
+    shape: {
+      kind: z.enum(["photo", "video"]),
+      query: z.string().min(1).max(300).describe("Concrete visual words, e.g. 'misty river aerial dawn', or a pexels.com link"),
+      orientation: z.enum(["landscape", "portrait", "square"]).optional().describe("Match the project's shape: 16:9 landscape, 9:16 portrait, 1:1 square"),
+      page: z.number().int().min(1).max(10).optional().describe("For more results"),
+    },
+  },
+  add_stock_to_studio: {
+    description:
+      "Copies a Pexels photo or video from search_stock into the library and puts it in a Studio project. Free. Only after the person picked it. Returns the project's scenes afterwards.",
+    shape: {
+      projectId: id,
+      kind: z.enum(["photo", "video"]),
+      stockId: z.number().int().positive().describe("The id from search_stock"),
+      mode: z.enum(["replace", "after", "end"]).describe("replace scene index, insert after scene index, or append at the end"),
+      index: z.number().int().min(0).optional().describe("Scene index from get_studio_project (0 is the first scene); not used with end"),
+    },
+  },
+  create_studio_project: {
+    description: "Creates an empty Studio video project. Free. Returns its id.",
+    shape: { name: z.string().min(1).max(80), ratio: z.enum(["16:9", "9:16", "1:1"]).optional(), resolution: z.enum(["720p", "1080p"]).optional() },
+  },
+  add_studio_scene: {
+    description:
+      "Adds a free scene: a title card (text on a color), a color screen, or a library image or video (assetId from search_library). Placed in place of scene index (replace), after it, or at the end. Returns the project.",
+    shape: {
+      projectId: id,
+      type: z.enum(["title", "color", "image", "video"]),
+      mode: z.enum(["replace", "after", "end"]),
+      index: z.number().int().min(0).optional(),
+      name: z.string().max(80).optional(),
+      lengthS: z.number().min(0.5).max(60).optional(),
+      description: z.string().max(2000).optional().describe("What happens in the shot (the script's line for it)"),
+      text: z.string().max(200).optional().describe("Title card text"),
+      color: z.string().optional().describe("#rrggbb background"),
+      textColor: z.string().optional().describe("#rrggbb"),
+      assetId: id.optional(),
+    },
+  },
+  update_studio_scene: {
+    description: "Changes scene index: name, length, description, title text, the transition into the next scene, or remove it. Free. Returns the project.",
+    shape: {
+      projectId: id,
+      index: z.number().int().min(0),
+      name: z.string().max(80).optional(),
+      lengthS: z.number().min(0.5).max(60).optional(),
+      description: z.string().max(2000).optional(),
+      text: z.string().max(200).optional(),
+      transitionAfter: z.object({ name: z.string().describe("Cut, Crossfade, Fade to black, Fade to white, Slide left, Push up, Wipe left, Circle open, Zoom in, Dissolve, Pixelize or Clock wipe"), lengthS: z.number().min(0).max(2).optional() }).optional(),
+      remove: z.boolean().optional(),
+    },
+  },
+  add_studio_overlay: {
+    description:
+      "Has Claude write an animated overlay (text or graphics with a see-through background: a title, lower third, caption, callout, label, arrow…) and lays it over the video from startS for lengthS seconds. Free; takes up to a minute. Returns the project.",
+    shape: {
+      projectId: id,
+      prompt: z.string().max(2000).describe("The exact text, the look (colours, position, size) and how it moves in and out"),
+      name: z.string().max(80).optional(),
+      startS: z.number().min(0),
+      lengthS: z.number().min(0.5).max(60),
+    },
+  },
+  change_studio_overlay: {
+    description: "Changes overlay index (from get_studio_project): change = what Claude should change in it; or move it (startS), change its length, rename it, or remove it. Free. Returns the project.",
+    shape: {
+      projectId: id,
+      index: z.number().int().min(0),
+      change: z.string().max(2000).optional(),
+      name: z.string().max(80).optional(),
+      startS: z.number().min(0).optional(),
+      lengthS: z.number().min(0.5).max(60).optional(),
+      remove: z.boolean().optional(),
+    },
+  },
+  list_library_audio: { description: "Lists library audio (uploads and voices made before) to use as a voice-over or music: id, label, length.", shape: {} },
+  add_studio_sound: {
+    description: "Puts library audio (list_library_audio) on a project's voice-over or music lane at startS seconds. Free. Returns the project.",
+    shape: {
+      projectId: id,
+      assetId: id,
+      kind: z.enum(["voice", "music"]),
+      startS: z.number().min(0),
+      lengthS: z.number().min(0.1).optional(),
+      volume: z.number().min(0).max(2).optional().describe("1 = as recorded; music under a voice ~0.3–0.4"),
+      fadeInS: z.number().min(0).max(10).optional(),
+      fadeOutS: z.number().min(0).max(10).optional(),
+    },
+  },
+  quote_studio_clip: {
+    description:
+      'Prices one generated video clip for a Studio scene without starting it. mode "animate": turns image scene index into a clip that starts on that image. mode "new": a new clip from the prompt alone, placed after scene index or at the end ("end"). Returns a quote_id for run_quote; once run, the clip waits in the timeline until it is ready.',
+    shape: {
+      projectId: id,
+      mode: z.enum(["animate", "new"]),
+      index: z.number().int().min(0).optional().describe("animate: the image scene; new: the scene it goes after (omit to add at the end)"),
+      modelId: id,
+      prompt: z.string(),
+      duration: z.number().int().describe("Seconds; one the model supports"),
+      resolution: z.string().optional(),
+      generateAudio: z.boolean().optional().describe("The clip's own sound (models with supportsAudio). Usually off when there is a voice-over"),
+      name: z.string().max(80).optional(),
+    },
+  },
+  quote_studio_voice: {
+    description: "Prices a voice-over line spoken from text (a tts voice from list_models) without starting it; once run it goes on the voice-over lane at startS. Returns a quote_id for run_quote.",
+    shape: { projectId: id, text: z.string(), voiceModelId: id, voice: z.string(), startS: z.number().min(0), speed: z.number().min(0.5).max(2).optional() },
+  },
+  quote_studio_music: {
+    description: "Prices instrumental music made to a brief (genre, mood, instruments, tempo; no lyrics or artist names) without starting it; once run it goes on the music lane. Returns a quote_id for run_quote.",
+    shape: { projectId: id, brief: z.string(), lengthS: z.number().min(3).max(300), startS: z.number().min(0).optional(), volume: z.number().min(0).max(2).optional() },
+  },
+  render_studio_project: { description: "Renders a Studio project to a video in the library. Free (on this server). Fails while a generated scene, voice or music is still being made.", shape: { projectId: id } },
   run_quote: {
     description: "Starts a quoted job. Only allowed after the person has approved that quote in a message sent after it was made. Each quote runs once.",
     shape: { quote_id: id },
@@ -218,6 +372,25 @@ const ACTIONS = {
   quote_app: (user, a) => runApp(user, String(a.slug), a.values).then((r) => r.generations.map((g) => g.id)),
   // Quoted with quoteCanvas (a run also saves results onto the board, which a dry run must not).
   quote_board: (user, a) => runCanvas(user, String(a.boardId), a.scope).then((r) => r.generationIds),
+  // Studio: each also changes the project (not during a quote, which is a dry run).
+  quote_studio_clip: (user, a) =>
+    (a.mode === "animate"
+      ? animateScene(user, String(a.projectId), { index: a.index, modelId: a.modelId, prompt: a.prompt, duration: a.duration, resolution: a.resolution, generateAudio: a.generateAudio ?? false })
+      : generateProjectScene(user, String(a.projectId), {
+          modelId: a.modelId,
+          prompt: a.prompt,
+          duration: a.duration,
+          resolution: a.resolution,
+          generateAudio: a.generateAudio ?? false,
+          name: a.name,
+          mode: a.index == null ? "end" : "after",
+          index: a.index,
+        })
+    ).then((r) => [r.generation.id]),
+  quote_studio_voice: (user, a) =>
+    addVoiceSound(user, String(a.projectId), { text: a.text, voiceModelId: a.voiceModelId, voice: a.voice, speed: a.speed ?? 1, start: a.startS ?? 0 }).then((r) => [r.generation.id]),
+  quote_studio_music: (user, a) =>
+    addMusicSound(user, String(a.projectId), { brief: a.brief, lengthS: a.lengthS, startS: a.startS ?? 0, volume: a.volume ?? 0.4 }).then((r) => [r.generation.id]),
 } satisfies Record<string, Action>;
 type QuoteTool = keyof typeof ACTIONS;
 
@@ -237,6 +410,12 @@ function describe(tool: QuoteTool, a: Record<string, unknown>, parts: QuotePart[
       return `Talking clip with ${main.modelName}: "${clip(a.script)}"`;
     case "quote_app":
       return `App "${a.appName ?? a.slug}" (${parts.length} job${parts.length === 1 ? "" : "s"})`;
+    case "quote_studio_clip":
+      return `${a.duration} s clip for Studio ${a.mode === "animate" ? `scene ${Number(a.index) + 1} (from its image)` : a.index == null ? "(new scene at the end)" : `(new scene after scene ${Number(a.index) + 1})`} with ${main.modelName}, ${a.generateAudio ? "with sound" : "no sound"}: "${clip(a.prompt)}"`;
+    case "quote_studio_voice":
+      return `Voice-over at ${a.startS ?? 0}s with ${main.modelName}: "${clip(a.text)}"`;
+    case "quote_studio_music":
+      return `${a.lengthS} s of music for the music lane: "${clip(a.brief)}"`;
     case "quote_board": {
       const what = (a.scope as { mode?: string; nodeId?: string })?.mode === "all" ? "" : ` (${(a.scope as { mode: string }).mode === "node" ? "node" : "from node"} ${(a.scope as { nodeId: string }).nodeId})`;
       const reused = Number(a.reused ?? 0);
@@ -377,6 +556,56 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
           ),
         );
       }
+      case "list_studio_projects":
+        return json(
+          (await listStudioProjects(ctx.user)).map((p) => ({ id: p.id, name: p.name, scenes: p.timeline.scenes.length, updatedAt: p.updatedAt })),
+        );
+      case "get_studio_project":
+        return json(await studioProjectSummary(ctx.user, String(input.projectId ?? "")));
+      case "search_stock": {
+        await refreshSecrets();
+        const r = await searchStock({ kind: input.kind, q: input.query, orientation: input.orientation, page: input.page });
+        return json({
+          more: r.more,
+          items: r.items.map((x) => ({ id: x.id, kind: x.kind, thumb: x.thumb, description: x.alt, width: x.width, height: x.height, ...(x.durationS != null ? { lengthS: x.durationS } : {}), creator: x.author, page: x.pageUrl })),
+        });
+      }
+      case "add_stock_to_studio": {
+        await refreshSecrets();
+        const projectId = String(input.projectId ?? "");
+        // Check the project is theirs before copying anything.
+        await studioProjectSummary(ctx.user, projectId);
+        const item = await importStock(ctx.user, { kind: input.kind, id: input.stockId });
+        await placeInProject(ctx.user, projectId, item, { mode: input.mode, index: input.index });
+        return json({ added: item.label, project: await studioProjectSummary(ctx.user, projectId) });
+      }
+      case "create_studio_project": {
+        const p = await createStudioProject(ctx.user, String(input.name ?? ""));
+        const shape = { ...(input.ratio ? { ratio: input.ratio } : {}), ...(input.resolution ? { resolution: input.resolution } : {}) };
+        if (Object.keys(shape).length) await saveStudioProject(ctx.user, p.id, { timeline: { ...p.timeline, ...shape } });
+        return json({ id: p.id, link: `/studio/${p.id}` });
+      }
+      case "add_studio_scene":
+        await addSceneToProject(ctx.user, String(input.projectId ?? ""), input);
+        return json(await studioProjectSummary(ctx.user, String(input.projectId)));
+      case "update_studio_scene":
+        await updateProjectScene(ctx.user, String(input.projectId ?? ""), input);
+        return json(await studioProjectSummary(ctx.user, String(input.projectId)));
+      case "add_studio_overlay":
+        await addOverlay(ctx.user, String(input.projectId ?? ""), input);
+        return json(await studioProjectSummary(ctx.user, String(input.projectId)));
+      case "change_studio_overlay":
+        await updateOverlay(ctx.user, String(input.projectId ?? ""), input);
+        return json(await studioProjectSummary(ctx.user, String(input.projectId)));
+      case "list_library_audio":
+        return json((await studioAudio(40)).map((a) => ({ id: a.id, label: a.label, lengthS: a.durationS })));
+      case "add_studio_sound":
+        await addLibrarySound(ctx.user, String(input.projectId ?? ""), input);
+        return json(await studioProjectSummary(ctx.user, String(input.projectId)));
+      case "render_studio_project": {
+        const g = await renderStudioProject(ctx.user, String(input.projectId ?? ""));
+        return json({ started: true, generation_id: g.id, note: "It appears under Renders in the project and in the library when done." });
+      }
       case "search_library": {
         const kind = z.enum(["image", "video", "lipsync"]).optional().safeParse(input.kind ?? undefined);
         const limit = Math.min(Math.max(Number(input.limit) || 10, 1), 20);
@@ -454,6 +683,9 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       case "quote_talking_clip":
       case "quote_app":
       case "quote_board":
+      case "quote_studio_clip":
+      case "quote_studio_voice":
+      case "quote_studio_music":
         return await quote(ctx, name, input);
       case "run_quote":
         return await runQuote(ctx, String(input.quote_id ?? ""));
@@ -565,7 +797,7 @@ function displayBlocks(m: SDKMessage): { role: "user" | "assistant"; content: un
  * One turn: saves your message, then runs Claude (through Claude Code) with this app's tools
  * until it answers. The conversation continues the chat's Claude Code session.
  */
-export async function runTurn(user: User, sessionId: string, text: string, onEvent: (e: AgentEvent) => void = () => {}) {
+export async function runTurn(user: User, sessionId: string, text: string, onEvent: (e: AgentEvent) => void = () => {}, opts: { page?: string } = {}) {
   const message = text.trim();
   if (!message) throw new InputError("Write a message");
   if (message.length > MAX_MESSAGE_CHARS) throw new InputError(`Keep messages under ${MAX_MESSAGE_CHARS} characters`);
@@ -593,7 +825,8 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
     }
     // Messages are saved as they arrive, so a turn that fails part-way still shows what happened.
     const result = await runClaude({
-      prompt: message,
+      // Where they are is context for Claude, not part of the saved message.
+      prompt: opts.page ? `[The person has this page open: ${opts.page}]\n\n${message}` : message,
       systemPrompt: SYSTEM,
       server: { name: SERVER, config: server, toolNames: Object.keys(TOOLS) },
       resume: session.cliSessionId,

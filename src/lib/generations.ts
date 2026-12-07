@@ -807,6 +807,34 @@ export async function createTalkGeneration(
   return gen;
 }
 
+const speechInput = z.object({
+  text: z.string().trim().min(1, "Write what the voice should say"),
+  voiceModelId: z.string().min(1, "Pick a voice"),
+  voice: z.string().min(1, "Pick a voice").max(200),
+  speed: z.number().min(0.5).max(2).default(1),
+});
+
+/** Speech from a script, saved to the library as an audio track (Studio's voice-overs). */
+export async function createSpeechGeneration(user: User, raw: unknown, opts: { meta?: Record<string, unknown> } = {}): Promise<Generation> {
+  const p = speechInput.safeParse(raw);
+  if (!p.success) throw new InputError(p.error.issues[0]?.message ?? "Invalid input");
+  const { text, voiceModelId, voice, speed } = p.data;
+  const model = await loadModel(voiceModelId, "tts");
+  const voices = model.capabilities.voices ?? [];
+  if (voices.length && !voices.some((v) => v.id === voice)) throw new InputError("That voice isn't offered by this model");
+  const max = model.capabilities.maxChars ?? 3000;
+  if (text.length > max) throw new InputError(`That script is too long for ${model.name} (${max} characters max)`);
+  const gen = await reserveAndCreateGeneration({
+    userId: user.id,
+    model,
+    kind: "tts",
+    inputs: { text, voice, speed, ...opts.meta },
+    estCostMicros: ttsCostMicros(model, text),
+  });
+  await enqueueOrRelease(gen);
+  return gen;
+}
+
 const PREVIEW_TEXT = "Hi! This is how I sound. I can read any script you write for me.";
 
 /** A short sample of a voice, made once and then reused by the whole team. */

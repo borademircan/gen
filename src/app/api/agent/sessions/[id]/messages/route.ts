@@ -6,7 +6,7 @@ import { InputError } from "@/lib/generations";
 // A turn can take several model calls and tool runs.
 export const maxDuration = 300;
 
-// { text } → runs one assistant turn, streamed as server-sent events:
+// { text, page? } → runs one assistant turn, streamed as server-sent events:
 //   message (a saved message), delta (reply text as it's written), tool (a tool call started),
 //   then done { session } or error { error, session }.
 // If the browser goes away mid-turn, the turn still finishes and is saved.
@@ -14,8 +14,10 @@ export async function POST(req: Request, ctx: RouteContext<"/api/agent/sessions/
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const { id } = await ctx.params;
-  const body = (await req.json().catch(() => null)) as { text?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { text?: unknown; page?: unknown } | null;
   const text = typeof body?.text === "string" ? body.text : "";
+  // The page the person has open (a path in this app), so "this project" means something.
+  const page = typeof body?.page === "string" && /^\/[\w\-/]{0,200}$/.test(body.page) ? body.page : undefined;
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
@@ -30,7 +32,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/agent/sessions/
         }
       };
       try {
-        await runTurn(user, id, text, (e) => send(e.type, e));
+        await runTurn(user, id, text, (e) => send(e.type, e), { page });
         send("done", { session: await getSession(user, id) });
       } catch (e) {
         if (!(e instanceof InputError)) console.error("[agent] turn failed", e);
