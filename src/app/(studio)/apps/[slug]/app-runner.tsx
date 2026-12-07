@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import type { Recipe } from "@/lib/apps";
 import type { AssetView, GenerationView } from "@/lib/generations";
@@ -8,17 +9,20 @@ import { GenerationCard } from "../../generation-card";
 import { useGenerationStreams } from "../../use-generation-streams";
 
 const field = "w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm outline-none focus:border-white/40";
+type CharacterOpt = { id: string; name: string; coverUrl: string | null };
 type StepInfo = { id: string; type: "image" | "video" | "talk"; modelName: string | null; estMicros: number };
 
 export function AppRunner({
   recipe,
   steps,
   images,
+  characters,
   initial,
 }: {
   recipe: Recipe;
   steps: StepInfo[];
   images: AssetView[];
+  characters: CharacterOpt[];
   initial: GenerationView[];
 }) {
   const { items, add } = useGenerationStreams(initial);
@@ -107,18 +111,42 @@ export function AppRunner({
                 {input.help && <p className="text-xs text-white/40">{input.help}</p>}
               </>
             )}
-            {input.type === "choice" && (
-              <div className="flex flex-wrap gap-2">
-                {input.options.map((o) => (
-                  <button key={o.value} type="button" onClick={() => set(input.id, o.value)} className={`rounded-full border px-3 py-1 text-sm ${values[input.id] === o.value ? "border-white bg-white text-black" : "border-white/15 text-white/70 hover:bg-white/10"}`}>
-                    {o.label}
-                  </button>
-                ))}
-              </div>
+            {input.type === "choice" && <ChoiceInput input={input} value={values[input.id]} onChange={(v) => set(input.id, v)} />}
+            {input.type === "character" && (
+              <>
+                {characters.length === 0 && (
+                  <p className="text-sm text-white/50">
+                    No characters yet.{" "}
+                    <Link href="/characters" className="underline hover:text-white">
+                      Make one first
+                    </Link>
+                    .
+                  </p>
+                )}
+                <ul className="flex flex-wrap gap-2">
+                  {characters.map((c) => (
+                    <li key={c.id}>
+                      <button type="button" onClick={() => set(input.id, c.id)} aria-pressed={values[input.id] === c.id} className={`flex items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-sm ${values[input.id] === c.id ? "border-white bg-white text-black" : "border-white/15 text-white/70 hover:bg-white/10"}`}>
+                        {c.coverUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={c.coverUrl} alt="" className="h-7 w-7 rounded-full object-cover" />
+                        ) : (
+                          <span className="h-7 w-7 rounded-full bg-white/10" />
+                        )}
+                        {c.name}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {input.help && <p className="text-xs text-white/40">{input.help}</p>}
+              </>
             )}
-            {input.type === "text" && (
-              <input value={values[input.id]} onChange={(e) => set(input.id, e.target.value)} maxLength={input.maxLength} placeholder={input.placeholder} aria-label={input.label} className={field} />
-            )}
+            {input.type === "text" &&
+              (input.multiline ? (
+                <textarea value={values[input.id]} onChange={(e) => set(input.id, e.target.value)} maxLength={input.maxLength} placeholder={input.placeholder} aria-label={input.label} rows={5} className={`${field} resize-y`} />
+              ) : (
+                <input value={values[input.id]} onChange={(e) => set(input.id, e.target.value)} maxLength={input.maxLength} placeholder={input.placeholder} aria-label={input.label} className={field} />
+              ))}
           </div>
         ))}
 
@@ -153,6 +181,55 @@ export function AppRunner({
           ))}
         </ul>
       </section>
+    </div>
+  );
+}
+
+type ChoiceDef = Extract<Recipe["inputs"][number], { type: "choice" }>;
+
+/** A choice, shown the way its Form field's type says: dropdown, buttons, checkbox or slider. */
+function ChoiceInput({ input, value, onChange }: { input: ChoiceDef; value: string; onChange: (v: string) => void }) {
+  const { options } = input;
+  if (input.display === "dropdown") {
+    return (
+      <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={input.label} className={field}>
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  if (input.display === "checkbox") {
+    // On/off settings: "true" is ticked, "false" isn't (else the first and second options).
+    const on = options.find((o) => o.value === "true") ?? options[0];
+    const off = options.find((o) => o.value === "false") ?? options.find((o) => o !== on) ?? on;
+    return (
+      <label className="flex items-center gap-2 text-sm text-white/80">
+        <input type="checkbox" checked={value === on.value} disabled={on === off} onChange={(e) => onChange(e.target.checked ? on.value : off.value)} className="size-4" />
+        {value === on.value ? on.label : off.label}
+      </label>
+    );
+  }
+  if (input.display === "slider") {
+    // Steps through the offered values in order, smallest first.
+    const sorted = [...options].sort((a, b) => Number(a.value) - Number(b.value));
+    const i = Math.max(0, sorted.findIndex((o) => o.value === value));
+    return (
+      <div className="flex items-center gap-3">
+        <input type="range" min={0} max={sorted.length - 1} step={1} value={i} onChange={(e) => onChange(sorted[Number(e.target.value)].value)} aria-label={input.label} aria-valuetext={sorted[i].label} className="w-full max-w-sm" />
+        <span className="min-w-12 text-sm tabular-nums text-white/80">{sorted[i].label}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap gap-2">
+      {options.map((o) => (
+        <button key={o.value} type="button" onClick={() => onChange(o.value)} aria-pressed={value === o.value} className={`rounded-full border px-3 py-1 text-sm ${value === o.value ? "border-white bg-white text-black" : "border-white/15 text-white/70 hover:bg-white/10"}`}>
+          {o.label}
+        </button>
+      ))}
     </div>
   );
 }

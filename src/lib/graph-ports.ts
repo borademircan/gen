@@ -78,6 +78,50 @@ export const SETTINGS: Partial<Record<NodeType, Record<string, { label: string; 
   lora: { scale: { label: "Strength", kind: "number" } },
 };
 
+/**
+ * How a Form field asks in the app. Choice types fill node settings they're connected to; text
+ * types put out text instead (into prompts and scripts, like a Text node).
+ */
+export const FIELD_TYPES = {
+  dropdown: { label: "Dropdown", text: false },
+  buttons: { label: "Buttons", text: false },
+  checkbox: { label: "Checkbox", text: false },
+  slider: { label: "Slider", text: false },
+  text: { label: "Text", text: true },
+  textarea: { label: "Long text", text: true },
+} as const;
+export type FieldType = keyof typeof FIELD_TYPES;
+
+/** A Form field's type; older boards have none, which means a dropdown. */
+export function fieldTypeOf(data: Record<string, unknown> | undefined): FieldType {
+  const t = data?.fieldType;
+  return typeof t === "string" && t in FIELD_TYPES ? (t as FieldType) : "dropdown";
+}
+
+export function isTextField(data: Record<string, unknown> | undefined): boolean {
+  return FIELD_TYPES[fieldTypeOf(data)].text;
+}
+
+/** What a node puts out: as OUTPUT, except a Form field of a text type puts out text. */
+export function outputOf(type: NodeType, data?: Record<string, unknown>): PortType {
+  return type === "field" && isTextField(data) ? "text" : OUTPUT[type];
+}
+
+/**
+ * The field types that suit what a Form field is connected to: a checkbox only for on/off settings,
+ * a slider only for numbers. Text types always (switching to one disconnects the settings).
+ */
+export function fieldTypesFor(kinds: SettingKind[]): FieldType[] {
+  return (Object.keys(FIELD_TYPES) as FieldType[]).filter(
+    (t) =>
+      FIELD_TYPES[t].text ||
+      t === "dropdown" ||
+      t === "buttons" ||
+      (t === "checkbox" && kinds.length > 0 && kinds.every((k) => k === "boolean")) ||
+      (t === "slider" && kinds.length > 0 && kinds.every((k) => k === "number")),
+  );
+}
+
 /** "set.duration" → "duration"; null for an ordinary input port. */
 export function settingOf(handle: string | null | undefined): string | null {
   return handle?.startsWith(SET_PREFIX) ? handle.slice(SET_PREFIX.length) : null;

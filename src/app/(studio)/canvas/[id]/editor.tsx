@@ -20,7 +20,7 @@ import "@xyflow/react/dist/style.css";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { QuotePart } from "@/lib/budget";
-import { INPUTS, OUTPUT, SETTINGS, settingOf, type NodeType } from "@/lib/graph-ports";
+import { INPUTS, isTextField, OUTPUT, outputOf, SETTINGS, settingOf, type NodeType } from "@/lib/graph-ports";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
 import { DeleteBoardButton } from "../delete-board-button";
@@ -120,11 +120,11 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
       // A Form field into a node setting: one field per setting.
       const setting = settingOf(c.targetHandle);
       if (setting) {
-        if (from.type !== "field" || !SETTINGS[to.type as NodeType]?.[setting]) return false;
+        if (from.type !== "field" || isTextField(from.data) || !SETTINGS[to.type as NodeType]?.[setting]) return false;
         return !getEdges().some((e) => e.target === c.target && e.targetHandle === c.targetHandle);
       }
       const port = INPUTS[to.type as NodeType]?.[c.targetHandle];
-      if (!port || OUTPUT[from.type as NodeType] !== port.type) return false;
+      if (!port || outputOf(from.type as NodeType, from.data) !== port.type) return false;
       const used = getEdges().filter((e) => e.target === c.target && e.targetHandle === c.targetHandle).length;
       if (used >= port.max) return false;
       // A loop: the new edge's target can already reach its source.

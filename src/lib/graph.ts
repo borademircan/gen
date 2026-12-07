@@ -12,7 +12,7 @@ import {
   InputError,
   type PendingOutput,
 } from "@/lib/generations";
-import { applyFields, INPUTS, OUTPUT, outputIndex, SETTINGS, settingOf } from "@/lib/graph-ports";
+import { applyFields, FIELD_TYPES, INPUTS, isTextField, outputIndex, outputOf, SETTINGS, settingOf, type FieldType } from "@/lib/graph-ports";
 import type { ExtraLora } from "@/lib/providers/types";
 import { enqueueReady } from "@/lib/waits";
 
@@ -74,14 +74,19 @@ const NODE_DEFS = z.discriminatedUnion("type", [
     type: z.literal("talk"),
     data: z.object({ talkModelId: z.string(), script: z.string().max(5000).default(""), voiceModelId: z.string(), voice: z.string() }),
   }),
-  /** Form field: a choice made when the board runs as an app; it fills the node settings it's connected to. */
+  /**
+   * Form field: something the app asks for. A choice type (dropdown, buttons, checkbox, slider) fills
+   * the node settings it's connected to; a text type puts out its text, like a Text node.
+   */
   z.object({
     id: nodeId,
     type: z.literal("field"),
     data: z.object({
       label: z.string().max(60).default(""),
+      fieldType: z.enum(Object.keys(FIELD_TYPES) as [FieldType, ...FieldType[]]).default("dropdown"),
       options: z.array(z.object({ value: z.string().max(200), label: z.string().max(200) })).max(60).default([]),
-      value: z.string().max(200).default(""),
+      value: z.string().max(2000).default(""),
+      placeholder: z.string().max(200).default(""),
     }),
   }),
   /** Read image: Claude reads the connected image and writes what the prompt asks for. */
@@ -124,6 +129,7 @@ export function validateGraph(raw: unknown): { graph: Graph; order: GraphNode[] 
       const def = SETTINGS[to.type]?.[setting];
       if (!def) throw new InputError(`A ${to.type} node has no "${setting}" setting`);
       if (from.type !== "field") throw new InputError(`Only a Form field can set the ${def.label.toLowerCase()} of node "${to.id}"`);
+      if (isTextField(from.data)) throw new InputError(`The text field "${from.data.label || from.id}" can't set the ${def.label.toLowerCase()}; connect it to a prompt or script`);
       const key = `${e.target}:${e.targetHandle}`;
       if (counts.has(key)) throw new InputError(`The ${def.label.toLowerCase()} of node "${to.id}" has two form fields`);
       counts.set(key, 1);
@@ -131,8 +137,9 @@ export function validateGraph(raw: unknown): { graph: Graph; order: GraphNode[] 
     }
     const port = INPUTS[to.type][e.targetHandle];
     if (!port) throw new InputError(`A ${to.type} node has no "${e.targetHandle}" input`);
-    if (OUTPUT[from.type] !== port.type) {
-      throw new InputError(`Can't connect a ${OUTPUT[from.type]} to the "${e.targetHandle}" input (it takes a ${port.type})`);
+    const out = outputOf(from.type, from.data);
+    if (out !== port.type) {
+      throw new InputError(`Can't connect a ${out} to the "${e.targetHandle}" input (it takes a ${port.type})`);
     }
     if (outputIndex(e.sourceHandle) > 0 && (from.type !== "image" || outputIndex(e.sourceHandle) >= from.data.numImages)) {
       throw new InputError(`Node "${from.id}" has no output ${e.sourceHandle}`);
@@ -227,7 +234,11 @@ export async function runGraph(
 
   try {
     for (const node of order) {
-      if (node.type === "field") continue; // its value is already in the settings it fills
+      if (node.type === "field") {
+        // A text field's answer feeds prompts like a Text node; a choice is already in the settings it fills.
+        if (isTextField(node.data)) out.set(node.id, [{ kind: "text", text: node.data.value }]);
+        continue;
+      }
       if (node.type === "text") {
         out.set(node.id, [{ kind: "text", text: node.data.text }]);
         continue;

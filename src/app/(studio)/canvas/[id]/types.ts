@@ -69,7 +69,7 @@ export function defaultData(type: NodeType, models: CanvasModels): NodeData {
     case "lora":
       return { url: "", name: "", triggerWords: "", scale: 0.8 };
     case "field":
-      return { label: "", options: [], value: "" };
+      return { label: "", fieldType: "dropdown", options: [], value: "", placeholder: "" };
     case "image": {
       const m = pick(models.image);
       return { modelId: m?.id ?? "", prompt: "", numImages: 1, ...imageSettings(m) };

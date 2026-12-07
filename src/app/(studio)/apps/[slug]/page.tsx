@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getApp, planApp } from "@/lib/apps";
+import { listCharacters } from "@/lib/characters";
 import { listGenerations } from "@/lib/generations";
 import { listRecentImages } from "@/lib/uploads";
 import { NewBoardButton } from "../../canvas/new-board-button";
@@ -11,10 +12,11 @@ export default async function AppPage({ params }: PageProps<"/apps/[slug]">) {
   const { slug } = await params;
   const recipe = await getApp(slug);
   if (!recipe) notFound();
-  const [plan, images, recent] = await Promise.all([
+  const [plan, images, recent, chars] = await Promise.all([
     planApp(recipe),
     listRecentImages(24),
     listGenerations({ appSlug: recipe.slug, limit: 24 }),
+    recipe.inputs.some((i) => i.type === "character") ? listCharacters() : Promise.resolve([]),
   ]);
   return (
     <div className="space-y-6">
@@ -35,6 +37,7 @@ export default async function AppPage({ params }: PageProps<"/apps/[slug]">) {
         recipe={recipe}
         steps={plan.map((p) => ({ id: p.id, type: p.type, modelName: p.model?.name ?? null, estMicros: p.estMicros }))}
         images={images}
+        characters={chars.map((c) => ({ id: c.id, name: c.name, coverUrl: c.cover?.url ?? null }))}
         initial={recent}
       />
     </div>

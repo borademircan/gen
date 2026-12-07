@@ -3,13 +3,15 @@ import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { Model, User } from "@/db/schema";
+import { getCharacter } from "@/lib/characters";
 import { estimateTalkMicros, InputError, listGenerations, listModels } from "@/lib/generations";
 import { runGraph, validateGraph } from "@/lib/graph";
-import { applyFields, settingOf, type NodeType } from "@/lib/graph-ports";
+import { applyFields, fieldTypeOf, isTextField, settingOf, type NodeType } from "@/lib/graph-ports";
 import { estimateImageMicros, estimateVideoMicros, type ImageSize } from "@/lib/pricing";
 
 // One-click apps (Phase 6, milestone 3): an app is a board graph plus the inputs a person fills in.
 // - An image input fills the Image (library) node bound to it (data.input = the input's id).
+// - A character input fills the Character node bound to it (picked from the studio's characters).
 // - A text or choice input fills {{id}} placeholders in node prompts, scripts and texts, and any
 //   Text node bound to it.
 // - A generating node may list preferred models (data.models); the first one set up is used.
@@ -24,15 +26,21 @@ const inputDef = z.discriminatedUnion("type", [
     type: z.literal("choice"),
     label: z.string(),
     options: z.array(z.object({ value: z.string().min(1), label: z.string() })).min(1),
+    /** How the app shows it (a Form field's type). Apps from before field types show buttons. */
+    display: z.enum(["dropdown", "buttons", "checkbox", "slider"]).default("buttons"),
   }),
   z.object({
     id,
     type: z.literal("text"),
     label: z.string(),
     placeholder: z.string().optional(),
-    maxLength: z.number().int().min(1).max(500).default(200),
+    maxLength: z.number().int().min(1).max(2000).default(200),
     optional: z.boolean().default(false),
+    /** A text area instead of a one-line box. */
+    multiline: z.boolean().default(false),
   }),
+  /** One of the studio's characters, picked when the app runs. */
+  z.object({ id, type: z.literal("character"), label: z.string(), help: z.string().optional() }),
 ]);
 
 const NODE_TYPES = ["text", "image-asset", "character", "lora", "field", "image", "video", "talk", "read"] as const;
@@ -77,7 +85,12 @@ export function parseRecipe(raw: unknown, source = "recipe"): Recipe {
     const input = typeof n.data.input === "string" ? inputs.get(n.data.input) : undefined;
     if (n.data.input !== undefined) {
       if (!input) throw new Error(`${source}: node "${n.id}" is bound to input "${n.data.input}", which doesn't exist`);
-      const fits = n.type === "image-asset" ? input.type === "image" : n.type === "text" ? input.type !== "image" : n.type === "field" ? input.type === "choice" : false;
+      const fits =
+        n.type === "image-asset" ? input.type === "image"
+        : n.type === "text" ? input.type === "text" || input.type === "choice"
+        : n.type === "field" ? input.type === (isTextField(n.data) ? "text" : "choice")
+        : n.type === "character" ? input.type === "character"
+        : false;
       if (!fits) throw new Error(`${source}: node "${n.id}" (${n.type}) can't take the ${input.type} input "${input.id}"`);
       bound.add(input.id);
     }
@@ -85,7 +98,7 @@ export function parseRecipe(raw: unknown, source = "recipe"): Recipe {
       if (typeof n.data[f] !== "string") continue;
       for (const m of (n.data[f] as string).matchAll(PLACEHOLDER)) {
         const ref = inputs.get(m[1]);
-        if (!ref || ref.type === "image") throw new Error(`${source}: node "${n.id}" uses {{${m[1]}}}, which isn't a text or choice input`);
+        if (!ref || (ref.type !== "text" && ref.type !== "choice")) throw new Error(`${source}: node "${n.id}" uses {{${m[1]}}}, which isn't a text or choice input`);
         bound.add(ref.id);
       }
     }
@@ -98,6 +111,7 @@ export function parseRecipe(raw: unknown, source = "recipe"): Recipe {
 
 function fillForCheck(n: RecipeNode): Record<string, unknown> {
   if (n.type === "image-asset") return { ...n.data, assetId: n.data.assetId || DUMMY_ASSET };
+  if (n.type === "character") return { ...n.data, characterId: n.data.characterId || DUMMY_ASSET };
   return n.data;
 }
 
@@ -241,6 +255,7 @@ async function appGraph(recipe: Recipe, values: Record<string, string>) {
       data.assetId = values[bound];
     }
     if (bound && n.type === "text") data.text = values[bound] ?? "";
+    if (bound && n.type === "character") data.characterId = values[bound] ?? "";
     if (bound && n.type === "field") data.value = values[bound] ?? "";
     for (const f of TEXT_FIELDS) if (typeof data[f] === "string") data[f] = fill(data[f] as string, recipe, values);
     filled.push({ ...n, data });
@@ -249,7 +264,11 @@ async function appGraph(recipe: Recipe, values: Record<string, string>) {
   // the fields themselves (and their connections) aren't part of the run.
   const nodes: { id: string; type: string; data: Record<string, unknown> }[] = [];
   for (const n of applyFields(filled, recipe.graph.edges)) {
-    if (n.type === "field") continue;
+    if (n.type === "field") {
+      // A text field's answer feeds prompts, so it runs as a Text node; a choice is already in its settings.
+      if (isTextField(n.data)) nodes.push({ id: n.id, type: "text", data: { text: String(n.data.value ?? "") } });
+      continue;
+    }
     let data = n.data;
     if (generating(n.type)) {
       const hasImages = recipe.graph.edges.some((e) => e.target === n.id && e.targetHandle === "images" && !dropped.has(e.source));
@@ -277,6 +296,8 @@ export async function runApp(user: User, slug: string, rawValues: unknown) {
     } else if (input.type === "text") {
       if (!val && !input.optional) throw new InputError(`Fill in "${input.label}"`);
       if (val.length > input.maxLength) throw new InputError(`"${input.label}" is too long`);
+    } else if (input.type === "character") {
+      if (!(await getCharacter(val))) throw new InputError(`Pick a character for "${input.label}"`);
     } else if (!val && !input.optional) {
       throw new InputError(`Add an image for "${input.label}"`);
     }
@@ -315,7 +336,12 @@ export async function boardFromRecipe(recipe: Pick<Recipe, "inputs" | "graph">):
     delete data.input;
     if (input && n.type === "image-asset") data = { ...data, assetId: "", ask: true, label: input.label };
     if (input && n.type === "text") data = { ...data, text: defaults[input.id] ?? "", ask: true, label: input.label };
-    if (input && n.type === "field") data = { ...data, label: input.label };
+    if (input && n.type === "field") {
+      // Keep the field's type (older apps have none: a choice shows as its display, text as a box).
+      const type = input.type === "text" ? (input.multiline ? "textarea" : "text") : input.type === "choice" ? input.display : "dropdown";
+      data = { ...data, label: input.label, fieldType: data.fieldType ?? type, ...(input.type === "text" ? { placeholder: input.placeholder ?? "" } : {}) };
+    }
+    if (input && n.type === "character") data = { ...data, characterId: "", ask: true, label: input.label };
     for (const f of TEXT_FIELDS) if (typeof data[f] === "string") data[f] = fill(data[f] as string, asRecipe, defaults);
     if (generating(n.type)) {
       const hasImages = recipe.graph.edges.some((e) => e.target === n.id && e.targetHandle === "images");
@@ -422,12 +448,26 @@ export async function saveBoardAsApp(canvasId: string, board: { nodes: BoardNode
     const label = String(data.label ?? "").trim().slice(0, 60);
     delete data.ask;
     delete data.label;
-    if (ask && (n.type === "image-asset" || n.type === "text")) {
+    if (ask && n.type === "character") {
+      const inputId = `in_${inputs.length + 1}`;
+      inputs.push({ id: inputId, type: "character", label: label || "Character" });
+      data.input = inputId;
+      data.characterId = "";
+    } else if (ask && (n.type === "image-asset" || n.type === "text")) {
       const inputId = `in_${inputs.length + 1}`;
       if (n.type === "image-asset") inputs.push({ id: inputId, type: "image", label: label || "Image", optional: false });
-      else inputs.push({ id: inputId, type: "text", label: label || "Text", placeholder: String(data.text ?? "").slice(0, 100) || undefined, maxLength: 500, optional: false });
+      else inputs.push({ id: inputId, type: "text", label: label || "Text", placeholder: String(data.text ?? "").slice(0, 100) || undefined, maxLength: 500, optional: false, multiline: false });
       data.input = inputId;
       if (n.type === "image-asset") data.assetId = "";
+    } else if (n.type === "field" && isTextField(data)) {
+      // A text Form field becomes a text box (or area) in the app; its edges carry text into prompts.
+      const name = label || "Text";
+      if (!board.edges.some((e) => e.source === n.id)) throw new InputError(`The form field “${name}” isn't connected to a prompt or script.`);
+      const multiline = fieldTypeOf(data) === "textarea";
+      const inputId = `in_${inputs.length + 1}`;
+      const placeholder = String(data.placeholder ?? "").trim() || undefined;
+      inputs.push({ id: inputId, type: "text", label: name, placeholder, maxLength: multiline ? 2000 : 500, optional: false, multiline });
+      data.input = inputId;
     } else if (n.type === "field") {
       // A Form field becomes a choice in the app, starting with the board's own pick.
       const name = label || "Choice";
@@ -439,7 +479,8 @@ export async function saveBoardAsApp(canvasId: string, board: { nodes: BoardNode
       const first = options.findIndex((o) => o.value === data.value);
       if (first > 0) options.unshift(...options.splice(first, 1));
       const inputId = `in_${inputs.length + 1}`;
-      inputs.push({ id: inputId, type: "choice", label: name, options });
+      const shown = fieldTypeOf(data);
+      inputs.push({ id: inputId, type: "choice", label: name, options, display: shown === "text" || shown === "textarea" ? "dropdown" : shown });
       data.input = inputId;
       data.options = options;
       data.value = options[0].value;

@@ -1,9 +1,9 @@
 "use client";
 
-import { Handle, Position, useEdges, useNodes, useReactFlow, type NodeProps } from "@xyflow/react";
+import { Handle, Position, useEdges, useNodes, useReactFlow, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import Link from "next/link";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { INPUTS, OUTPUT, SET_PREFIX, SETTINGS, settingOf, type NodeType, type PortType } from "@/lib/graph-ports";
+import { FIELD_TYPES, fieldTypeOf, fieldTypesFor, INPUTS, OUTPUT, outputOf, SET_PREFIX, SETTINGS, settingOf, type FieldType, type NodeType, type PortType, type SettingKind } from "@/lib/graph-ports";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { formatUsd, IMAGE_ASPECT_LABELS, IMAGE_SIZE_LABELS, type ImageSize } from "@/lib/pricing";
 import type { LoraHit, LoraSource } from "@/lib/loras";
@@ -44,11 +44,10 @@ const area = `${field} nowheel resize-y`;
 
 // ---------- Frame: title, ports, result ----------
 
-function Shell({ id, type, children }: { id: string; type: NodeType; children: React.ReactNode }) {
+function Shell({ id, type, out = OUTPUT[type], children }: { id: string; type: NodeType; out?: PortType; children: React.ReactNode }) {
   const { run, busy } = useCanvas();
   const { deleteElements } = useReactFlow();
   const inputs = Object.entries(INPUTS[type]);
-  const out = OUTPUT[type];
   const generates = type === "image" || type === "video" || type === "talk" || type === "read";
   return (
     <div className="w-72 rounded-xl border border-white/15 bg-neutral-900 text-white shadow-xl">
@@ -168,14 +167,14 @@ function ModelSelect({ value, models, onChange }: { value: string; models: Canva
   );
 }
 
-/** Marks a Text or Image node as a field the app asks for, when this board is saved as an app. */
-function AskWhenRun({ id, data, kind }: { id: string; data: NodeData; kind: "text" | "image" }) {
+/** Marks a Text, Image or Character node as a field the app asks for, when this board is saved as an app. */
+function AskWhenRun({ id, data, kind }: { id: string; data: NodeData; kind: "text" | "image" | "character" }) {
   const { update } = useCanvas();
   const ask = Boolean(data.ask);
   return (
     <div className="space-y-1 border-t border-white/10 pt-2">
       <label className="nodrag flex items-center gap-2 text-[10px] text-white/70" title="When this board is saved as an app, the app asks for this">
-        <input type="checkbox" checked={ask} onChange={(e) => update(id, { ask: e.target.checked, label: data.label ?? (kind === "image" ? "Photo" : "Text") })} />
+        <input type="checkbox" checked={ask} onChange={(e) => update(id, { ask: e.target.checked, label: data.label ?? (kind === "image" ? "Photo" : kind === "character" ? "Character" : "Text") })} />
         Ask when run (as an app)
       </label>
       {ask && (
@@ -229,9 +228,45 @@ function SettingRow({ id, type, k, children }: { id: string; type: NodeType; k: 
  */
 export function FieldNode({ id, data }: P) {
   const { models, update } = useCanvas();
+  const { setEdges } = useReactFlow();
+  const updateInternals = useUpdateNodeInternals();
   const edges = useEdges();
   const nodes = useNodes();
+  const fieldType = fieldTypeOf(data);
+  const isText = FIELD_TYPES[fieldType].text;
+  const out = outputOf("field", data);
   const targets = edges.filter((e) => e.source === id && settingOf(e.targetHandle)).map((e) => ({ key: settingOf(e.targetHandle)!, node: nodes.find((x) => x.id === e.target) }));
+  // Which types fit what's connected (a checkbox for on/off settings, a slider for numbers); all until connected.
+  const kinds = targets.map(({ key, node }) => (node ? SETTINGS[node.type as NodeType]?.[key]?.kind : undefined)).filter((k): k is SettingKind => Boolean(k));
+  const allowed = kinds.length ? fieldTypesFor(kinds) : (Object.keys(FIELD_TYPES) as FieldType[]);
+  const misfit = !allowed.includes(fieldType);
+  useEffect(() => {
+    if (misfit) update(id, { fieldType: "dropdown" });
+  }, [misfit, id, update]);
+  // The output dot changes between "setting" and "text" with the type.
+  useEffect(() => updateInternals(id), [out, id, updateInternals]);
+
+  function setType(t: FieldType) {
+    // Switching between a choice and text: the old connections no longer fit, so they go.
+    if (FIELD_TYPES[t].text !== isText) {
+      setEdges((es) => es.filter((e) => e.source !== id));
+      update(id, { fieldType: t, options: [], value: "" });
+    } else update(id, { fieldType: t });
+  }
+
+  const typePicker = (
+    <label className="block space-y-0.5 text-[10px] text-white/50">
+      <span>Type</span>
+      <select value={fieldType} onChange={(e) => setType(e.target.value as FieldType)} className={field}>
+        {allowed.map((t) => (
+          <option key={t} value={t}>
+            {FIELD_TYPES[t].label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
   const lists = targets.map(({ key, node }) => (node ? settingChoices(node.type, node.data as NodeData, key, models) : []));
   // Until a pick is made, the field starts on the setting's own value.
   const own = targets[0]?.node ? String(targets[0].node.data[targets[0].key] ?? "") : "";
@@ -252,9 +287,30 @@ export function FieldNode({ id, data }: P) {
     update(id, { options: next, value: next.some((o) => o.value === value) ? value : next[0].value });
   }
 
+  if (isText) {
+    const max = fieldType === "textarea" ? 2000 : 500;
+    return (
+      <Shell id={id} type="field" out={out}>
+        <input value={String(data.label ?? "")} onChange={(e) => update(id, { label: e.target.value })} placeholder="Label in the app, e.g. Your idea" maxLength={60} className={field} />
+        {typePicker}
+        <input value={String(data.placeholder ?? "")} onChange={(e) => update(id, { placeholder: e.target.value })} placeholder="Hint inside the box (optional)" maxLength={200} className={field} />
+        <label className="block space-y-0.5 text-[10px] text-white/50">
+          <span>Starts with (also used when you run the board)</span>
+          {fieldType === "textarea" ? (
+            <textarea value={String(data.value ?? "")} onChange={(e) => update(id, { value: e.target.value })} rows={3} maxLength={max} className={area} />
+          ) : (
+            <input value={String(data.value ?? "")} onChange={(e) => update(id, { value: e.target.value })} maxLength={max} className={field} />
+          )}
+        </label>
+        <p className="text-[10px] leading-snug text-white/40">Connect the yellow dot on the right to a Prompt or Script. The app asks for this text.</p>
+      </Shell>
+    );
+  }
+
   return (
-    <Shell id={id} type="field">
+    <Shell id={id} type="field" out={out}>
       <input value={String(data.label ?? "")} onChange={(e) => update(id, { label: e.target.value })} placeholder="Label in the app, e.g. Aspect ratio" maxLength={60} className={field} />
+      {typePicker}
       {choices.length === 0 ? (
         <p className="text-[10px] leading-snug text-white/40">
           Connect the orange dot on the right to a setting&apos;s orange dot (model, ratio, duration, voice…). When the board is saved as an app, the app asks for this choice.
@@ -367,6 +423,7 @@ export function CharacterNode({ id, data }: P) {
         // eslint-disable-next-line @next/next/no-img-element
         <img src={chosen.coverUrl} alt="" className="h-20 w-20 rounded object-cover" />
       )}
+      <AskWhenRun id={id} data={data} kind="character" />
     </Shell>
   );
 }
