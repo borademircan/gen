@@ -12,7 +12,7 @@ import {
   InputError,
   type PendingOutput,
 } from "@/lib/generations";
-import { applyFields, FIELD_TYPES, fieldPutsOutText, INPUTS, outputIndex, outputOf, SETTINGS, settingOf, type FieldType } from "@/lib/graph-ports";
+import { applyFields, FIELD_TYPES, fieldPutsOutText, fieldText, INPUTS, outputIndex, outputOf, SETTINGS, settingOf, type FieldType } from "@/lib/graph-ports";
 import type { ExtraLora } from "@/lib/providers/types";
 import { enqueueReady } from "@/lib/waits";
 
@@ -238,8 +238,8 @@ export async function runGraph(
   try {
     for (const node of order) {
       if (node.type === "field") {
-        // Text fields and custom-value choices feed prompts like a Text node; a setting choice is already in the settings it fills.
-        if (fieldPutsOutText(node.data)) out.set(node.id, [{ kind: "text", text: node.data.value }]);
+        // Text fields and custom-value choices feed prompts as "Label: value"; a setting choice is already in the settings it fills.
+        if (fieldPutsOutText(node.data)) out.set(node.id, [{ kind: "text", text: fieldText(node.data) }]);
         continue;
       }
       if (node.type === "text") {

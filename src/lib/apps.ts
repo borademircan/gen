@@ -6,7 +6,7 @@ import type { Model, User } from "@/db/schema";
 import { getCharacter } from "@/lib/characters";
 import { estimateTalkMicros, InputError, listGenerations, listModels } from "@/lib/generations";
 import { runGraph, validateGraph } from "@/lib/graph";
-import { applyFields, fieldPutsOutText, fieldTypeOf, hasCustomValues, isTextField, settingOf, type NodeType } from "@/lib/graph-ports";
+import { applyFields, fieldPutsOutText, fieldText, fieldTypeOf, hasCustomValues, isTextField, settingOf, type NodeType } from "@/lib/graph-ports";
 import { estimateImageMicros, estimateVideoMicros, type ImageSize } from "@/lib/pricing";
 
 // One-click apps (Phase 6, milestone 3): an app is a board graph plus the inputs a person fills in.
@@ -268,7 +268,11 @@ async function appGraph(recipe: Recipe, values: Record<string, string>) {
   for (const n of applyFields(filled, recipe.graph.edges)) {
     if (n.type === "field") {
       // A text field's answer feeds prompts, so it runs as a Text node; a choice is already in its settings.
-      if (fieldPutsOutText(n.data)) nodes.push({ id: n.id, type: "text", data: { text: String(n.data.value ?? "") } });
+      if (fieldPutsOutText(n.data)) {
+        // Goes into the prompt as "Label: value", with the label the app shows.
+        const label = recipe.inputs.find((i) => i.id === n.data.input)?.label ?? n.data.label;
+        nodes.push({ id: n.id, type: "text", data: { text: fieldText({ ...n.data, label }) } });
+      }
       continue;
     }
     let data = n.data;

@@ -115,6 +115,13 @@ export function fieldPutsOutText(data: Record<string, unknown> | undefined): boo
   return isTextField(data) || hasCustomValues(data);
 }
 
+/** The text a Form field adds to a prompt or script: "Label: value" (just the value without a label; nothing when empty). */
+export function fieldText(data: Record<string, unknown> | undefined): string {
+  const value = String(data?.value ?? "").trim();
+  const label = String(data?.label ?? "").trim();
+  return value && label ? `${label}: ${value}` : value;
+}
+
 /** What a node puts out: as OUTPUT, except a Form field that puts out text. */
 export function outputOf(type: NodeType, data?: Record<string, unknown>): PortType {
   return type === "field" && fieldPutsOutText(data) ? "text" : OUTPUT[type];
