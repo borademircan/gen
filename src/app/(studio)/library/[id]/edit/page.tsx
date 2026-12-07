@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Scene } from "@/lib/animation/source";
 import { getGenerationView, inpaintModel, isEditableAnimation, listGenerations, reviseModels } from "@/lib/generations";
-import { estimateImageMicros, formatUsd, imageCostMicros } from "@/lib/pricing";
+import { estimateImageMicros, formatUsd } from "@/lib/pricing";
 import { ImageEditor } from "./image-editor";
 import { SceneEditor } from "./scene-editor";
 
@@ -49,7 +49,7 @@ export default async function EditPage({ params, searchParams }: PageProps<"/lib
             images={images}
             current={current}
             reviseModels={revise.map((m) => ({ id: m.id, name: m.name, price: formatUsd(estimateImageMicros(m.pricing, null, 1)) }))}
-            inpaintPrice={inpaint && current.width && current.height ? formatUsd(imageCostMicros(inpaint.pricing, current.width, current.height)) : null}
+            inpaintUsdPerMegapixel={inpaint ? inpaint.pricing.usd : null}
             versions={versions}
           />
         ) : (

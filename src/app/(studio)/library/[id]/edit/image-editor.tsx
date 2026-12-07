@@ -17,14 +17,15 @@ export function ImageEditor({
   images,
   current,
   reviseModels,
-  inpaintPrice,
+  inpaintUsdPerMegapixel,
   versions,
 }: {
   id: string;
   images: AssetView[];
   current: AssetView;
   reviseModels: { id: string; name: string; price: string }[];
-  inpaintPrice: string | null;
+  /** FLUX Fill's price per started megapixel; null when it isn't set up. */
+  inpaintUsdPerMegapixel: number | null;
   versions: GenerationView[];
 }) {
   const [mode, setMode] = useState<"revise" | "inpaint">("revise");
@@ -32,7 +33,9 @@ export function ImageEditor({
   const [instruction, setInstruction] = useState("");
   const [brush, setBrush] = useState(40);
   const [strokes, setStrokes] = useState<Stroke[]>([]);
-  const [size, setSize] = useState<{ w: number; h: number } | null>(current.width && current.height ? { w: current.width, h: current.height } : null);
+  // The mask is drawn at the size the image really is (as loaded), never the size on record.
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const img = useRef<HTMLImageElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -51,6 +54,12 @@ export function ImageEditor({
     [strokes],
   );
   useEffect(() => redraw(), [redraw, size, mode]);
+
+  // An image that loaded before the page became interactive fires no load event.
+  useEffect(() => {
+    const el = img.current;
+    if (el?.complete && el.naturalWidth) setSize({ w: el.naturalWidth, h: el.naturalHeight });
+  }, []);
 
   /** A pointer position in image pixels, and how many image pixels one screen pixel is. */
   function at(e: React.PointerEvent<HTMLCanvasElement>): { p: [number, number]; scale: number } {
@@ -123,6 +132,8 @@ export function ImageEditor({
       {label}
     </button>
   );
+  const inpaintPrice =
+    inpaintUsdPerMegapixel == null ? null : size ? `$${(Math.ceil((size.w * size.h) / 1_000_000) * inpaintUsdPerMegapixel).toFixed(2)}` : "…";
   const price = mode === "inpaint" ? inpaintPrice : reviseModels.find((m) => m.id === modelId)?.price;
   const ready = instruction.trim() && (mode === "revise" ? Boolean(modelId) : strokes.length > 0 && Boolean(inpaintPrice));
 
@@ -147,11 +158,12 @@ export function ImageEditor({
       <div className="relative mx-auto w-fit max-w-full">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
+          ref={img}
           src={current.url}
           alt="Image to edit"
           className="block max-h-[65vh] max-w-full rounded-xl select-none"
           draggable={false}
-          onLoad={(e) => !size && setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+          onLoad={(e) => setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
         />
         {mode === "inpaint" && size && (
           <canvas

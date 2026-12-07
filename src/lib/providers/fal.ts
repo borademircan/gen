@@ -51,6 +51,8 @@ type Family =
   | "flux-lora"
   | "flux"
   | "flux-fill"
+  | "kontext"
+  | "seedream-edit"
   | "nano-banana"
   | "kling"
   | "veo"
@@ -71,6 +73,8 @@ function family(model: Model): Family {
   if (e === "fal-ai/flux-lora-portrait-trainer") return "lora-portrait-train";
   if (e === "fal-ai/flux-lora") return "flux-lora";
   if (e === "fal-ai/flux-pro/v1/fill") return "flux-fill";
+  if (e.startsWith("fal-ai/flux-pro/kontext")) return "kontext";
+  if (e.startsWith("fal-ai/bytedance/seedream/") && e.endsWith("/edit")) return "seedream-edit";
   if (e.startsWith("fal-ai/flux")) return "flux";
   if (e.startsWith("fal-ai/nano-banana")) return "nano-banana";
   if (e.startsWith("fal-ai/kling-video")) return "kling";
@@ -138,6 +142,14 @@ export function toFalInput(
     if (!referenceUrls?.[0] || !maskUrl) throw new Error("Inpainting needs the image and the painted mask");
     // Most permissive tolerance, in line with the safety checker being off elsewhere (owner's request).
     return { prompt: i.prompt, image_url: referenceUrls[0], mask_url: maskUrl, num_images: 1, output_format: "png", safety_tolerance: "6" };
+  }
+  if (f === "kontext" || f === "seedream-edit") {
+    const i = inputs as ImageInputs;
+    if (!referenceUrls?.length) throw new Error("This model edits an image: send one");
+    // No aspect ratio or size: both keep the input's shape. Filters at their most permissive (owner's request).
+    return f === "kontext"
+      ? { prompt: i.prompt, image_url: referenceUrls[0], num_images: 1, output_format: "png", safety_tolerance: "6" }
+      : { prompt: i.prompt, image_urls: referenceUrls, num_images: 1, image_size: "auto_2K", enable_safety_checker: false };
   }
   if (f === "flux" || f === "nano-banana") {
     const i = inputs as ImageInputs;

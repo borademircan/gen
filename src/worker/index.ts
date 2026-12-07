@@ -14,6 +14,7 @@ import { uploadToFal } from "@/lib/providers/fal";
 import { needsRehost, singleLayoutLora } from "@/lib/loras";
 import { refreshSecrets, secret } from "@/lib/secrets";
 import { audioDurationSeconds } from "@/lib/audio";
+import { imageDimensions, imageTypeOf } from "@/lib/image-size";
 import type { ImageInputs, StartImage, TalkInputs, TrainingInputs, TtsInputs, VideoInputs } from "@/lib/providers/types";
 import { deleteObject, extForContentType, putObject, readObject } from "@/lib/storage";
 import { hasUnfilledWaits, pendingWaits, releaseFrom, waitersOf } from "@/lib/waits";
@@ -362,19 +363,23 @@ async function finalize(gen: Generation, model: Model) {
   try {
     for (const [i, o] of outputs.entries()) {
       const data = o.data ?? (await download(o.url!));
-      const key = `generations/${gen.id}/${i}.${extForContentType(o.contentType)}`;
-      await putObject(key, data, o.contentType);
+      // Trust the bytes over the provider's label (fal calls some PNGs JPEG).
+      const contentType = (o.contentType.startsWith("image/") && imageTypeOf(data)) || o.contentType;
+      const key = `generations/${gen.id}/${i}.${extForContentType(contentType)}`;
+      await putObject(key, data, contentType);
       const isAudio = o.contentType.startsWith("audio/");
       const isText = o.contentType.startsWith("text/");
       // Speech outputs carry no length, so measure it (talking clips are billed by it).
       const measured = isAudio && o.durationS == null ? audioDurationSeconds(data, o.contentType) : null;
+      // Images are measured from the file: the size asked for isn't always the size made (inpainting needs the real one).
+      const dims = contentType.startsWith("image/") ? imageDimensions(data, contentType) : null;
       await db().insert(assets).values({
         generationId: gen.id,
-        type: o.contentType.startsWith("video/") ? "video" : isAudio ? "audio" : isText ? "text" : "image",
+        type: contentType.startsWith("video/") ? "video" : isAudio ? "audio" : isText ? "text" : "image",
         storageKey: key,
-        contentType: o.contentType,
-        width: isAudio || isText ? null : (o.width ?? fw),
-        height: isAudio || isText ? null : (o.height ?? fh),
+        contentType: contentType,
+        width: isAudio || isText ? null : (dims?.width ?? o.width ?? fw),
+        height: isAudio || isText ? null : (dims?.height ?? o.height ?? fh),
         durationS: o.durationS ?? (measured != null ? Math.ceil(measured) : (gen.kind === "lipsync" ? talkSeconds : null)),
       });
     }

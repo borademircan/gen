@@ -12,7 +12,8 @@ import { checkLoraUrl } from "@/lib/loras";
 import { EXTRA_LORA_SCALE, LORA_SCALE } from "@/lib/providers/types";
 import { withLiveVoices } from "@/lib/providers/elevenlabs";
 import { enqueueSubmit } from "@/lib/queue";
-import { deleteObject, publicUrl } from "@/lib/storage";
+import { imageDimensions } from "@/lib/image-size";
+import { deleteObject, publicUrl, readObject } from "@/lib/storage";
 import { addWaits, waitersOf, type Wait } from "@/lib/waits";
 
 const { generations, models, assets, users, folderGenerations } = schema;
@@ -32,7 +33,7 @@ const openPrompt = z.string().trim().max(2000, "Prompt is too long (2000 charact
 // ---------- Models ----------
 
 /** Enabled models of a kind whose provider is configured on this server. */
-/** Models on offer. The inpainting model is left out (it needs a painted mask; Edit image uses it) unless asked for. */
+/** Models on offer. Edit-only and inpainting models are left out (they need an image or a painted mask; Edit image uses them) unless asked for. */
 export async function listModels(kind: Model["kind"], opts: { withInpaint?: boolean } = {}): Promise<Model[]> {
   await refreshSecrets(); // a provider counts as set up once its key is saved
   const rows = await db()
@@ -41,7 +42,9 @@ export async function listModels(kind: Model["kind"], opts: { withInpaint?: bool
     .where(and(eq(models.kind, kind), eq(models.enabled, true)))
     .orderBy(models.sortOrder);
   return Promise.all(
-    rows.filter((m) => getProvider(m.provider).configured() && (opts.withInpaint || !m.capabilities.requiresMask)).map(withLiveVoices),
+    rows
+      .filter((m) => getProvider(m.provider).configured() && (opts.withInpaint || (!m.capabilities.requiresMask && !m.capabilities.editOnly)))
+      .map(withLiveVoices),
   );
 }
 
@@ -136,6 +139,21 @@ export async function createImageGeneration(
   const caps = model.capabilities;
   if (imageCount > 4) throw new InputError("Use at most 4 input images");
   if (caps.requiresMask) return createInpaint(user, model, parsed.data, opts);
+  if (caps.editOnly) {
+    if (inputImageAssetIds.length !== 1 || pending.length) throw new InputError(`${model.name} edits one library image`);
+    const [img] = await db().select().from(assets).where(eq(assets.id, inputImageAssetIds[0]));
+    if (!img || img.type !== "image" || !START_IMAGE_TYPES.includes(img.contentType)) throw new InputError("Pick a PNG, JPEG or WebP image from the library");
+    const gen = await reserveAndCreateGeneration({
+      userId: user.id,
+      model,
+      kind: "image",
+      inputs: { prompt, numImages: 1, inputImageAssetIds, ...opts.meta },
+      estCostMicros: estimateImageMicros(model.pricing, null, 1),
+      parentId: opts.parentId,
+    });
+    if (opts.enqueue !== false) await enqueueOrRelease(gen);
+    return gen;
+  }
   if (parsed.data.maskAssetId) throw new InputError(`${model.name} can't inpaint. Use Edit image on the picture instead.`);
   if (imageCount) {
     if (!caps.supportsReferences) throw new InputError(`${model.name} can't edit images`);
@@ -233,15 +251,19 @@ async function createInpaint(
   const mask = found.find((a) => a.id === data.maskAssetId);
   if (!image || image.type !== "image" || !START_IMAGE_TYPES.includes(image.contentType)) throw new InputError("Pick a PNG, JPEG or WebP image from the library");
   if (!mask || !mask.storageKey.startsWith("masks/")) throw new InputError("Paint the area to change first");
-  if (!image.width || !image.height) throw new InputError("Couldn't read that image's size");
-  if (mask.width !== image.width || mask.height !== image.height) throw new InputError("The painted area doesn't match the image's size. Reload and paint again.");
+  // Measured from the file: older results recorded the size asked for, not always the size made.
+  const size = imageDimensions(await readObject(image.storageKey), image.contentType);
+  if (!size) throw new InputError("Couldn't read that image's size");
+  if (mask.width !== size.width || mask.height !== size.height) {
+    throw new InputError(`The painted area (${mask.width}×${mask.height}) doesn't match the image (${size.width}×${size.height}). Reload the page and paint again.`);
+  }
   const gen = await reserveAndCreateGeneration({
     userId: user.id,
     model,
     kind: "image",
     inputs: { prompt: data.prompt, numImages: 1, inputImageAssetIds: [imageId], maskAssetId: mask.id, ...opts.meta },
     // Billed per started megapixel of the image (the output keeps its size).
-    estCostMicros: imageCostMicros(model.pricing, image.width, image.height, 1),
+    estCostMicros: imageCostMicros(model.pricing, size.width, size.height, 1),
     parentId: opts.parentId,
   });
   if (opts.enqueue !== false) await enqueueOrRelease(gen);
@@ -266,9 +288,11 @@ export async function inpaintModel(): Promise<Model | null> {
   return (await listModels("image", { withInpaint: true })).find((m) => m.capabilities.requiresMask) ?? null;
 }
 
-/** Models that can redraw a whole image from an instruction (Nano Banana's edit endpoints). */
+/** Models that can redraw a whole image from an instruction: Nano Banana's edit endpoints, Kontext, Seedream. */
 export async function reviseModels(): Promise<Model[]> {
-  return (await listModels("image")).filter((m) => m.capabilities.supportsReferences && m.capabilities.aspectRatios);
+  return (await listModels("image", { withInpaint: true })).filter(
+    (m) => m.capabilities.editOnly || (m.capabilities.supportsReferences && m.capabilities.aspectRatios),
+  );
 }
 
 /**
@@ -291,7 +315,11 @@ async function createImageEdit(user: User, src: Generation, raw: unknown) {
   const models = await reviseModels();
   const model = models.find((m) => m.id === d.modelId) ?? models[0];
   if (!model) throw new InputError("Revising needs a fal key. Add one on the Keys page.");
-  return createImageGeneration(user, { modelId: model.id, prompt: d.instruction, aspectRatio: "auto", numImages: 1, inputImageAssetIds: [asset.id] }, opts);
+  return createImageGeneration(
+    user,
+    { modelId: model.id, prompt: d.instruction, ...(model.capabilities.editOnly ? {} : { aspectRatio: "auto" }), numImages: 1, inputImageAssetIds: [asset.id] },
+    opts,
+  );
 }
 
 /** Edit page: a new version of an animation (scene change) or of an image (revise / inpaint). */

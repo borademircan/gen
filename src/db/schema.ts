@@ -81,6 +81,8 @@ export type ModelCapabilities = {
   requiresLora?: boolean;
   /** Inpainting: redraws only the painted (white) part of one image's mask. Hidden from model pickers. */
   requiresMask?: boolean;
+  /** Only edits an existing image (Edit image's Revise); hidden from model pickers. */
+  editOnly?: boolean;
   /** Training models: allowed step counts. */
   trainingSteps?: number[];
   /** Text-to-speech models: voices on offer. */
