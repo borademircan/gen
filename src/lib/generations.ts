@@ -13,7 +13,7 @@ import { EXTRA_LORA_SCALE, LORA_SCALE } from "@/lib/providers/types";
 import { withLiveVoices } from "@/lib/providers/elevenlabs";
 import { enqueueSubmit } from "@/lib/queue";
 import { deleteObject, publicUrl } from "@/lib/storage";
-import { addWaits, type Wait } from "@/lib/waits";
+import { addWaits, waitersOf, type Wait } from "@/lib/waits";
 
 const { generations, models, assets, users, folderGenerations } = schema;
 
@@ -853,6 +853,29 @@ export async function getImageAsset(id: string): Promise<AssetView | null> {
  * waits on it, or while one of its files is an avatar's portrait or a character's reference photo.
  * Spend records stay (unlinked); folder links and its files' records go with it.
  */
+/**
+ * Stops a job that is queued or still being made: it is marked failed ("Cancelled"), the worker
+ * stops checking on it, and its estimated cost no longer counts against the budget. Jobs waiting on
+ * its output are cancelled too. Work a provider has already started may still be billed by them.
+ */
+export async function cancelGeneration(id: string): Promise<void> {
+  if (!z.string().uuid().safeParse(id).success) throw new InputError("Generation not found");
+  const stop = async (genId: string, error: string): Promise<boolean> => {
+    const changed = await db()
+      .update(generations)
+      .set({ status: "failed", error, completedAt: new Date() })
+      .where(and(eq(generations.id, genId), inArray(generations.status, ["queued", "running"])))
+      .returning({ id: generations.id });
+    if (!changed.length) return false;
+    for (const w of await waitersOf(genId)) await stop(w.generationId, w.failMessage);
+    return true;
+  };
+  if (await stop(id, "Cancelled")) return;
+  const [gen] = await db().select({ status: generations.status }).from(generations).where(eq(generations.id, id));
+  if (!gen) throw new InputError("Generation not found");
+  throw new InputError(gen.status === "finalizing" ? "It's being saved, so it can't be cancelled now." : "It has already finished.");
+}
+
 export async function deleteGeneration(id: string): Promise<void> {
   if (!z.string().uuid().safeParse(id).success) throw new InputError("Generation not found");
   const [gen] = await db().select({ status: generations.status }).from(generations).where(eq(generations.id, id));

@@ -4,6 +4,7 @@ import { foldersForGeneration, listFolders } from "@/lib/folders";
 import { getGenerationView, getImageAsset, START_IMAGE_TYPES, TERMINAL_STATUSES } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
 import { ConfirmDeleteButton } from "../../confirm-delete-button";
+import { CancelJobButton } from "../../cancel-job-button";
 import { PendingState, StatusText } from "../../generation-card";
 import { RefreshWhenDone } from "../../refresh-when-done";
 import { addToFolderAction, removeFromFolderAction } from "../actions";
@@ -73,6 +74,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
       <div className="space-y-1">
         <p className="text-base text-white/90">{g.prompt}</p>
         <StatusText g={g} />
+        {(g.status === "queued" || g.status === "running") && <CancelJobButton id={g.id} refresh />}
       </div>
 
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
+import { CancelJobButton } from "./cancel-job-button";
 
 // Plain component (no hooks), used by both server pages and client screens.
 
@@ -108,7 +109,10 @@ export function GenerationCard({ g }: { g: GenerationView }) {
         <p className="text-white/50">
           {g.modelName} · {g.costMicros != null ? formatUsd(g.costMicros) : `≈ ${formatUsd(g.estCostMicros)}`}
         </p>
-        <StatusText g={g} />
+        <div className="flex items-center justify-between gap-2">
+          <StatusText g={g} />
+          {(g.status === "queued" || g.status === "running") && <CancelJobButton id={g.id} />}
+        </div>
       </div>
     </li>
   );

@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { db, schema } from "@/db";
 import { renderAnimation } from "@/lib/animation/render";
 import { makeVoiceOver, mixVoiceOver, voiceOverBrief } from "@/lib/animation/voice";
 import { runClaude } from "@/lib/claude-cli";
@@ -37,7 +39,10 @@ function extractHtml(text: string): string | null {
 type Made = { video: Buffer; width: number; height: number; seconds: number; costMicros?: number };
 const jobs = new Map<string, { done: false } | ({ done: true } & Made) | { done: true; error: string }>();
 
-async function make(i: VideoInputs): Promise<Made> {
+async function make(i: VideoInputs, signal: AbortSignal): Promise<Made> {
+  const stopIfCancelled = () => {
+    if (signal.aborted) throw new Error("Cancelled");
+  };
   const [width, height] = SIZES[i.resolution ?? "720p"]?.[i.ratio ?? "16:9"] ?? [1280, 720];
   // With sound on, the voice-over and music are made first, so the animation can be timed to what is said.
   // Jobs from before the two switches only have generateAudio, which meant both.
@@ -52,9 +57,11 @@ async function make(i: VideoInputs): Promise<Made> {
         }) : null;
   const systemPrompt = [system(width, height, i.duration), vo?.lines.length ? voiceOverBrief(vo.lines) : ""].filter(Boolean).join("\n\n");
   const { text } = await runClaude({ prompt: i.prompt, systemPrompt, maxTurns: 1, effort: "medium" });
+  stopIfCancelled();
   const html = extractHtml(text);
   if (!html) throw new Error("Claude didn't write an HTML page. Try again or reword the prompt.");
-  let video = await renderAnimation({ html, width, height, durationS: i.duration });
+  let video = await renderAnimation({ html, width, height, durationS: i.duration, signal });
+  stopIfCancelled();
   if (vo) video = await mixVoiceOver(video, vo.lines, vo.music, i.duration);
   return { video, width, height, seconds: i.duration, costMicros: vo?.costMicros };
 }
@@ -67,9 +74,20 @@ export const animationProvider: ModelProvider = {
   async submit(_model, inputs) {
     const jobId = randomUUID();
     jobs.set(jobId, { done: false });
-    make(inputs as VideoInputs)
+    // Cancelling marks the job failed in the database; this notices it and stops the browsers.
+    const abort = new AbortController();
+    const watch = setInterval(() => {
+      db()
+        .select({ status: schema.generations.status })
+        .from(schema.generations)
+        .where(eq(schema.generations.providerJobId, jobId))
+        .then(([g]) => g?.status === "failed" && abort.abort())
+        .catch(() => {});
+    }, 3000);
+    make(inputs as VideoInputs, abort.signal)
       .then((r) => jobs.set(jobId, { done: true, ...r }))
-      .catch((e: unknown) => jobs.set(jobId, { done: true, error: e instanceof Error ? e.message : String(e) }));
+      .catch((e: unknown) => jobs.set(jobId, { done: true, error: e instanceof Error ? e.message : String(e) }))
+      .finally(() => clearInterval(watch));
     return { jobId };
   },
 

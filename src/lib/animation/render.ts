@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 // frame shows exactly its moment however long it takes to capture. Several tabs each render a slice
 // of the frames, and the slices are joined without re-encoding. Runs in the worker (Chromium + ffmpeg).
 
-export type RenderOptions = { html: string; width: number; height: number; durationS: number; fps?: number };
+export type RenderOptions = { html: string; width: number; height: number; durationS: number; fps?: number; signal?: AbortSignal };
 
 // Read on first render (the worker runs from source; the web app imports this module but never renders).
 let clock: string | undefined;
@@ -27,7 +27,10 @@ const TABS = Math.max(1, Number(process.env.ANIMATION_TABS) || 4);
 // One render at a time, so a burst of jobs can't swamp a shared server.
 let queue: Promise<unknown> = Promise.resolve();
 export function renderAnimation(o: RenderOptions): Promise<Buffer> {
-  const run = queue.then(() => render(o));
+  const run = queue.then(() => {
+    if (o.signal?.aborted) throw new Error("Cancelled");
+    return render(o);
+  });
   queue = run.catch(() => {});
   return run;
 }
@@ -89,6 +92,7 @@ async function render(o: RenderOptions): Promise<Buffer> {
         const closed = once(enc, "close");
         // Frames before this slice are stepped through (timers and animation state), not captured.
         for (let f = 0; f < s.to; f++) {
+          if (o.signal?.aborted) throw new Error("Cancelled");
           await tab.evaluate((t) => (window as unknown as { __seek: (t: number) => void }).__seek(t), (f * 1000) / fps);
           if (f < s.from) continue;
           const jpeg = await tab.screenshot({ type: "jpeg", quality: 92, optimizeForSpeed: true });
