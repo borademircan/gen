@@ -113,6 +113,17 @@ export async function getApp(slug: string): Promise<Recipe | null> {
   return row?.enabled ? parseRecipe(row.recipe, row.slug) : null;
 }
 
+/**
+ * Deletes an app. Apps saved from a board are removed (the board stays); built-in apps (apps/*.json)
+ * are hidden instead, so the seed that runs on each deploy doesn't bring them back. Past runs stay in the Library.
+ */
+export async function deleteApp(slug: string): Promise<void> {
+  const [row] = await db().select().from(schema.apps).where(eq(schema.apps.slug, slug));
+  if (!row || !row.enabled) throw new InputError("No such app");
+  if ((row.recipe as { fromCanvasId?: string }).fromCanvasId) await db().delete(schema.apps).where(eq(schema.apps.slug, slug));
+  else await db().update(schema.apps).set({ enabled: false }).where(eq(schema.apps.slug, slug));
+}
+
 // ---------- Models and settings for a run ----------
 
 type ModelPools = Record<"image" | "video" | "lipsync" | "tts", Model[]>;

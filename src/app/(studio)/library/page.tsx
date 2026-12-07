@@ -6,6 +6,7 @@ import { listFolders } from "@/lib/folders";
 import { listGenerations, type LibraryFilters } from "@/lib/generations";
 import { GenerationCard } from "../generation-card";
 import { RefreshWhenDone } from "../refresh-when-done";
+import { ConfirmDeleteButton } from "../confirm-delete-button";
 import { createFolderAction } from "./actions";
 
 const field = "rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white";
@@ -123,11 +124,22 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
           </Link>
         </form>
 
-        <h2 className="text-sm font-medium text-white/70">
-          {activeFolder ? `Folder: ${activeFolder.name}` : "Library"} · {items.length}
-          {items.length === 120 ? "+" : ""} {items.length === 1 ? "item" : "items"}
-          {items.length === 120 ? " (showing the newest 120)" : ""}
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-medium text-white/70">
+            {activeFolder ? `Folder: ${activeFolder.name}` : "Library"} · {items.length}
+            {items.length === 120 ? "+" : ""} {items.length === 1 ? "item" : "items"}
+            {items.length === 120 ? " (showing the newest 120)" : ""}
+          </h2>
+          {activeFolder && (
+            <ConfirmDeleteButton
+              url={`/api/folders/${activeFolder.id}`}
+              name={activeFolder.name}
+              question="Delete folder? Its items stay in the Library."
+              leaveTo="/library"
+              className="!px-2 !py-1 !text-xs"
+            />
+          )}
+        </div>
         {items.length === 0 && <p className="text-sm text-white/40">Nothing matches these filters.</p>}
         <RefreshWhenDone ids={items.filter((g) => g.status !== "succeeded" && g.status !== "failed").map((g) => g.id)} />
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

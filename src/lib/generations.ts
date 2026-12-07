@@ -12,7 +12,7 @@ import { checkLoraUrl } from "@/lib/loras";
 import { EXTRA_LORA_SCALE, LORA_SCALE } from "@/lib/providers/types";
 import { withLiveVoices } from "@/lib/providers/elevenlabs";
 import { enqueueSubmit } from "@/lib/queue";
-import { publicUrl } from "@/lib/storage";
+import { deleteObject, publicUrl } from "@/lib/storage";
 import { addWaits, type Wait } from "@/lib/waits";
 
 const { generations, models, assets, users, folderGenerations } = schema;
@@ -783,4 +783,45 @@ export async function getImageAsset(id: string): Promise<AssetView | null> {
   if (!z.string().uuid().safeParse(id).success) return null;
   const [a] = await db().select().from(assets).where(and(eq(assets.id, id), eq(assets.type, "image")));
   return a ? assetView(a) : null;
+}
+
+/**
+ * Deletes a Library item and its files for good. Refused while it's still being made, while another job
+ * waits on it, or while one of its files is an avatar's portrait or a character's reference photo.
+ * Spend records stay (unlinked); folder links and its files' records go with it.
+ */
+export async function deleteGeneration(id: string): Promise<void> {
+  if (!z.string().uuid().safeParse(id).success) throw new InputError("Generation not found");
+  const [gen] = await db().select({ status: generations.status }).from(generations).where(eq(generations.id, id));
+  if (!gen) throw new InputError("Generation not found");
+  if (gen.status !== "succeeded" && gen.status !== "failed") throw new InputError("It's still being made. Delete it once it has finished.");
+
+  const waiting = await db()
+    .select({ id: generations.id })
+    .from(schema.generationWaits)
+    .innerJoin(generations, eq(generations.id, schema.generationWaits.generationId))
+    .where(and(eq(schema.generationWaits.sourceGenerationId, id), inArray(generations.status, ["queued", "running", "finalizing"])))
+    .limit(1);
+  if (waiting.length) throw new InputError("Another job is still waiting on this one. Delete it once that job has finished.");
+
+  const files = await db().select({ id: assets.id, key: assets.storageKey }).from(assets).where(eq(assets.generationId, id));
+  const fileIds = files.map((f) => f.id);
+  if (fileIds.length) {
+    const [avatar] = await db()
+      .select({ name: schema.avatars.name })
+      .from(schema.avatars)
+      .where(inArray(schema.avatars.portraitAssetId, fileIds))
+      .limit(1);
+    if (avatar) throw new InputError(`This is the portrait of the avatar “${avatar.name}”. Change or delete that avatar first.`);
+    const [character] = await db()
+      .select({ name: schema.characters.name })
+      .from(schema.characterImages)
+      .innerJoin(schema.characters, eq(schema.characters.id, schema.characterImages.characterId))
+      .where(inArray(schema.characterImages.assetId, fileIds))
+      .limit(1);
+    if (character) throw new InputError(`This is a reference photo of the character “${character.name}”. Remove it there first.`);
+  }
+
+  await db().delete(generations).where(eq(generations.id, id)); // cascades assets, waits, folder links
+  for (const f of files) await deleteObject(f.key);
 }

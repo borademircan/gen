@@ -45,3 +45,10 @@ export async function removeFromFolder(folderId: string, generationId: string) {
     .delete(folderGenerations)
     .where(and(eq(folderGenerations.folderId, folderId), eq(folderGenerations.generationId, generationId)));
 }
+
+/** Deletes a folder. Its items stay in the Library; only the folder and its links go. */
+export async function deleteFolder(folderId: string) {
+  if (!uuid.safeParse(folderId).success) throw new InputError("Folder not found");
+  const gone = await db().delete(folders).where(eq(folders.id, folderId)).returning({ id: folders.id });
+  if (!gone.length) throw new InputError("Folder not found");
+}

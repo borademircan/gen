@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { foldersForGeneration, listFolders } from "@/lib/folders";
 import { getGenerationView, getImageAsset, START_IMAGE_TYPES, TERMINAL_STATUSES } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
+import { ConfirmDeleteButton } from "../../confirm-delete-button";
 import { PendingState, StatusText } from "../../generation-card";
 import { RefreshWhenDone } from "../../refresh-when-done";
 import { addToFolderAction, removeFromFolderAction } from "../actions";
@@ -137,7 +138,12 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
         </div>
       )}
 
-      <RerunButton id={g.id} estimate={formatUsd(g.estCostMicros)} />
+      <div className="flex flex-wrap items-start gap-2">
+        <RerunButton id={g.id} estimate={formatUsd(g.estCostMicros)} />
+        {TERMINAL_STATUSES.includes(g.status as (typeof TERMINAL_STATUSES)[number]) && (
+          <ConfirmDeleteButton url={`/api/generations/${g.id}`} name="this result" question="Delete it and its files for good?" leaveTo="/library" />
+        )}
+      </div>
 
       <div className="space-y-2">
         <p className="text-white/50">Folders</p>

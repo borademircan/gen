@@ -613,3 +613,11 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
     busy.delete(sessionId);
   }
 }
+
+/** Deletes one of a person's own chats, with its messages and quotes. Refused while it's answering. */
+export async function deleteSession(user: User, id: string): Promise<void> {
+  const s = await ownSession(user, id);
+  if (!s) throw new InputError("Chat not found");
+  if (busy.has(id)) throw new InputError("The assistant is still answering in this chat");
+  await db().delete(agentSessions).where(eq(agentSessions.id, id)); // cascades messages and quotes
+}

@@ -4,6 +4,7 @@ import { getApp, planApp } from "@/lib/apps";
 import { listGenerations } from "@/lib/generations";
 import { listRecentImages } from "@/lib/uploads";
 import { NewBoardButton } from "../../canvas/new-board-button";
+import { ConfirmDeleteButton } from "../../confirm-delete-button";
 import { AppRunner } from "./app-runner";
 
 export default async function AppPage({ params }: PageProps<"/apps/[slug]">) {
@@ -25,7 +26,10 @@ export default async function AppPage({ params }: PageProps<"/apps/[slug]">) {
           <h2 className="text-lg font-semibold">{recipe.name}</h2>
           <p className="text-sm text-white/60">{recipe.description}</p>
         </div>
-        <NewBoardButton template={`app:${recipe.slug}`} label="Open as board" />
+        <div className="flex flex-wrap items-center gap-2">
+          <NewBoardButton template={`app:${recipe.slug}`} label="Open as board" />
+          <ConfirmDeleteButton url={`/api/apps/${recipe.slug}`} name={recipe.name} question="Delete app? Past runs stay in the Library." leaveTo="/apps" />
+        </div>
       </div>
       <AppRunner
         recipe={recipe}

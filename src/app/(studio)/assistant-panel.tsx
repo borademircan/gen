@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AgentEvent, AgentMessageView, AgentQuoteView, AgentSessionView } from "@/lib/agent";
 import { formatUsd } from "@/lib/pricing";
 import { ChatMarkdown } from "./chat-markdown";
+import { ConfirmDeleteButton } from "./confirm-delete-button";
 
 type SessionItem = { id: string; title: string; updatedAt: string };
 type AnyBlock = { type: string; text?: string; name?: string; input?: unknown; content?: unknown; is_error?: boolean; tool_use_id?: string };
@@ -303,6 +304,20 @@ export function AssistantPanel() {
             >
               New
             </button>
+            {session && !busy && (
+              <ConfirmDeleteButton
+                key={session.id}
+                url={`/api/agent/sessions/${session.id}`}
+                name={session.title}
+                question="Delete chat?"
+                onDone={() => {
+                  setSessions((list) => list.filter((x) => x.id !== session.id));
+                  setSession(null);
+                  setError(null);
+                }}
+                className="!h-8 !px-2 !py-0"
+              />
+            )}
             <button
               onClick={() => setOpen(false)}
               className="flex size-8 shrink-0 items-center justify-center rounded-md text-lg leading-none text-white/60 hover:bg-white/10 hover:text-white"

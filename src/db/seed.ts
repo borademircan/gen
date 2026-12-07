@@ -583,8 +583,9 @@ async function main() {
   const files = (await readdir(dir)).filter((f) => f.endsWith(".json")).sort();
   for (const f of files) {
     const recipe = parseRecipe(JSON.parse(await readFile(path.join(dir, f), "utf8")), `apps/${f}`);
-    const row = { name: recipe.name, description: recipe.description, recipe, sortOrder: recipe.sortOrder, enabled: true };
-    await db().insert(schema.apps).values({ slug: recipe.slug, ...row }).onConflictDoUpdate({ target: schema.apps.slug, set: row });
+    const row = { name: recipe.name, description: recipe.description, recipe, sortOrder: recipe.sortOrder };
+    // `enabled` only on first insert: an app someone deleted (enabled=false) stays hidden after re-seeds.
+    await db().insert(schema.apps).values({ slug: recipe.slug, ...row, enabled: true }).onConflictDoUpdate({ target: schema.apps.slug, set: row });
   }
   console.info(`[seed] upserted ${files.length} apps`);
 

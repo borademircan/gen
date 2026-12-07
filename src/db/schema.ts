@@ -367,7 +367,8 @@ export const spendLedger = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id),
-    generationId: uuid("generation_id").references(() => generations.id),
+    // Kept (with no link) when the generation is deleted from the Library, so spend history stays whole.
+    generationId: uuid("generation_id").references(() => generations.id, { onDelete: "set null" }),
     amountMicros: bigint("amount_micros", { mode: "number" }).notNull(),
     // "list-price" = computed from the provider's published price, "simulated" = mock provider.
     basis: text("basis", { enum: ["list-price", "simulated"] }).notNull(),
