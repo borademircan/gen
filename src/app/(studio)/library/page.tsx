@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { asc } from "drizzle-orm";
+import { asc, count, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { listFolders } from "@/lib/folders";
@@ -44,10 +44,11 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
     filters.from = from;
   }
 
-  const [items, folders, models] = await Promise.all([
+  const [items, folders, models, [{ failed }]] = await Promise.all([
     listGenerations(filters),
     listFolders(),
     db().select({ id: schema.models.id, name: schema.models.name }).from(schema.models).orderBy(asc(schema.models.sortOrder)),
+    db().select({ failed: count() }).from(schema.generations).where(eq(schema.generations.status, "failed")),
   ]);
   const activeFolder = folders.find((f) => f.id === folder);
 
@@ -130,6 +131,16 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
             {items.length === 120 ? "+" : ""} {items.length === 1 ? "item" : "items"}
             {items.length === 120 ? " (showing the newest 120)" : ""}
           </h2>
+          {failed > 0 && (
+            // Every failed item in the Library, not just the ones the filters show.
+            <ConfirmDeleteButton
+              url="/api/generations?status=failed"
+              name="failed items"
+              label={`Clean up failed (${failed})`}
+              question={`Delete all ${failed} failed ${failed === 1 ? "item" : "items"} for good?`}
+              className="!px-2 !py-1 !text-xs"
+            />
+          )}
           {activeFolder && (
             <ConfirmDeleteButton
               url={`/api/folders/${activeFolder.id}`}

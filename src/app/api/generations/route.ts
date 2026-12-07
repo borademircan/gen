@@ -1,7 +1,20 @@
 import { NextResponse } from "next/server";
 import { errorResponse } from "@/lib/api-errors";
 import { getCurrentUser } from "@/lib/auth";
-import { createImageGeneration, createVideoGeneration, getGenerationView, recentGenerations } from "@/lib/generations";
+import { createImageGeneration, createVideoGeneration, deleteFailedGenerations, getGenerationView, recentGenerations } from "@/lib/generations";
+
+// DELETE ?status=failed: remove every failed item and its files. Returns { deleted, skipped }.
+export async function DELETE(req: Request) {
+  if (!(await getCurrentUser())) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  if (new URL(req.url).searchParams.get("status") !== "failed") {
+    return NextResponse.json({ error: "Only failed items can be deleted in bulk" }, { status: 400 });
+  }
+  try {
+    return NextResponse.json(await deleteFailedGenerations());
+  } catch (e) {
+    return errorResponse(e);
+  }
+}
 
 // GET: recent generations. POST: start a new image or video generation.
 export async function GET() {

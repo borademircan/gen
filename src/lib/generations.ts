@@ -825,3 +825,23 @@ export async function deleteGeneration(id: string): Promise<void> {
   await db().delete(generations).where(eq(generations.id, id)); // cascades assets, waits, folder links
   for (const f of files) await deleteObject(f.key);
 }
+
+/**
+ * Deletes every failed Library item, with the same checks as deleting one. Items those checks refuse
+ * (another job waits on it, its file is an avatar's portrait…) are kept and counted as skipped.
+ */
+export async function deleteFailedGenerations(): Promise<{ deleted: number; skipped: number }> {
+  const failed = await db().select({ id: generations.id }).from(generations).where(eq(generations.status, "failed"));
+  let deleted = 0;
+  let skipped = 0;
+  for (const { id } of failed) {
+    try {
+      await deleteGeneration(id);
+      deleted++;
+    } catch (e) {
+      if (!(e instanceof InputError)) throw e;
+      skipped++;
+    }
+  }
+  return { deleted, skipped };
+}

@@ -13,6 +13,7 @@ export function ConfirmDeleteButton({
   question,
   leaveTo,
   onDone,
+  label = "Delete",
   className = "",
 }: {
   url: string;
@@ -20,6 +21,8 @@ export function ConfirmDeleteButton({
   question: string;
   leaveTo?: string;
   onDone?: () => void;
+  /** Text on the button before it asks (default "Delete"). */
+  label?: string;
   className?: string;
 }) {
   const router = useRouter();
@@ -52,7 +55,7 @@ export function ConfirmDeleteButton({
         title={`Delete “${name}”`}
         className={`rounded-lg border border-white/15 px-3 py-1.5 text-sm text-white/70 hover:border-red-400 hover:text-red-300 ${className}`}
       >
-        Delete
+        {label}
       </button>
     );
   }
