@@ -35,7 +35,8 @@ const SIZES: Record<(typeof RESOLUTIONS)[number], Record<(typeof RATIOS)[number]
 
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Colors are #rrggbb");
 const length = z.number().min(MIN_SCENE_S).max(MAX_SCENE_S);
-const base = { id: z.string().min(1).max(64), name: z.string().max(80), d: length };
+/** `prompt`: the storyboard's note for the shot (what happens in it), used when it's animated. */
+const base = { id: z.string().min(1).max(64), name: z.string().max(80), d: length, prompt: z.string().max(2000).optional() };
 
 export const sceneSchema = z.discriminatedUnion("type", [
   /** A library video, from `inS` seconds in. If it's shorter than the scene, its last frame holds. */
@@ -44,7 +45,8 @@ export const sceneSchema = z.discriminatedUnion("type", [
   z.object({ ...base, type: z.literal("color"), color: hex }),
   z.object({ ...base, type: z.literal("text"), color: hex, textColor: hex, text: z.string().max(200) }),
   /** A clip still being generated (e.g. between two scenes); it becomes a video scene once the job succeeds. */
-  z.object({ ...base, type: z.literal("gen"), generationId: z.string().uuid() }),
+  // startAssetId: the storyboard image it was animated from, so a failed clip can go back to it.
+  z.object({ ...base, type: z.literal("gen"), generationId: z.string().uuid(), startAssetId: z.string().uuid().optional() }),
 ]);
 export type Scene = z.infer<typeof sceneSchema>;
 

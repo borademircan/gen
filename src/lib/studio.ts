@@ -93,7 +93,7 @@ async function resolveGenerated(t: Timeline): Promise<{ timeline: Timeline; chan
     const out = outs.find((o) => o.generationId === s.generationId && o.type === "video");
     if (g?.status === "succeeded" && out) {
       changed = true;
-      return { id: s.id, type: "video", name: s.name, d: s.d, assetId: out.id, inS: 0 };
+      return { id: s.id, type: "video", name: s.name, d: s.d, assetId: out.id, inS: 0, ...(s.prompt ? { prompt: s.prompt } : {}) };
     }
     pending.push({ i, failed: !g ? "The job is gone" : g.status === "failed" ? (g.error ?? "It failed") : null });
     return s;
@@ -223,6 +223,49 @@ export async function rerenderStudio(user: User, gen: Generation): Promise<Gener
 }
 
 // ---------- Generated scenes between two scenes ----------
+
+const animateInput = z.object({
+  /** The image scene to animate: the clip starts on its image and takes its place. */
+  index: z.number().int().min(0),
+  modelId: z.string().min(1),
+  prompt: z.string().trim().min(1, "Describe what happens in the shot").max(2000),
+  duration: z.number().int().min(1).max(MAX_SCENE_S),
+  resolution: z.string().nullish(),
+  generateAudio: z.boolean().default(false),
+});
+
+/**
+ * Storyboard: turns an image scene into a clip that starts on that image. The scene waits in the
+ * timeline as a generated scene (same place, same transitions) until the clip is ready.
+ */
+export async function animateScene(user: User, id: string, raw: unknown): Promise<{ project: StudioProject; generation: Generation }> {
+  const parsed = animateInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const { index, modelId, prompt, duration, generateAudio } = parsed.data;
+  const p = view(await ownProject(user, id));
+  const t = p.timeline;
+  const scene = t.scenes[index];
+  if (!scene || scene.type !== "image") throw new InputError("Only an image scene can be animated");
+  await checkMedia({ ...t, scenes: [scene], transitions: [] });
+
+  const [video] = await db().select().from(models).where(eq(models.id, modelId));
+  if (!video || video.kind !== "video" || !video.capabilities.supportsStartImage) throw new InputError("Pick a video model that can start on an image");
+  const caps = video.capabilities;
+  const resolution = caps.resolutions
+    ? (parsed.data.resolution && caps.resolutions.includes(parsed.data.resolution) ? parsed.data.resolution : caps.resolutions.includes(t.resolution) ? t.resolution : caps.resolutions[0])
+    : null;
+  const ratio = caps.startImageForcesRatio ? null : caps.ratios?.includes(t.ratio) ? t.ratio : (caps.ratios?.[0] ?? null);
+
+  const generation = await createVideoGeneration(
+    user,
+    { modelId, prompt, duration, resolution, ratio, generateAudio, startAssetId: scene.assetId },
+    { meta: { studioBridgeOf: p.id } },
+  );
+  const scenes = t.scenes.map((s, i): Scene => (i === index ? { id: s.id, type: "gen", name: s.name, d: duration, prompt, generationId: generation.id, startAssetId: scene.assetId } : s));
+  const timeline = timelineSchema.parse({ ...t, scenes });
+  const [row] = await db().update(studioProjects).set({ timeline, updatedAt: new Date() }).where(eq(studioProjects.id, p.id)).returning();
+  return { project: view(row), generation };
+}
 
 const bridgeInput = z.object({
   /** The scene the new one goes after (it goes between this one and the next). */

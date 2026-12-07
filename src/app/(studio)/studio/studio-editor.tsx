@@ -49,12 +49,14 @@ export function StudioEditor({
   media,
   renders,
   bridgeModels,
+  animateModels,
   generating,
 }: {
   project: StudioProject;
   media: MediaItem[];
   renders: GenerationView[];
   bridgeModels: ModelOption[];
+  animateModels: ModelOption[];
   generating: GenerationView[];
 }) {
   const router = useRouter();
@@ -63,7 +65,7 @@ export function StudioEditor({
   const [uploaded, setUploaded] = useState<MediaItem[]>([]);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [view, setView] = useState<"cards" | "time">("time");
+  const [view, setView] = useState<"cards" | "time" | "board">("time");
   const [px, setPx] = useState(40);
   const [sel, setSel] = useState<Sel>(project.timeline.scenes.length ? { k: "s", i: 0 } : null);
   const [modal, setModal] = useState<Modal>(null);
@@ -105,7 +107,7 @@ export function StudioEditor({
     if (tl.scenes.some((sc) => sc.type === "gen" && readyClips.has(sc.generationId))) {
       setTl({
         ...tl,
-        scenes: tl.scenes.map((sc): Scene => (sc.type === "gen" && readyClips.has(sc.generationId) ? { id: sc.id, type: "video", name: sc.name, d: sc.d, assetId: readyClips.get(sc.generationId)!.id, inS: 0 } : sc)),
+        scenes: tl.scenes.map((sc): Scene => (sc.type === "gen" && readyClips.has(sc.generationId) ? { id: sc.id, type: "video", name: sc.name, d: sc.d, assetId: readyClips.get(sc.generationId)!.id, inS: 0, ...(sc.prompt ? { prompt: sc.prompt } : {}) } : sc)),
       });
     }
   }
@@ -345,6 +347,17 @@ export function StudioEditor({
     setUploaded((u) => [{ id: a.id, type: "image", url: a.url, label: file.name.replace(/\.[^.]+$/, "") || "Upload", durationS: null, width: a.width ?? null, height: a.height ?? null }, ...u]);
   }
 
+  /** Storyboard: animate image scene i into a clip that starts on its image. */
+  async function animate(i: number, body: { modelId: string; prompt: string; duration: number; resolution: string | null; generateAudio: boolean }): Promise<string | null> {
+    if (!(await saveNow())) return "Save failed, so nothing was generated. Try again.";
+    const res = await fetch(`/api/studio/${project.id}/animate`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ index: i, ...body }) }).catch(() => null);
+    const data = (await res?.json().catch(() => ({}))) as { project?: StudioProject; generation?: GenerationView; error?: string } | undefined;
+    if (!res?.ok || !data?.project || !data.generation) return data?.error ?? "Couldn't start the clip. Check your connection.";
+    addGen(data.generation);
+    setTl(data.project.timeline);
+    return null;
+  }
+
   async function render() {
     setRenderError(null);
     setRenderBusy(true);
@@ -559,8 +572,11 @@ export function StudioEditor({
                 <button type="button" aria-label="Scenes view" data-tip="Scenes view" onClick={() => setView("cards")} className={`${tipAt("top")} inline-flex size-8 items-center justify-center ${view === "cards" ? "bg-white/15 text-white" : "text-white/60 hover:text-white"}`}>
                   <Icon name="grid" />
                 </button>
-                <button type="button" aria-label="Timeline view" data-tip="Timeline view" onClick={() => setView("time")} className={`${tipAt("end")} inline-flex size-8 items-center justify-center ${view === "time" ? "bg-white/15 text-white" : "text-white/60 hover:text-white"}`}>
+                <button type="button" aria-label="Timeline view" data-tip="Timeline view" onClick={() => setView("time")} className={`${tipAt("top")} inline-flex size-8 items-center justify-center ${view === "time" ? "bg-white/15 text-white" : "text-white/60 hover:text-white"}`}>
                   <Icon name="timeline" />
+                </button>
+                <button type="button" aria-label="Storyboard view" data-tip="Storyboard view" onClick={() => setView("board")} className={`${tipAt("end")} inline-flex size-8 items-center justify-center ${view === "board" ? "bg-white/15 text-white" : "text-white/60 hover:text-white"}`}>
+                  <Icon name="board" />
                 </button>
               </div>
             </div>
@@ -607,7 +623,7 @@ export function StudioEditor({
                           </span>
                         )}
                         {!img && (sc.type === "video" || sc.type === "image") && <span className="px-3 text-xs text-white/70">Missing</span>}
-                        {sc.type === "gen" && <span className="truncate px-3 text-xs text-white/80">{genLabel(genById.get(sc.generationId))}</span>}
+                        {sc.type === "gen" && <span className="truncate px-3 text-xs text-white/80">{genLabel(genById.get(sc.generationId), Boolean(sc.startAssetId))}</span>}
                         <span data-handle="l" data-i={i} title="Drag to trim the start" className={`absolute inset-y-0 left-0 w-2 cursor-ew-resize ${on ? "bg-white/70" : "bg-white/25"}`} />
                         <span data-handle="r" data-i={i} title="Drag to make shorter or longer" className={`absolute inset-y-0 right-0 w-2 cursor-ew-resize ${on ? "bg-white/70" : "bg-white/25"}`} />
                       </div>
@@ -658,6 +674,28 @@ export function StudioEditor({
                 </div>
               </div>
             </div>
+          ) : view === "board" ? (
+            <Storyboard
+              tl={tl}
+              itemOf={itemOf}
+              genById={genById}
+              sel={sel?.k === "s" ? sel.i : null}
+              models={animateModels}
+              onSelect={(i) => {
+                setSel({ k: "s", i });
+                seek(starts[i]);
+              }}
+              onPrompt={(i, text) => apply((d) => void (d.scenes[i] = { ...d.scenes[i], prompt: text || undefined }))}
+              onAnimate={animate}
+              onBackToImage={(i) =>
+                apply((d) => {
+                  const g = d.scenes[i];
+                  if (g?.type === "gen" && g.startAssetId)
+                    d.scenes[i] = { id: g.id, type: "image", name: g.name, d: g.d, assetId: g.startAssetId, ...(g.prompt ? { prompt: g.prompt } : {}) };
+                })
+              }
+              onAdd={() => setModal({ step: "pick", type: "image" })}
+            />
           ) : (
             <div className="flex items-center gap-1 overflow-x-auto pb-1">
               {tl.scenes.map((sc, i) => {
@@ -717,7 +755,7 @@ export function StudioEditor({
           )}
           <p className="text-xs text-white/40">
             <Kbd>Space</Kbd> play or pause · <Kbd>←</Kbd> <Kbd>→</Kbd> one frame · <Kbd>Shift</Kbd> + <Kbd>←</Kbd> <Kbd>→</Kbd> ten frames · <Kbd>S</Kbd> split · <Kbd>Delete</Kbd> remove ·{" "}
-            {view === "time" ? "drag a scene's edges to trim it · Ctrl or ⌘ + scroll zooms" : "click a transition to change it"}
+            {view === "time" ? "drag a scene's edges to trim it · Ctrl or ⌘ + scroll zooms" : view === "board" ? "each image is a shot's first frame: describe the shot, then Animate" : "click a transition to change it"}
           </p>
         </div>
 
@@ -735,8 +773,12 @@ export function StudioEditor({
                 {s.type === "gen" && (
                   <p className={`mt-1 text-xs ${genById.get(s.generationId)?.status === "failed" ? "text-red-400" : "text-white/60"}`}>
                     {genById.get(s.generationId)?.status === "failed"
-                      ? `Couldn't be generated: ${genById.get(s.generationId)?.error ?? "it failed"}. Remove it, or pick the transition and generate again.`
-                      : "Being generated from the last frame before it and the first frame after it. It appears here when it's done."}
+                      ? s.startAssetId
+                        ? `Couldn't be generated: ${genById.get(s.generationId)?.error ?? "it failed"}. In the storyboard, go back to the image and try again.`
+                        : `Couldn't be generated: ${genById.get(s.generationId)?.error ?? "it failed"}. Remove it, or pick the transition and generate again.`
+                      : s.startAssetId
+                        ? "Being animated from its storyboard image. It appears here when it's done."
+                        : "Being generated from the last frame before it and the first frame after it. It appears here when it's done."}
                   </p>
                 )}
               </div>
@@ -1060,7 +1102,7 @@ function SceneLayer({ scene, gen, item, local, playing }: { scene: Scene; gen: G
     return (
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-white/80" style={{ background: STRIPES }}>
         <Icon name="sparkles" className="size-6" />
-        {genLabel(gen)}
+        {genLabel(gen, Boolean(scene.startAssetId))}
       </div>
     );
   if (scene.type === "color") return <div className="absolute inset-0" style={{ background: scene.color }} />;
@@ -1079,11 +1121,12 @@ function SceneLayer({ scene, gen, item, local, playing }: { scene: Scene; gen: G
   return <video ref={video} src={item.url} playsInline preload="auto" className="absolute inset-0 h-full w-full object-contain" />;
 }
 
-function genLabel(g: GenerationView | null | undefined): string {
+/** `fromImage`: animated from a storyboard image, so there are no frames to wait for. */
+function genLabel(g: GenerationView | null | undefined, fromImage = false): string {
   if (!g) return "Generating…";
   if (g.status === "failed") return "Couldn't be generated";
   if (g.status === "succeeded") return "Ready";
-  return g.status === "running" ? "Generating…" : "Waiting for the frames…";
+  return g.status === "running" ? "Generating…" : fromImage ? "Queued…" : "Waiting for the frames…";
 }
 
 function durationOptions(m: ModelOption): number[] {
@@ -1100,20 +1143,37 @@ function BridgeForm({
   resolution,
   blocked,
   onSubmit,
+  title = "Generate a scene in between",
+  blurb = "Starts on the last frame before this join and ends on the first frame after it.",
+  empty = "No video model that can end on a given frame is set up, so scenes can't be generated in between.",
+  action = "Generate scene",
+  placeholder = "What happens in between…",
+  promptValue,
+  onPromptChange,
 }: {
   models: ModelOption[];
   resolution: string;
   blocked: string | null;
   onSubmit: (body: { modelId: string; prompt: string; duration: number; resolution: string | null; generateAudio: boolean }) => Promise<string | null>;
+  title?: string;
+  blurb?: string;
+  empty?: string;
+  action?: string;
+  placeholder?: string;
+  /** Controlled prompt (the storyboard keeps it on the scene); otherwise the form keeps its own. */
+  promptValue?: string;
+  onPromptChange?: (v: string) => void;
 }) {
   const [modelId, setModelId] = useState(models[0]?.id ?? "");
   const model = models.find((m) => m.id === modelId) ?? models[0];
   const [duration, setDuration] = useState(5);
-  const [prompt, setPrompt] = useState("");
+  const [ownPrompt, setOwnPrompt] = useState("");
+  const prompt = promptValue ?? ownPrompt;
+  const setPrompt = onPromptChange ?? setOwnPrompt;
   const [audio, setAudio] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!model) return <p className="border-t border-white/10 pt-3 text-xs text-white/45">No video model that can end on a given frame is set up, so scenes can&apos;t be generated in between.</p>;
+  if (!model) return <p className="border-t border-white/10 pt-3 text-xs text-white/45">{empty}</p>;
   const caps = model.capabilities;
   const options = durationOptions(model);
   const d = options.includes(duration) ? duration : (options.find((x) => x >= duration) ?? options[options.length - 1]);
@@ -1132,13 +1192,13 @@ function BridgeForm({
     const err = await onSubmit({ modelId: model.id, prompt, duration: d, resolution: res, generateAudio: withAudio });
     setBusy(false);
     if (err) setError(err);
-    else setPrompt("");
+    else if (!onPromptChange) setOwnPrompt("");
   }
   const field = "rounded-md border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white";
   return (
     <div className="space-y-2 border-t border-white/10 pt-3 text-xs text-white/60">
-      <p className="text-sm font-medium text-white">Generate a scene in between</p>
-      <p>Starts on the last frame before this join and ends on the first frame after it.</p>
+      <p className="text-sm font-medium text-white">{title}</p>
+      {blurb && <p>{blurb}</p>}
       {blocked ? (
         <p className="text-amber-200">{blocked}</p>
       ) : (
@@ -1151,7 +1211,7 @@ function BridgeForm({
               </option>
             ))}
           </select>
-          <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={3} maxLength={2000} placeholder="What happens in between…" aria-label="What happens in the new scene" className={`${field} w-full resize-y`} />
+          <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={3} maxLength={2000} placeholder={placeholder} aria-label="What happens in the new scene" className={`${field} w-full resize-y`} />
           <div className="flex items-center gap-2">
             <select value={d} onChange={(e) => setDuration(Number(e.target.value))} aria-label="Length" className={field}>
               {options.map((x) => (
@@ -1168,7 +1228,7 @@ function BridgeForm({
             <span className="ml-auto">≈ {formatUsd(estimate)}</span>
             <IconButton
               icon="sparkles"
-              label={busy ? "Starting…" : prompt.trim() ? `Generate scene (≈ ${formatUsd(estimate)})` : "Describe the scene first"}
+              label={busy ? "Starting…" : prompt.trim() ? `${action} (≈ ${formatUsd(estimate)})` : "Describe the scene first"}
               tip="end"
               variant="primary"
               onClick={go}
@@ -1289,5 +1349,118 @@ function StockSearch({ kind, orientation, onPicked }: { kind: "photo" | "video";
         , free to use. Picking one saves a copy to your library.
       </p>
     </div>
+  );
+}
+
+/**
+ * Storyboard: one panel per shot. An image is a shot's first frame: describe what happens and
+ * Animate makes a clip that starts on it (it takes the image's place in the timeline).
+ */
+function Storyboard({
+  tl,
+  itemOf,
+  genById,
+  sel,
+  models,
+  onSelect,
+  onPrompt,
+  onAnimate,
+  onBackToImage,
+  onAdd,
+}: {
+  tl: Timeline;
+  itemOf: (s: Scene) => MediaItem | undefined;
+  genById: Map<string, GenerationView>;
+  sel: number | null;
+  models: ModelOption[];
+  onSelect: (i: number) => void;
+  onPrompt: (i: number, text: string) => void;
+  onAnimate: (i: number, body: { modelId: string; prompt: string; duration: number; resolution: string | null; generateAudio: boolean }) => Promise<string | null>;
+  onBackToImage: (i: number) => void;
+  onAdd: () => void;
+}) {
+  const aspect = tl.ratio === "9:16" ? "9 / 16" : tl.ratio === "1:1" ? "1 / 1" : "16 / 9";
+  return (
+    <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {tl.scenes.map((sc, i) => {
+        const img = thumb(itemOf(sc));
+        const g = sc.type === "gen" ? genById.get(sc.generationId) : undefined;
+        const on = sel === i;
+        return (
+          <li key={sc.id} className={`space-y-2 rounded-xl border p-2 ${on ? "border-sky-400" : "border-white/10"}`}>
+            <button type="button" onClick={() => onSelect(i)} className="block w-full text-left">
+              <span
+                className="flex w-full items-center justify-center overflow-hidden rounded-lg bg-cover bg-center text-white/80"
+                style={{
+                  aspectRatio: aspect,
+                  ...(sc.type === "gen" ? { background: STRIPES } : sc.type === "color" || sc.type === "text" ? { background: sc.color } : img ? { backgroundImage: `url("${img}")` } : { background: "#3C3489" }),
+                }}
+              >
+                {sc.type === "text" ? (
+                  <span className="truncate px-2 text-sm" style={{ color: sc.textColor }}>
+                    {sc.text}
+                  </span>
+                ) : sc.type === "gen" ? (
+                  <span className="px-2 text-center text-xs">{genLabel(g, Boolean(sc.startAssetId))}</span>
+                ) : (
+                  !img && <Icon name={TYPE_ICON[sc.type]} className="size-6" />
+                )}
+              </span>
+              <span className="mt-1 flex justify-between gap-2 text-xs">
+                <span className="truncate">
+                  {i + 1}. {sc.name}
+                </span>
+                <span className="shrink-0 text-white/45">
+                  {TYPE_LABEL[sc.type]} · {sc.d.toFixed(1)}s
+                </span>
+              </span>
+            </button>
+            {sc.type === "image" ? (
+              <BridgeForm
+                models={models}
+                resolution={tl.resolution}
+                blocked={null}
+                title="Animate this shot"
+                blurb="The clip starts on this image and takes its place."
+                empty="No video model that starts on an image is set up."
+                action="Animate"
+                placeholder="What happens in this shot…"
+                promptValue={sc.prompt ?? ""}
+                onPromptChange={(v) => onPrompt(i, v)}
+                onSubmit={(body) => onAnimate(i, body)}
+              />
+            ) : sc.type === "gen" ? (
+              <div className="space-y-1 text-xs text-white/55">
+                {sc.prompt && <p className="line-clamp-3">{sc.prompt}</p>}
+                {g?.status === "failed" && (
+                  <>
+                    <p className="text-red-400">{g.error ?? "It failed."}</p>
+                    {sc.startAssetId && (
+                      <button type="button" onClick={() => onBackToImage(i)} className="rounded-md border border-white/15 px-2 py-1 text-white hover:bg-white/10">
+                        Back to the image
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            ) : (
+              sc.prompt && <p className="line-clamp-3 text-xs text-white/55">{sc.prompt}</p>
+            )}
+          </li>
+        );
+      })}
+      <li>
+        <button
+          type="button"
+          onClick={onAdd}
+          className="flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/30 text-sm text-white/60 hover:bg-white/10 hover:text-white"
+          style={{ aspectRatio: aspect }}
+        >
+          <Icon name="plus" className="size-6" />
+          Add a frame
+          <span className="text-xs text-white/40">an image from your library, stock or an upload</span>
+        </button>
+      </li>
+    </ul>
   );
 }

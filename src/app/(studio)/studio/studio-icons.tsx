@@ -11,6 +11,7 @@ const PATHS = {
   cut: "M6 4a3 3 0 1 1 0 6a3 3 0 1 1 0-6z M6 14a3 3 0 1 1 0 6a3 3 0 1 1 0-6z M8.6 8.6 20 18 M8.6 15.4 20 6",
   grid: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
   timeline: "M3 12h18 M6 8v8 M12 6v12 M18 9v6",
+  board: "M3 4h8v6H3z M13 4h8v6h-8z M3 13h8 M3 16h6 M13 13h8 M13 16h6 M3 20h8 M13 20h8",
   zoomIn: "M10 3a7 7 0 1 1 0 14a7 7 0 1 1 0-14z M21 21l-6-6 M10 7v6 M7 10h6",
   zoomOut: "M10 3a7 7 0 1 1 0 14a7 7 0 1 1 0-14z M21 21l-6-6 M7 10h6",
   fit: "M3 12h18 M7 8l-4 4 4 4 M17 8l4 4-4 4",
