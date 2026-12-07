@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Scene } from "@/lib/animation/source";
-import { getGenerationView, inpaintModel, isEditableAnimation, listGenerations, reviseModels } from "@/lib/generations";
+import { getGenerationView, inpaintModels, isEditableAnimation, listGenerations, reviseModels } from "@/lib/generations";
 import { estimateImageMicros, formatUsd } from "@/lib/pricing";
 import { ImageEditor } from "./image-editor";
 import { SceneEditor } from "./scene-editor";
@@ -36,7 +36,7 @@ export default async function EditPage({ params, searchParams }: PageProps<"/lib
     const [versions, revise, inpaint] = await Promise.all([
       current ? listGenerations({ revisionOf: current.id, limit: 50 }) : Promise.resolve([]),
       reviseModels(),
-      inpaintModel(),
+      inpaintModels(),
     ]);
     const parent = typeof g.inputs.revisionOf === "string" ? g.parentId : null;
     return (
@@ -49,7 +49,7 @@ export default async function EditPage({ params, searchParams }: PageProps<"/lib
             images={images}
             current={current}
             reviseModels={revise.map((m) => ({ id: m.id, name: m.name, price: formatUsd(estimateImageMicros(m.pricing, null, 1)) }))}
-            inpaintUsdPerMegapixel={inpaint ? inpaint.pricing.usd : null}
+            inpaintModels={inpaint.map((m) => ({ id: m.id, name: m.name, usd: m.pricing.usd, perMegapixel: m.pricing.unit === "megapixel" }))}
             versions={versions}
           />
         ) : (

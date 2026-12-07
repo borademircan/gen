@@ -277,15 +277,15 @@ const imageEditInput = z.object({
   assetId: z.string().uuid(),
   mode: z.enum(["revise", "inpaint"]),
   instruction: z.string().trim().min(1, "Describe the change").max(2000, "That's too long (2000 characters max)"),
-  /** Revise: the model that redraws the whole image. */
+  /** The model that redraws the whole image (revise) or the painted area (inpaint). */
   modelId: z.string().nullish(),
   /** Inpaint: the painted mask. */
   maskAssetId: z.string().uuid().nullish(),
 });
 
-/** The model that inpaints (FLUX Fill), if its key is set. */
-export async function inpaintModel(): Promise<Model | null> {
-  return (await listModels("image", { withInpaint: true })).find((m) => m.capabilities.requiresMask) ?? null;
+/** Models that inpaint (FLUX Fill on fal, FLUX Fill on Replicate), those whose key is set. */
+export async function inpaintModels(): Promise<Model[]> {
+  return (await listModels("image", { withInpaint: true })).filter((m) => m.capabilities.requiresMask);
 }
 
 /** Models that can redraw a whole image from an instruction: Nano Banana's edit endpoints, Kontext, Seedream. */
@@ -308,8 +308,9 @@ async function createImageEdit(user: User, src: Generation, raw: unknown) {
   if (!asset || asset.type !== "image") throw new InputError("That image isn't part of this result");
   const opts = { parentId: src.id, meta: { revisionOf: asset.id } };
   if (d.mode === "inpaint") {
-    const model = await inpaintModel();
-    if (!model) throw new InputError("Inpainting needs a fal key. Add one on the Keys page.");
+    const models = await inpaintModels();
+    const model = models.find((m) => m.id === d.modelId) ?? models[0];
+    if (!model) throw new InputError("Inpainting needs a fal or Replicate key. Add one on the Keys page.");
     return createImageGeneration(user, { modelId: model.id, prompt: d.instruction, numImages: 1, inputImageAssetIds: [asset.id], maskAssetId: d.maskAssetId }, opts);
   }
   const models = await reviseModels();

@@ -81,6 +81,20 @@ const IMAGE_MODELS: NewModel[] = [
     sortOrder: 17,
   },
   {
+    // FLUX Fill dev on Replicate with its safety checker off (fal's Fill blocks even at tolerance 6).
+    id: "flux-fill-replicate",
+    provider: "replicate",
+    endpoint: "black-forest-labs/flux-fill-dev",
+    kind: "image",
+    name: "FLUX Fill (Replicate, no filter)",
+    description: "Redraws only the part of an image you paint over, with no safety filter. $0.04 per image.",
+    tier: "budget",
+    pricing: { unit: "image", usd: 0.04 },
+    capabilities: { requiresMask: true, maxImages: 1 },
+    priceSource: "replicate.com/black-forest-labs/flux-fill-dev — $0.04 per output image (checked 2026-12-07)",
+    sortOrder: 17,
+  },
+  {
     id: "flux-kontext",
     provider: "fal",
     endpoint: "fal-ai/flux-pro/kontext",

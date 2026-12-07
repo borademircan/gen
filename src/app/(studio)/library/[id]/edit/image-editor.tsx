@@ -17,19 +17,21 @@ export function ImageEditor({
   images,
   current,
   reviseModels,
-  inpaintUsdPerMegapixel,
+  inpaintModels,
   versions,
 }: {
   id: string;
   images: AssetView[];
   current: AssetView;
   reviseModels: { id: string; name: string; price: string }[];
-  /** FLUX Fill's price per started megapixel; null when it isn't set up. */
-  inpaintUsdPerMegapixel: number | null;
+  /** Inpainting models: priced per started megapixel (fal's FLUX Fill) or per image (Replicate's). */
+  inpaintModels: { id: string; name: string; usd: number; perMegapixel: boolean }[];
   versions: GenerationView[];
 }) {
   const [mode, setMode] = useState<"revise" | "inpaint">("revise");
-  const [modelId, setModelId] = useState(reviseModels[0]?.id ?? "");
+  const [reviseId, setReviseId] = useState(reviseModels[0]?.id ?? "");
+  const [inpaintId, setInpaintId] = useState(inpaintModels[0]?.id ?? "");
+  const modelId = mode === "inpaint" ? inpaintId : reviseId;
   const [instruction, setInstruction] = useState("");
   const [brush, setBrush] = useState(40);
   const [strokes, setStrokes] = useState<Stroke[]>([]);
@@ -132,10 +134,23 @@ export function ImageEditor({
       {label}
     </button>
   );
-  const inpaintPrice =
-    inpaintUsdPerMegapixel == null ? null : size ? `$${(Math.ceil((size.w * size.h) / 1_000_000) * inpaintUsdPerMegapixel).toFixed(2)}` : "…";
-  const price = mode === "inpaint" ? inpaintPrice : reviseModels.find((m) => m.id === modelId)?.price;
-  const ready = instruction.trim() && (mode === "revise" ? Boolean(modelId) : strokes.length > 0 && Boolean(inpaintPrice));
+  const inpaintPrice = (m: (typeof inpaintModels)[number]) =>
+    !m.perMegapixel ? `$${m.usd.toFixed(2)}` : size ? `$${(Math.ceil((size.w * size.h) / 1_000_000) * m.usd).toFixed(2)}` : "…";
+  const inpaint = inpaintModels.find((m) => m.id === inpaintId);
+  const price = mode === "inpaint" ? (inpaint ? inpaintPrice(inpaint) : null) : reviseModels.find((m) => m.id === reviseId)?.price;
+  const ready = instruction.trim() && Boolean(modelId) && (mode === "revise" || (strokes.length > 0 && Boolean(size)));
+  const modelSelect = (options: { id: string; label: string }[], value: string, set: (v: string) => void) => (
+    <label className="flex items-center gap-2">
+      Model
+      <select value={value} onChange={(e) => set(e.target.value)} className="rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white">
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 
   return (
     <div className="space-y-6">
@@ -181,6 +196,12 @@ export function ImageEditor({
 
       {mode === "inpaint" ? (
         <div className="flex flex-wrap items-center gap-3 text-sm text-white/60">
+          {inpaintModels.length > 0 &&
+            modelSelect(
+              inpaintModels.map((m) => ({ id: m.id, label: `${m.name} (${inpaintPrice(m)})` })),
+              inpaintId,
+              setInpaintId,
+            )}
           <label className="flex items-center gap-2">
             Brush
             <input type="range" min={8} max={160} value={brush} onChange={(e) => setBrush(Number(e.target.value))} />
@@ -192,20 +213,17 @@ export function ImageEditor({
             Clear
           </button>
           <span className="text-xs text-white/40">Paint over what should change. Everything else stays as it is.</span>
-          {!inpaintPrice && <span className="text-xs text-amber-200">Inpainting needs a fal key on the Keys page.</span>}
+          {!inpaintModels.length && <span className="text-xs text-amber-200">Inpainting needs a fal or Replicate key on the Keys page.</span>}
         </div>
       ) : (
-        <label className="flex flex-wrap items-center gap-2 text-sm text-white/60">
-          Model
-          <select value={modelId} onChange={(e) => setModelId(e.target.value)} className="rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white">
-            {reviseModels.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name} ({m.price})
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-white/60">
+          {modelSelect(
+            reviseModels.map((m) => ({ id: m.id, label: `${m.name} (${m.price})` })),
+            reviseId,
+            setReviseId,
+          )}
           {!reviseModels.length && <span className="text-xs text-amber-200">Revising needs a fal key on the Keys page.</span>}
-        </label>
+        </div>
       )}
 
       <div className="space-y-2">

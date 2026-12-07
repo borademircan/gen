@@ -1,6 +1,6 @@
 import type { ImageSize } from "@/lib/pricing";
 import { secret } from "@/lib/secrets";
-import { promptWithCharacter, type ImageInputs, type ModelProvider, type ProviderResult } from "./types";
+import { promptWithCharacter, type ImageInputs, type ModelProvider, type ProviderResult, type StartImage } from "./types";
 
 // Replicate predictions API, used for FLUX dev with a character's LoRA weights.
 // Model: replicate.com/black-forest-labs/flux-dev-lora (inputs checked 2026-12-04).
@@ -66,15 +66,49 @@ export function toReplicateInput(i: ImageInputs) {
   };
 }
 
+/** Uploads a file to Replicate's Files API; predictions take the returned URL as an input. */
+async function uploadFile(f: StartImage, name: string): Promise<string> {
+  const body = new FormData();
+  body.append("content", new Blob([new Uint8Array(f.data)], { type: f.contentType }), name);
+  const res = await fetch(`${API}/files`, { method: "POST", headers: { Authorization: `Bearer ${secret("REPLICATE_API_TOKEN")}` }, body });
+  const data = (await res.json().catch(() => ({}))) as { urls?: { get?: string }; detail?: string };
+  if (!res.ok || !data.urls?.get) throw new Error(`Replicate couldn't take the ${name}: ${data.detail ?? `${res.status} ${res.statusText}`}`);
+  return data.urls.get;
+}
+
+/** FLUX Fill dev (replicate.com/black-forest-labs/flux-fill-dev, inputs checked 2026-12-07): white mask = redraw. */
+export function toReplicateFillInput(i: ImageInputs, image: string, mask: string) {
+  return {
+    prompt: i.prompt,
+    image,
+    mask,
+    megapixels: "match_input",
+    num_outputs: 1,
+    output_format: "png",
+    num_inference_steps: 28,
+    guidance: 30,
+    disable_safety_checker: true,
+  };
+}
+
 export const replicateProvider: ModelProvider = {
   name: "Replicate",
   configured: () => Boolean(secret("REPLICATE_API_TOKEN")),
 
-  async submit(model, inputs) {
+  async submit(model, inputs, { referenceImages, mask }) {
     if (model.kind !== "image") throw new Error(`Replicate here only runs image models, not ${model.kind}`);
+    let input: Record<string, unknown>;
+    if (model.capabilities.requiresMask) {
+      const image = referenceImages?.[0];
+      if (!image || !mask) throw new Error("Inpainting needs the image and the painted area");
+      const [imageUrl, maskUrl] = await Promise.all([uploadFile(image, "image"), uploadFile(mask, "mask")]);
+      input = toReplicateFillInput(inputs as ImageInputs, imageUrl, maskUrl);
+    } else {
+      input = toReplicateInput(inputs as ImageInputs);
+    }
     const p = await call<Prediction>(`/models/${model.endpoint}/predictions`, {
       method: "POST",
-      body: JSON.stringify({ input: toReplicateInput(inputs as ImageInputs) }),
+      body: JSON.stringify({ input }),
     });
     return { jobId: p.id };
   },
