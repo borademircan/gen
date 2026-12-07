@@ -385,6 +385,26 @@ const FAL_VIDEO_MODELS: NewModel[] = [
     priceSource: "fal.ai/models/fal-ai/veo3.1/fast — $0.10/s without audio, $0.15/s with, 720p/1080p (checked 2026-12-01)",
     sortOrder: 50,
   },
+  {
+    // Claude writes an animated HTML page; the worker records it frame by frame (lib/animation).
+    id: "html-animation",
+    provider: "animation",
+    endpoint: "claude+chromium",
+    kind: "video",
+    name: "Animation (Claude)",
+    description: "Motion graphics, titles and explainers that Claude designs and animates. No sound. Free on your Claude plan; takes a few minutes.",
+    tier: "budget",
+    pricing: { unit: "second", usd: 0 },
+    capabilities: {
+      resolutions: ["720p", "1080p"],
+      ratios: ["16:9", "9:16", "1:1"],
+      durations: [5, 10, 15, 20, 30],
+      supportsAudio: false,
+      supportsStartImage: false,
+    },
+    priceSource: "Runs on your Claude plan and this server: no per-video charge",
+    sortOrder: 51,
+  },
 ];
 
 // ---------- Video (BytePlus direct): Seedance. USD per million tokens, no input video. ----------

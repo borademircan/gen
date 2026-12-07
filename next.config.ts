@@ -5,7 +5,8 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // The Agent SDK starts Claude Code from a platform-specific binary package it finds at runtime,
   // which build tracing can't see, so the SDK and its binaries are copied into the bundle as-is.
-  serverExternalPackages: ["@anthropic-ai/claude-agent-sdk"],
+  // puppeteer-core is only used by the worker (animation rendering); kept out of the app bundle.
+  serverExternalPackages: ["@anthropic-ai/claude-agent-sdk", "puppeteer-core"],
   outputFileTracingIncludes: {
     "/**": ["./node_modules/.pnpm/@anthropic-ai+claude-agent-sdk*/**/*"],
   },

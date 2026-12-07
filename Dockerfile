@@ -27,6 +27,10 @@ CMD ["node", "server.js"]
 # Worker and migrations: full dependencies, TypeScript run with tsx.
 FROM deps AS worker
 ENV NODE_ENV=production
+# Animation jobs: a headless Chromium records the page and ffmpeg encodes it. Fonts so text renders.
+# The font cache is built here so the first render after a restart doesn't spend ~40 s on it.
+RUN apk add --no-cache chromium ffmpeg font-noto font-noto-emoji font-noto-cjk && fc-cache -f
+ENV CHROME_PATH=/usr/bin/chromium-browser
 COPY . .
 RUN mkdir -p /data/media && chown -R node:node /data/media /app
 USER node
