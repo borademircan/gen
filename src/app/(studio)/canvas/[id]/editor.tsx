@@ -195,7 +195,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
     const data = (await res.json().catch(() => ({}))) as { slug?: string; error?: string };
     setAppDialog({ ...appDialog, busy: false, error: res.ok ? null : (data.error ?? "Couldn't save the app"), slug: data.slug ?? null });
   }
-  const askCount = nodes.filter((n) => (n.data.ask && (n.type === "text" || n.type === "image-asset")) || n.type === "field").length;
+  const askCount = nodes.filter((n) => (n.data.ask && (n.type === "text" || n.type === "image-asset" || n.type === "character")) || n.type === "field").length;
 
   // Live results: follow every result that's still running.
   const streams = useRef(new Map<string, EventSource>());
@@ -365,7 +365,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
                 <p className="text-xs text-white/50">
                   {askCount
                     ? `The app will ask for ${askCount} thing${askCount === 1 ? "" : "s"}: the Form fields and the nodes marked “Ask when run”. Everything else stays as it is on the board.`
-                    : "Nothing on the board asks for input, so the app will run it exactly as it is. Add a Form field for a choice (model, ratio, duration…), or tick “Ask when run” on a Text or Image node."}
+                    : "Nothing on the board asks for input, so the app will run it exactly as it is. Add a Form field for a choice (model, ratio, duration…), or tick “Ask when run” on a Text, Image or Character node."}
                 </p>
                 <input
                   value={appDialog.name}
