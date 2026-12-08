@@ -14,11 +14,15 @@ export type CanvasModels = {
   suno: boolean;
   /** Models that redraw a painted area (the Inpaint node). */
   inpaint: ModelOption[];
+  /** LoRA trainers (the Train character node uses the first). */
+  train: ModelOption[];
 };
 
 /** Song lengths the Music node offers in custom mode (seconds). */
 export const MUSIC_LENGTHS = [30, 60, 90, 120, 180, 240, 300, 360];
 export type CharacterOpt = { id: string; name: string; coverUrl: string | null };
+/** An avatar for the Avatar node: its images (the first is the portrait) and its voice. */
+export type AvatarOpt = { id: string; name: string; voiceLabel: string; images: { id: string; url: string }[] };
 export type NodeData = Record<string, unknown>;
 
 export const NODE_LABELS: Record<NodeType, string> = {
@@ -37,6 +41,11 @@ export const NODE_LABELS: Record<NodeType, string> = {
   "video-asset": "Video (library)",
   inpaint: "Inpaint",
   join: "Join clips",
+  avatar: "Avatar",
+  write: "Write text",
+  stock: "Stock (Pexels)",
+  bridge: "Bridge",
+  train: "Train character",
 };
 
 export function durationOptions(m: ModelOption): number[] {
@@ -116,6 +125,19 @@ export function defaultData(type: NodeType, models: CanvasModels): NodeData {
       return { modelId: models.inpaint[0]?.id ?? "", prompt: "", maskAssetId: null, maskFor: null };
     case "join":
       return { ratio: "16:9", resolution: "720p", clipSound: true, audioVolume: 1 };
+    case "avatar":
+      return { avatarId: "", assetId: "" };
+    case "write":
+      return { prompt: "", spoken: false };
+    case "stock":
+      return { kind: "photo", assetId: "" };
+    case "bridge": {
+      const m = models.video.find((x) => x.capabilities.supportsEndImage && x.tier === "budget") ?? models.video.find((x) => x.capabilities.supportsEndImage);
+      const v = videoSettings(m);
+      return { modelId: m?.id ?? "", prompt: "", duration: v.duration, resolution: v.resolution, ratio: "16:9", generateAudio: false };
+    }
+    case "train":
+      return { name: "", consent: false, steps: 1000 };
   }
 }
 

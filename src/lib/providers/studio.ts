@@ -37,7 +37,15 @@ async function make(inputs: Record<string, unknown>, signal: AbortSignal): Promi
     return [{ data: made.audio, contentType: made.contentType, durationS: Math.round(seconds) }];
   }
   if (inputs.frames) {
-    const f = inputs.frames as { ratio?: unknown; resolution?: unknown; before?: unknown; after?: unknown };
+    const f = { ...(inputs.frames as { ratio?: unknown; resolution?: unknown; before?: unknown; after?: unknown }) };
+    // A canvas Bridge: two images (filled in as they're made), each fitted to the same shape.
+    const ids = inputs.frameAssetIds;
+    if (Array.isArray(ids)) {
+      if (ids.length !== 2 || ids.some((x) => typeof x !== "string")) throw new Error("One of the two images to bridge is missing");
+      const still = (assetId: string, n: number) => ({ id: `b${n}`, type: "image", name: n ? "To" : "From", d: 1, assetId });
+      f.before = still(ids[0] as string, 0);
+      f.after = still(ids[1] as string, 1);
+    }
     const shape = timelineSchema.safeParse({ ratio: f.ratio, resolution: f.resolution, scenes: [], transitions: [] });
     const before = sceneSchema.safeParse(f.before);
     const after = sceneSchema.safeParse(f.after);

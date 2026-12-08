@@ -10,7 +10,7 @@ import { publicUrl } from "@/lib/storage";
 import { MICROS } from "@/lib/pricing";
 import { secret } from "@/lib/secrets";
 import { SUNO_SECONDS, type SunoMusic } from "@/lib/providers/suno";
-import { emptyTimeline, IMAGE_EFFECTS, MAX_OVERLAYS, MAX_SCENE_S, MAX_SCENES, MAX_SOUNDS, outputSize, sceneStarts, TRANSITIONS, timelineSchema, totalLength, type Overlay, type Scene, type Sound, type Timeline } from "@/lib/studio-timeline";
+import { emptyTimeline, IMAGE_EFFECTS, MAX_OVERLAYS, MAX_SCENE_S, MAX_SCENES, MAX_SOUNDS, outputSize, RATIOS, RESOLUTIONS, sceneStarts, TRANSITIONS, timelineSchema, totalLength, type Overlay, type Scene, type Sound, type Timeline } from "@/lib/studio-timeline";
 import { changeOverlay, writeOverlay } from "@/lib/studio-overlay";
 
 // Studio projects: a timeline of library clips, images, color screens and title cards, saved as
@@ -438,10 +438,11 @@ export async function studioProjectSummary(user: User, id: string) {
       ...(s.type === "video" || s.type === "image" ? { assetId: s.assetId } : {}),
       ...(s.type === "text" ? { text: s.text } : {}),
       ...(s.type === "image" && s.effect ? { cameraMove: s.effect } : {}),
+      ...(s.type === "video" ? { startInClipS: s.inS, clipVolume: s.volume ?? 1 } : {}),
       ...(s.type === "gen" ? { status: "being generated" } : {}),
     })),
     transitions: t.transitions.map((x, i) => `${i}→${i + 1}: ${x.name}${x.name === "Cut" ? "" : ` ${x.d}s`}`),
-    sounds: t.sounds.map((x) => ({ kind: x.kind, name: x.name, startS: x.start, lengthS: x.d, ready: Boolean(x.assetId) })),
+    sounds: t.sounds.map((x, index) => ({ index, kind: x.kind, name: x.name, startS: x.start, lengthS: x.d, startInTrackS: x.inS, volume: x.volume, fadeInS: x.fadeIn, fadeOutS: x.fadeOut, ready: Boolean(x.assetId) })),
     overlays: t.overlays.map((x, i) => ({ index: i, name: x.name, startS: x.start, lengthS: x.d, description: x.prompt })),
   };
 }
@@ -544,6 +545,11 @@ const updateSceneInput = z.object({
   /** The transition from this scene into the next. */
   transitionAfter: z.object({ name: z.enum(TRANSITIONS.map((x) => x.name) as [string, ...string[]]), lengthS: z.number().min(0).max(2).optional() }).optional(),
   remove: z.boolean().optional(),
+  /** Moves the scene to this position (0 is first); transitions stay between the same positions. */
+  moveTo: z.number().int().min(0).optional(),
+  /** A library video scene: where in the clip it starts (seconds), and the clip's own sound (0–2). */
+  startInClipS: z.number().min(0).max(3600).optional(),
+  clipVolume: z.number().min(0).max(2).optional(),
 });
 
 /** Renames, retimes, describes or removes scene `index`, sets an image's camera move, or the transition after it. Free. */
@@ -568,10 +574,20 @@ export async function updateProjectScene(user: User, id: string, raw: unknown): 
     if (s.type !== "image") throw new InputError("Only an image scene has a camera move");
     s.effect = a.cameraMove === "None" ? undefined : a.cameraMove;
   }
+  if (a.startInClipS != null || a.clipVolume != null) {
+    if (s.type !== "video") throw new InputError("Only a library video scene has a start point and its own sound");
+    if (a.startInClipS != null) s.inS = a.startInClipS;
+    if (a.clipVolume != null) s.volume = a.clipVolume;
+  }
   if (a.transitionAfter) {
     if (a.index >= t.transitions.length) throw new InputError("The last scene has no transition after it");
     const name = a.transitionAfter.name as Timeline["transitions"][number]["name"];
     t.transitions[a.index] = { name, d: name === "Cut" ? 0 : (a.transitionAfter.lengthS ?? 0.8) };
+  }
+  if (a.moveTo != null && a.moveTo !== a.index) {
+    if (a.moveTo >= t.scenes.length) throw new InputError(`There are only ${t.scenes.length} scenes (numbered from 0)`);
+    const [moved] = t.scenes.splice(a.index, 1);
+    t.scenes.splice(a.moveTo, 0, moved);
   }
   return writeTimeline(p, t);
 }
@@ -638,6 +654,60 @@ export async function addLibrarySound(user: User, id: string, raw: unknown): Pro
     fadeOut: a.fadeOutS ?? (music ? 2 : 0),
   };
   return writeTimeline(p, { ...p.timeline, sounds: [...p.timeline.sounds, sound] });
+}
+
+const soundChange = z.object({
+  index: z.number().int().min(0),
+  name: z.string().trim().min(1).max(80).optional(),
+  startS: z.number().min(0).max(3600).optional(),
+  lengthS: z.number().min(0.1).max(3600).optional(),
+  /** Where in the track it starts playing (seconds): skips the beginning. */
+  startInTrackS: z.number().min(0).max(3600).optional(),
+  volume: z.number().min(0).max(2).optional(),
+  fadeInS: z.number().min(0).max(10).optional(),
+  fadeOutS: z.number().min(0).max(10).optional(),
+  remove: z.boolean().optional(),
+});
+
+/** Moves, retimes, trims, sets the volume or fades of sound `index` (voice-over or music), or removes it. Free. */
+export async function updateProjectSound(user: User, id: string, raw: unknown): Promise<StudioProject> {
+  const parsed = soundChange.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const a = parsed.data;
+  const p = view(await ownProject(user, id));
+  const t = structuredClone(p.timeline);
+  const x = t.sounds[a.index];
+  if (!x) throw new InputError(`There's no sound ${a.index} (sounds are numbered from 0)`);
+  if (a.remove) {
+    t.sounds.splice(a.index, 1);
+    return writeTimeline(p, t);
+  }
+  if (a.name) x.name = a.name;
+  if (a.startS != null) x.start = a.startS;
+  if (a.lengthS != null) x.d = a.lengthS;
+  if (a.startInTrackS != null) x.inS = a.startInTrackS;
+  if (a.volume != null) x.volume = a.volume;
+  if (a.fadeInS != null) x.fadeIn = a.fadeInS;
+  if (a.fadeOutS != null) x.fadeOut = a.fadeOutS;
+  return writeTimeline(p, t);
+}
+
+const projectChange = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  ratio: z.enum(RATIOS).optional(),
+  resolution: z.enum(RESOLUTIONS).optional(),
+});
+
+/** Renames a project or changes its shape (ratio) or resolution. Free. */
+export async function updateProjectSettings(user: User, id: string, raw: unknown): Promise<StudioProject> {
+  const parsed = projectChange.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const a = parsed.data;
+  const p = view(await ownProject(user, id));
+  return saveStudioProject(user, p.id, {
+    ...(a.name ? { name: a.name } : {}),
+    timeline: { ...p.timeline, ...(a.ratio ? { ratio: a.ratio } : {}), ...(a.resolution ? { resolution: a.resolution } : {}) },
+  });
 }
 
 // fal's price for ElevenLabs Music: $0.60 per minute of output, rounded up to whole minutes.

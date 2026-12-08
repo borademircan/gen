@@ -21,7 +21,7 @@ export function trainingCostMicros(model: Model, steps: number): number {
 }
 
 /** A rare token the model learns to associate with the person, e.g. "mgfmaya7k". */
-function makeTriggerWord(name: string): string {
+export function makeTriggerWord(name: string): string {
   const slug = name.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10) || "person";
   return `mgf${slug}${randomBytes(2).toString("hex").slice(0, 3)}`;
 }

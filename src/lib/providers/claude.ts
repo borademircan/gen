@@ -15,7 +15,15 @@ const SYSTEM = [
 /** Reads in progress or finished, by job id. A worker restart loses them; the job then fails and can be run again. */
 const reads = new Map<string, { done: false } | { done: true; text: string } | { done: true; error: string }>();
 
-export type ReadInputs = { prompt: string; imageAssetId: string | null };
+/** Write text (canvas): no image; the prompt holds the instruction and the text to work from. */
+const WRITE_SYSTEM = [
+  "You write or rewrite text as the instruction asks: a script, a caption, a prompt for an image or video model, a summary, a translation.",
+  "Reply with only the requested text. No preamble, no closing remarks, no markdown headings, no quotation marks around the whole reply.",
+  "Your reply is passed straight into the next step of a pipeline (often another model's prompt or a voice to be spoken), so keep it clean and self-contained.",
+].join(" ");
+const SPOKEN = "The text will be spoken aloud by a voice, so write it as natural speech: short sentences, no lists, no stage directions, nothing in square brackets.";
+
+export type ReadInputs = { prompt: string; imageAssetId: string | null; write?: { spoken?: boolean } };
 
 export const claudeProvider: ModelProvider = {
   name: "Claude",
@@ -24,10 +32,14 @@ export const claudeProvider: ModelProvider = {
 
   async submit(_model, inputs, opts) {
     const i = inputs as ReadInputs;
-    if (!opts.startImage) throw new Error("Read image needs an image");
+    if (!i.write && !opts.startImage) throw new Error("Read image needs an image");
+    if (i.write && !String(i.prompt ?? "").trim()) throw new Error("There's nothing to write from");
     const jobId = randomUUID();
     reads.set(jobId, { done: false });
-    runClaude({ prompt: i.prompt, images: [opts.startImage], systemPrompt: SYSTEM, maxTurns: 1, effort: "low" })
+    const ask = i.write
+      ? { prompt: i.prompt, systemPrompt: i.write.spoken ? `${WRITE_SYSTEM} ${SPOKEN}` : WRITE_SYSTEM }
+      : { prompt: i.prompt, images: [opts.startImage!], systemPrompt: SYSTEM };
+    runClaude({ ...ask, maxTurns: 1, effort: "low" })
       .then(({ text }) => reads.set(jobId, text ? { done: true, text } : { done: true, error: "Claude didn't write anything" }))
       .catch((e: unknown) => reads.set(jobId, { done: true, error: e instanceof Error ? e.message : String(e) }));
     return { jobId };

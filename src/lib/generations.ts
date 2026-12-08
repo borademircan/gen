@@ -450,7 +450,18 @@ export async function createVideoGeneration(
    * startFrom: a job whose output becomes the first frame (canvas nodes, one-click apps).
    * waitFor: shorthand for startFrom with that job's first output.
    */
-  opts: { parentId?: string; enqueue?: boolean; meta?: Meta; waitFor?: string; startFrom?: PendingOutput; endFrom?: PendingOutput; pendingPrompt?: PendingOutput[] } = {},
+  opts: {
+    parentId?: string;
+    enqueue?: boolean;
+    meta?: Meta;
+    waitFor?: string;
+    startFrom?: PendingOutput;
+    endFrom?: PendingOutput;
+    pendingPrompt?: PendingOutput[];
+    /** Animation (canvas): a voice-over or music track another job is still making, used instead of a generated one. */
+    voiceFrom?: PendingOutput;
+    musicFrom?: PendingOutput;
+  } = {},
 ) {
   const parsed = (opts.pendingPrompt?.length ? videoInput.extend({ prompt: openPrompt }) : videoInput).safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
@@ -482,7 +493,7 @@ export async function createVideoGeneration(
   // A character video (or a chained app step) starts from an image, so it follows the start-image rules.
   const fromImage = Boolean(startAssetId || (characterId && !seedanceAssets) || startFrom);
   if (startFrom && !caps.supportsStartImage) throw new InputError(`${model.name} can't start from an image`);
-  if (opts.endFrom && !startFrom) throw new InputError("An end frame needs a start frame too");
+  if (opts.endFrom && !startFrom && !startAssetId) throw new InputError("An end frame needs a start frame too");
   if (opts.endFrom && !caps.supportsEndImage) throw new InputError(`${model.name} can't end on a given frame`);
 
   const resolution = caps.resolutions ? parsed.data.resolution : null;
@@ -498,7 +509,7 @@ export async function createVideoGeneration(
   }
   const endAssetId = parsed.data.endAssetId ?? null;
   if (endAssetId) {
-    if (!startAssetId) throw new InputError("An end frame needs a start frame too");
+    if (!startAssetId && !startFrom) throw new InputError("An end frame needs a start frame too");
     if (!caps.supportsEndImage) throw new InputError(`${model.name} can't end on a given frame`);
     const [asset] = await db().select().from(assets).where(eq(assets.id, endAssetId));
     if (!asset || asset.type !== "image") throw new InputError("End image not found");
@@ -527,7 +538,14 @@ export async function createVideoGeneration(
   if (voiceScript && !caps.supportsVoiceScript) throw new InputError(`${model.name} doesn't take a voice-over script`);
   if (voiceScript && !voiceOver) throw new InputError("Turn the voice on to use a voice-over script");
   const sound = split ? await animationSound(parsed.data, { voiceOver, music, duration }) : {};
-  const sunoMusic = music && !sound.musicAssetId && parsed.data.musicEngine === "suno";
+  if ((opts.voiceFrom || opts.musicFrom) && !split) throw new InputError(`${model.name} doesn't take a voice or music track`);
+  if (opts.voiceFrom && !voiceOver) throw new InputError("Turn the voice on to use the connected voice track");
+  if (opts.musicFrom && !music) throw new InputError("Turn music on to use the connected music track");
+  if ((opts.voiceFrom && sound.voiceAssetId) || (opts.musicFrom && sound.musicAssetId)) throw new InputError("Use either a library track or a connected one, not both");
+  // A track still being made counts as your own: it isn't generated (or charged) again here.
+  const ownVoice = Boolean(sound.voiceAssetId || opts.voiceFrom);
+  const ownMusic = Boolean(sound.musicAssetId || opts.musicFrom);
+  const sunoMusic = music && !ownMusic && parsed.data.musicEngine === "suno";
   if (sunoMusic && !secret("SUNO_API_KEY")) throw new InputError("Suno music needs a sunoapi.org key (Keys page)");
 
   const estCostMicros = estimateVideoMicros(model.pricing, caps, {
@@ -535,8 +553,8 @@ export async function createVideoGeneration(
     ratio,
     duration,
     // Your own recordings cost nothing to make.
-    audio: split ? voiceOver && !sound.voiceAssetId : generateAudio,
-    music: music && !sound.musicAssetId && !sunoMusic,
+    audio: split ? voiceOver && !ownVoice : generateAudio,
+    music: music && !ownMusic && !sunoMusic,
   }) + (sunoMusic ? SUNO_EST_MICROS : 0);
 
   if (seedanceAssets) {
@@ -579,28 +597,18 @@ export async function createVideoGeneration(
       ...opts.meta,
     };
     const gen = await reserveAndCreateGeneration({ userId: user.id, model, kind: "video", inputs, estCostMicros, parentId: opts.parentId });
-    await addWaits(gen.id, textWaits);
-    if (startFrom) {
-      // A chained step is started by the worker once the image it starts from exists.
-      await addWaits(gen.id, [
-        {
-          slot: "startAssetId",
-          sourceGenerationId: startFrom.sourceGenerationId,
-          outputIndex: startFrom.outputIndex,
-          failMessage: startFrom.failMessage ?? "The image this video starts from failed, so the video wasn't made",
-        },
-        ...(opts.endFrom
-          ? [
-              {
-                slot: "endAssetId",
-                sourceGenerationId: opts.endFrom.sourceGenerationId,
-                outputIndex: opts.endFrom.outputIndex,
-                failMessage: opts.endFrom.failMessage ?? "The image this video ends on failed, so the video wasn't made",
-              },
-            ]
-          : []),
-      ]);
-    } else if (opts.enqueue !== false && !textWaits.length) await enqueueOrRelease(gen);
+    // A chained step is started by the worker once the images and tracks it needs exist.
+    const pending = (slot: string, from: PendingOutput | null | undefined, fail: string): Wait[] =>
+      from ? [{ slot, sourceGenerationId: from.sourceGenerationId, outputIndex: from.outputIndex, failMessage: from.failMessage ?? fail }] : [];
+    const waits: Wait[] = [
+      ...textWaits,
+      ...pending("startAssetId", startFrom, "The image this video starts from failed, so the video wasn't made"),
+      ...pending("endAssetId", opts.endFrom, "The image this video ends on failed, so the video wasn't made"),
+      ...pending("voiceAssetId", opts.voiceFrom, "The voice track failed, so the animation wasn't made"),
+      ...pending("musicAssetId", opts.musicFrom, "The music track failed, so the animation wasn't made"),
+    ];
+    await addWaits(gen.id, waits);
+    if (opts.enqueue !== false && !waits.length) await enqueueOrRelease(gen);
     return gen;
   }
 

@@ -31,7 +31,9 @@ import {
   addSceneToProject,
   addVoiceSound,
   animateScene,
+  createBridgeScene,
   createStudioProject,
+  deleteStudioProject,
   generateProjectScene,
   listStudioProjects,
   placeInProject,
@@ -40,6 +42,8 @@ import {
   studioAudio,
   studioProjectSummary,
   updateProjectScene,
+  updateProjectSettings,
+  updateProjectSound,
 } from "@/lib/studio";
 
 // The AI assistant (Phase 5). Claude runs through Claude Code on your own Claude plan (see
@@ -94,12 +98,13 @@ Boards (the Canvas): a board is a pipeline of connected nodes. Look at them with
 
 Studio (video projects: scenes on a timeline): see them with list_studio_projects and get_studio_project; link one as [name](/studio/<id>). When the person is on a Studio page, that's the project they mean.
 - For stock footage or photos for a scene, use search_stock (Pexels, free) and offer 3–6 numbered choices, each with its thumbnail as a Markdown image ![short description](thumb), its length for videos, and the creator. Search with concrete visual words from the scene's name and description. Then wait for the person to pick.
+- Editing what's there: update_studio_scene also trims a library video (startInClipS) and sets its own sound (clipVolume); change_studio_sound moves, trims, fades, sets the volume of or removes a voice-over or music track; update_studio_project renames it or changes its ratio or resolution. To join two scenes smoothly with a generated clip, quote_studio_clip mode "bridge".
 - Overlays: add_studio_overlay has Claude write animated text or graphics (an HTML page with a see-through background) laid over the video from startS for lengthS seconds, over whatever scenes show then. Free, no quote needed. change_studio_overlay changes one (Claude edits it), moves it or removes it.
 - add_stock_to_studio puts the picked one in the project: mode "replace" swaps scene \`index\` (keeping its place and length), "after" inserts a new scene after scene \`index\`, "end" appends. It's free, but only do it once the person has chosen. Scene indexes count from 0; when talking to the person, call scene 0 "scene 1".
 
 Making a whole video from a script (in a Studio project: the open one, or create_studio_project with the right shape):
 1. Plan first: split the script into scenes, and for each give its picture (stock, a library item, a title card, or a generated clip), its length, and its voice-over line. Show the plan as a short table and agree it with the person.
-2. Lay out the free parts: add_studio_scene for title cards, library items and placeholders (a dark color screen with the scene's description, to be replaced), stock via search_stock choices + add_stock_to_studio. Set lengths, transitions and image camera moves (Ken Burns keeps stills alive) with update_studio_scene.
+2. Lay out the free parts: add_studio_scene for title cards, library items and placeholders (a dark color screen with the scene's description, to be replaced), stock via search_stock choices + add_stock_to_studio. Set lengths, order (moveTo), transitions and image camera moves (Ken Burns keeps stills alive) with update_studio_scene.
 3. Paid parts go one at a time, each quoted and approved on its own: quote_studio_clip for a generated clip (mode "animate" on an image scene, or "new"; to replace a placeholder, make it "new" after it, then remove the placeholder), then wait for approval, run_quote, and only then quote the next. Never bundle several paid parts into one approval.
 4. Voice-over: one quote_studio_voice per line, placed at its scene's startS (get_studio_project), each approved on its own. Use one voice for the whole video. Keep each line shorter than its scene; lengthen the scene if needed.
 5. Music: library audio with add_studio_sound (free), or quote_studio_music for the whole length (volume ~0.35 under a voice-over). Use engine \"suno\" when the person asks for Suno or for a song with singing.
@@ -252,7 +257,7 @@ const TOOLS = {
     },
   },
   update_studio_scene: {
-    description: "Changes scene index: name, length, description, title text, an image's camera move (Ken Burns, zoom or pan across the scene), the transition into the next scene, or remove it. Free. Returns the project.",
+    description: "Changes scene index: name, length, description, title text, an image's camera move (Ken Burns, zoom or pan across the scene), a library video's start point and its own sound, the transition into the next scene; moves it to another position (moveTo), or removes it. Free. Returns the project.",
     shape: {
       projectId: id,
       index: z.number().int().min(0),
@@ -263,7 +268,33 @@ const TOOLS = {
       cameraMove: z.enum(["None", ...IMAGE_EFFECTS]).optional().describe("Image scenes only: a slow move over the still"),
       transitionAfter: z.object({ name: z.string().describe("Cut, Crossfade, Fade to black, Fade to white, Slide left, Push up, Wipe left, Circle open, Zoom in, Dissolve, Pixelize or Clock wipe"), lengthS: z.number().min(0).max(2).optional() }).optional(),
       remove: z.boolean().optional(),
+      moveTo: z.number().int().min(0).optional().describe("New position for the scene (0 is first)"),
+      startInClipS: z.number().min(0).optional().describe("Library video scenes: where in the clip the scene starts (skips its beginning)"),
+      clipVolume: z.number().min(0).max(2).optional().describe("Library video scenes: the clip's own sound, 0 = muted, 1 = as recorded"),
     },
+  },
+  change_studio_sound: {
+    description: "Changes sound index (from get_studio_project's sounds): move it (startS), its length, where in the track it starts (startInTrackS, skips the beginning), volume, fades, name, or removes it. Free. Returns the project.",
+    shape: {
+      projectId: id,
+      index: z.number().int().min(0),
+      name: z.string().max(80).optional(),
+      startS: z.number().min(0).optional(),
+      lengthS: z.number().min(0.1).optional(),
+      startInTrackS: z.number().min(0).optional(),
+      volume: z.number().min(0).max(2).optional().describe("1 = as recorded; music under a voice ~0.3–0.4"),
+      fadeInS: z.number().min(0).max(10).optional(),
+      fadeOutS: z.number().min(0).max(10).optional(),
+      remove: z.boolean().optional(),
+    },
+  },
+  update_studio_project: {
+    description: "Renames a Studio project or changes its shape (ratio) or resolution. Free. Returns the project.",
+    shape: { projectId: id, name: z.string().min(1).max(80).optional(), ratio: z.enum(["16:9", "9:16", "1:1"]).optional(), resolution: z.enum(["720p", "1080p"]).optional() },
+  },
+  delete_studio_project: {
+    description: "Deletes a Studio project for good (its renders stay in the library). Only after the person has confirmed, in a message after you named the project, that they want it deleted.",
+    shape: { projectId: id },
   },
   add_studio_overlay: {
     description:
@@ -304,11 +335,11 @@ const TOOLS = {
   },
   quote_studio_clip: {
     description:
-      'Prices one generated video clip for a Studio scene without starting it. mode "animate": turns image scene index into a clip that starts on that image. mode "new": a new clip from the prompt alone, placed after scene index or at the end ("end"). Returns a quote_id for run_quote; once run, the clip waits in the timeline until it is ready.',
+      'Prices one generated video clip for a Studio scene without starting it. mode "animate": turns image scene index into a clip that starts on that image. mode "new": a new clip from the prompt alone, placed after scene index or at the end ("end"). mode "bridge": a new clip between scene index and the next one that starts on the last frame of the first and ends on the first frame of the second (needs a model with supportsEndImage; neither scene may still be generating). Returns a quote_id for run_quote; once run, the clip waits in the timeline until it is ready.',
     shape: {
       projectId: id,
-      mode: z.enum(["animate", "new"]),
-      index: z.number().int().min(0).optional().describe("animate: the image scene; new: the scene it goes after (omit to add at the end)"),
+      mode: z.enum(["animate", "new", "bridge"]),
+      index: z.number().int().min(0).optional().describe("animate: the image scene; new: the scene it goes after (omit to add at the end); bridge: the first of the two scenes"),
       modelId: id,
       prompt: z.string(),
       duration: z.number().int().describe("Seconds; one the model supports"),
@@ -387,7 +418,9 @@ const ACTIONS = {
   quote_board: (user, a) => runCanvas(user, String(a.boardId), a.scope).then((r) => r.generationIds),
   // Studio: each also changes the project (not during a quote, which is a dry run).
   quote_studio_clip: (user, a) =>
-    (a.mode === "animate"
+    (a.mode === "bridge"
+      ? createBridgeScene(user, String(a.projectId), { after: a.index, modelId: a.modelId, prompt: a.prompt, duration: a.duration, resolution: a.resolution, generateAudio: a.generateAudio ?? false })
+      : a.mode === "animate"
       ? animateScene(user, String(a.projectId), { index: a.index, modelId: a.modelId, prompt: a.prompt, duration: a.duration, resolution: a.resolution, generateAudio: a.generateAudio ?? false })
       : generateProjectScene(user, String(a.projectId), {
           modelId: a.modelId,
@@ -424,7 +457,7 @@ function describe(tool: QuoteTool, a: Record<string, unknown>, parts: QuotePart[
     case "quote_app":
       return `App "${a.appName ?? a.slug}" (${parts.length} job${parts.length === 1 ? "" : "s"})`;
     case "quote_studio_clip":
-      return `${a.duration} s clip for Studio ${a.mode === "animate" ? `scene ${Number(a.index) + 1} (from its image)` : a.index == null ? "(new scene at the end)" : `(new scene after scene ${Number(a.index) + 1})`} with ${main.modelName}, ${a.generateAudio ? "with sound" : "no sound"}: "${clip(a.prompt)}"`;
+      return `${a.duration} s clip for Studio ${a.mode === "bridge" ? `between scenes ${Number(a.index) + 1} and ${Number(a.index) + 2}` : a.mode === "animate" ? `scene ${Number(a.index) + 1} (from its image)` : a.index == null ? "(new scene at the end)" : `(new scene after scene ${Number(a.index) + 1})`} with ${main.modelName}, ${a.generateAudio ? "with sound" : "no sound"}: "${clip(a.prompt)}"`;
     case "quote_studio_voice":
       return `Voice-over at ${a.startS ?? 0}s with ${main.modelName}: "${clip(a.text)}"`;
     case "quote_studio_music":
@@ -618,6 +651,16 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       case "add_studio_sound":
         await addLibrarySound(ctx.user, String(input.projectId ?? ""), input);
         return json(await studioProjectSummary(ctx.user, String(input.projectId)));
+      case "change_studio_sound":
+        await updateProjectSound(ctx.user, String(input.projectId ?? ""), input);
+        return json(await studioProjectSummary(ctx.user, String(input.projectId)));
+      case "update_studio_project":
+        await updateProjectSettings(ctx.user, String(input.projectId ?? ""), input);
+        return json(await studioProjectSummary(ctx.user, String(input.projectId)));
+      case "delete_studio_project":
+        await studioProjectSummary(ctx.user, String(input.projectId ?? ""));
+        await deleteStudioProject(ctx.user, String(input.projectId));
+        return json({ deleted: true });
       case "render_studio_project": {
         const g = await renderStudioProject(ctx.user, String(input.projectId ?? ""));
         return json({ started: true, generation_id: g.id, note: "It appears under Renders in the project and in the library when done." });

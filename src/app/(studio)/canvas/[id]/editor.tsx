@@ -26,12 +26,12 @@ import { formatUsd } from "@/lib/pricing";
 import { DeleteBoardButton } from "../delete-board-button";
 import { EDGE_TYPES } from "./edges";
 import { CanvasContext, NODE_TYPES, PORT_COLORS, type RunMode } from "./nodes";
-import { defaultData, NODE_LABELS, type CanvasModels, type CharacterOpt, type NodeData } from "./types";
+import { defaultData, NODE_LABELS, type AvatarOpt, type CanvasModels, type CharacterOpt, type NodeData } from "./types";
 
 type Saved = { nodes: Node<NodeData>[]; edges: Edge[]; viewport?: { x: number; y: number; zoom: number } };
 type Scope = { mode: "all" } | { mode: RunMode; nodeId: string };
-type Quote = { parts: QuotePart[]; reusedNodeIds: string[]; totalMicros: number };
-const PALETTE: NodeType[] = ["text", "field", "image-asset", "audio-asset", "video-asset", "character", "lora", "image", "inpaint", "read", "video", "talk", "voice", "music", "join"];
+type Quote = { parts: QuotePart[]; reusedNodeIds: string[]; waiting?: { nodeId: string; reason: string }[]; totalMicros: number };
+const PALETTE: NodeType[] = ["text", "field", "image-asset", "audio-asset", "video-asset", "stock", "avatar", "character", "lora", "image", "inpaint", "read", "write", "video", "bridge", "talk", "voice", "music", "join", "train"];
 const TERMINAL = new Set(["succeeded", "failed"]);
 const DRAG_TYPE = "application/gen-node";
 
@@ -45,6 +45,7 @@ export function CanvasEditor(props: {
   images: AssetView[];
   audios: AssetView[];
   videos: AssetView[];
+  avatars: AvatarOpt[];
 }) {
   return (
     <ReactFlowProvider>
@@ -53,7 +54,7 @@ export function CanvasEditor(props: {
   );
 }
 
-function Editor({ id, name: initialName, graph, results: initialResults, models, characters, images: initialImages, audios: initialAudios, videos }: Parameters<typeof CanvasEditor>[0]) {
+function Editor({ id, name: initialName, graph, results: initialResults, models, characters, images: initialImages, audios: initialAudios, videos, avatars }: Parameters<typeof CanvasEditor>[0]) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<NodeData>>(graph.nodes);
   // Colours aren't saved; they follow the port type.
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(graph.edges.map((e) => ({ ...e, type: "removable", style: edgeStyle(e.sourceHandle) })));
@@ -228,10 +229,10 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
 
   const running = Object.values(results).filter((v) => !TERMINAL.has(v.status)).length;
   const ctx = useMemo(
-    () => ({ models, characters, images, results, update, run: (nodeId: string, mode: RunMode) => void askToRun({ mode, nodeId }), addImage: (a: AssetView) => setImages((xs) => [a, ...xs]), audios, addAudio: (a: AssetView) => setAudios((xs) => [a, ...xs]), videos, busy }),
+    () => ({ models, characters, images, results, update, run: (nodeId: string, mode: RunMode) => void askToRun({ mode, nodeId }), addImage: (a: AssetView) => setImages((xs) => [a, ...xs]), audios, addAudio: (a: AssetView) => setAudios((xs) => [a, ...xs]), videos, avatars, busy }),
     // askToRun only reads state through setters and fetches; it doesn't need to be a dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [models, characters, images, audios, videos, results, update, busy],
+    [models, characters, images, audios, videos, avatars, results, update, busy],
   );
 
   return (
@@ -322,13 +323,18 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
                     {dialog.quote.parts.map((p, i) => (
                       <li key={i} className="flex justify-between gap-3">
                         <span className="text-white/80">
-                          {p.kind === "llm" ? "read" : p.kind} · {p.modelName}
+                          {p.kind === "llm" ? "text" : p.kind} · {p.modelName}
                         </span>
                         <span className="tabular-nums text-white/60">≈ {formatUsd(p.estCostMicros)}</span>
                       </li>
                     ))}
                   </ul>
                 )}
+                {(dialog.quote.waiting ?? []).map((w) => (
+                  <p key={w.nodeId} className="text-xs text-amber-300">
+                    Not run this time: node “{w.nodeId}” {w.reason}.
+                  </p>
+                ))}
                 {dialog.quote.reusedNodeIds.length > 0 && (
                   <p className="text-xs text-white/40">
                     {dialog.quote.reusedNodeIds.length} unchanged node{dialog.quote.reusedNodeIds.length === 1 ? "" : "s"} reused, at no cost.

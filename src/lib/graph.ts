@@ -3,7 +3,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
-import { quoteDryRun, type QuotePart } from "@/lib/budget";
+import { isDryRun, quoteDryRun, type QuotePart } from "@/lib/budget";
 import {
   createImageGeneration,
   createReadGeneration,
@@ -12,12 +12,17 @@ import {
   createVideoGeneration,
   inpaintModels,
   InputError,
+  listModels,
+  START_IMAGE_TYPES,
   type PendingOutput,
 } from "@/lib/generations";
 import { applyFields, FIELD_TYPES, fieldPutsOutText, fieldText, INPUTS, outputIndex, outputOf, SETTINGS, settingOf, type FieldType } from "@/lib/graph-ports";
 import { estimateSpeechSeconds } from "@/lib/audio";
 import { reserveAndCreateGeneration } from "@/lib/budget";
+import { deleteCharacter, MIN_TRAINING_PHOTOS } from "@/lib/characters";
+import { putObject, readObject } from "@/lib/storage";
 import { createSong } from "@/lib/music";
+import { makeTriggerWord, trainingCostMicros, trainingModel } from "@/lib/training";
 import { RATIOS, RESOLUTIONS } from "@/lib/studio-timeline";
 import type { ExtraLora } from "@/lib/providers/types";
 import { addWaits, enqueueReady, type Wait } from "@/lib/waits";
@@ -73,6 +78,12 @@ const NODE_DEFS = z.discriminatedUnion("type", [
       resolution: z.string().nullish(),
       ratio: z.string().nullish(),
       generateAudio: z.boolean().default(false),
+      /** Animation: voice-over and music on or off (each follows generateAudio when unset), who makes the music, and the voice. */
+      voiceOver: z.boolean().nullish(),
+      music: z.boolean().nullish(),
+      musicEngine: z.enum(["elevenlabs", "suno"]).nullish(),
+      voiceModelId: z.string().nullish(),
+      voice: z.string().nullish(),
     }),
   }),
   z.object({
@@ -129,6 +140,39 @@ const NODE_DEFS = z.discriminatedUnion("type", [
       clipSound: z.boolean().default(true),
       audioVolume: z.number().min(0).max(2).default(1),
     }),
+  }),
+  /** One of an avatar's images; a Talking clip whose face comes from it speaks with the avatar's voice. */
+  z.object({ id: nodeId, type: z.literal("avatar"), data: z.object({ avatarId: z.string().uuid(), assetId: z.string().uuid() }) }),
+  /** Write text: Claude writes what the instruction asks, from the connected text (or from scratch). Its text goes on like a Read image node's. */
+  z.object({
+    id: nodeId,
+    type: z.literal("write"),
+    data: z.object({ prompt: z.string().max(2000).default(""), /** Written to be spoken (for a Voice node or a talking clip). */ spoken: z.boolean().default(false) }),
+  }),
+  /** A Pexels photo or clip, imported into the library when picked on the node. */
+  z.object({ id: nodeId, type: z.literal("stock"), data: z.object({ kind: z.enum(["photo", "video"]), assetId: z.string().uuid() }) }),
+  /**
+   * Bridge: a clip that starts on one image and ends on the other. A free job fits both images to
+   * the same shape (Studio's frames), then a video model that can end on a frame makes the clip.
+   */
+  z.object({
+    id: nodeId,
+    type: z.literal("bridge"),
+    data: z.object({
+      modelId: z.string(),
+      prompt: z.string().max(2000).default(""),
+      duration: z.number().int(),
+      resolution: z.string().nullish(),
+      /** The shape both frames are fitted to. */
+      ratio: z.enum(RATIOS).default("16:9"),
+      generateAudio: z.boolean().default(false),
+    }),
+  }),
+  /** Train character: a new character from the connected photos, with a LoRA trained on them (minutes, paid). */
+  z.object({
+    id: nodeId,
+    type: z.literal("train"),
+    data: z.object({ name: z.string().max(60).default(""), consent: z.boolean().default(false), steps: z.number().int().default(1000) }),
   }),
   /** Voice: speech from a script (the Voice page's text to speech). */
   z.object({
@@ -238,12 +282,13 @@ function withFields(raw: unknown): unknown {
 /** A value flowing along an edge: known now, or the output of a job still to finish. */
 type Value =
   | { kind: "text"; text: string; /** a Form field's label: prompts get "Label: text", scripts just the text */ label?: string }
-  | { kind: "character"; characterId: string }
+  | { kind: "character"; characterId: string; /** a Train character node's, still training (or not made: a quote) */ training?: boolean }
   | { kind: "asset"; assetId: string }
   | { kind: "lora"; lora: ExtraLora }
   | { kind: "job"; generationId: string; hash: string };
 
-export type NodeResult = { nodeId: string; generationId: string | null; reused: boolean };
+/** waiting: why the node wasn't run this time (it needs a character that's still training). */
+export type NodeResult = { nodeId: string; generationId: string | null; reused: boolean; waiting?: string };
 
 const ACTIVE_OR_DONE = ["queued", "running", "finalizing", "succeeded"] as const;
 
@@ -280,6 +325,10 @@ export async function runGraph(
   // How long each Voice / Music node's track will run (or why it can't be known), for a talking clip that speaks it.
   const trackLength = new Map<string, number | string>();
   const results: NodeResult[] = [];
+  // Nodes not run this time because they need a character still training (and everything after them).
+  const skipped = new Set<string>();
+  // Characters a Train node made in this run, removed again if the run is cancelled.
+  const madeCharacters: string[] = [];
   const incoming = (id: string, port: string) => graph.edges.filter((e) => e.target === id && e.targetHandle === port);
   const valueOf = (e: GraphEdge): Value => {
     const outputs = out.get(e.source) ?? [];
@@ -314,6 +363,23 @@ export async function runGraph(
         out.set(node.id, [{ kind: "asset", assetId: node.data.assetId }]);
         continue;
       }
+      if (node.type === "avatar") {
+        const [img] = await db()
+          .select({ id: schema.avatarImages.assetId })
+          .from(schema.avatarImages)
+          .where(and(eq(schema.avatarImages.avatarId, node.data.avatarId), eq(schema.avatarImages.assetId, node.data.assetId)));
+        const [a] = await db().select({ portrait: schema.avatars.portraitAssetId }).from(schema.avatars).where(eq(schema.avatars.id, node.data.avatarId));
+        if (!a) throw new InputError(`Node "${node.id}": that avatar no longer exists`);
+        if (!img && a.portrait !== node.data.assetId) throw new InputError(`Node "${node.id}": that image is no longer one of the avatar's. Pick another`);
+        out.set(node.id, [{ kind: "asset", assetId: node.data.assetId }]);
+        continue;
+      }
+      if (node.type === "stock") {
+        const [a] = await db().select({ type: assets.type }).from(assets).where(eq(assets.id, node.data.assetId));
+        if (a?.type !== (node.data.kind === "video" ? "video" : "image")) throw new InputError(`Node "${node.id}": pick a stock ${node.data.kind} again`);
+        out.set(node.id, [{ kind: "asset", assetId: node.data.assetId }]);
+        continue;
+      }
       if (node.type === "audio-asset" || node.type === "video-asset") {
         const kind = node.type === "audio-asset" ? "audio" : "video";
         const [a] = await db().select({ type: assets.type }).from(assets).where(eq(assets.id, node.data.assetId));
@@ -329,6 +395,20 @@ export async function runGraph(
         if (!node.data.url) throw new InputError(`Node "${node.id}": pick a LoRA`);
         const { url, scale, name, triggerWords } = node.data;
         out.set(node.id, [{ kind: "lora", lora: { url, scale, name: name || null, triggerWords: triggerWords || null } }]);
+        continue;
+      }
+
+      // A node that needs a character still training waits for a later run, as does everything after it.
+      const feeds = graph.edges.filter((e) => e.target === node.id);
+      const blocked = feeds.find((e) => skipped.has(e.source) || out.get(e.source)?.some((v) => v.kind === "character" && v.training));
+      if (blocked) {
+        skipped.add(node.id);
+        results.push({
+          nodeId: node.id,
+          generationId: null,
+          reused: false,
+          waiting: skipped.has(blocked.source) ? `waits for node "${blocked.source}"` : `waits for the character from node "${blocked.source}" to finish training; run it again then`,
+        });
         continue;
       }
 
@@ -354,7 +434,10 @@ export async function runGraph(
         .limit(1);
       if (earlier) {
         // Unchanged since an earlier run: pass its outputs on instead of paying again.
-        if (earlier.status === "succeeded" && node.type === "read") {
+        if (node.type === "train") {
+          // The character it made; nodes using it wait until its training has finished.
+          out.set(node.id, [{ kind: "character", characterId: String(earlier.inputs.characterId), training: earlier.status !== "succeeded" }]);
+        } else if (earlier.status === "succeeded" && (node.type === "read" || node.type === "write")) {
           // Text it wrote is passed on as text, like a Text node's.
           out.set(node.id, [{ kind: "text", text: String(earlier.inputs.outputText ?? "") }]);
         } else if (earlier.status === "succeeded") {
@@ -410,8 +493,32 @@ export async function runGraph(
           );
           generationId = gen.id;
         } else if (node.type === "video") {
-          const start = inputs.start?.[0];
-          const startFrom = start ? pendingOf(start.value, outputIndex(start.edge.sourceHandle), `The start frame from node "${start.edge.source}"`) : null;
+          const frame = (port: "start" | "end", what: string) => {
+            const i = inputs[port]?.[0];
+            return {
+              assetId: i && i.value.kind === "asset" ? i.value.assetId : undefined,
+              from: i ? (pendingOf(i.value, outputIndex(i.edge.sourceHandle), `The ${what} from node "${i.edge.source}"`) ?? undefined) : undefined,
+            };
+          };
+          const start = frame("start", "start frame");
+          const end = frame("end", "end frame");
+          if (inputs.end?.length && !inputs.start?.length) throw new InputError("An end frame needs a start frame too: connect one");
+          const track = (port: "voiceTrack" | "musicTrack", what: string) => {
+            const i = inputs[port]?.[0];
+            return {
+              assetId: i && i.value.kind === "asset" ? i.value.assetId : undefined,
+              from: i ? (pendingOf(i.value, outputIndex(i.edge.sourceHandle), `The ${what} from node "${i.edge.source}"`) ?? undefined) : undefined,
+            };
+          };
+          const voiceTrack = track("voiceTrack", "voice track");
+          const musicTrack = track("musicTrack", "music track");
+          // Animation's sound settings only go to a model that splits sound into a voice-over and music.
+          const [vm] = await db().select({ caps: schema.models.capabilities }).from(schema.models).where(eq(schema.models.id, node.data.modelId));
+          const split = Boolean(vm?.caps.supportsVoiceScript);
+          if (!split && (inputs.voiceTrack?.length || inputs.musicTrack?.length)) throw new InputError("Only Animation takes a voice or music track");
+          const voiceOver = node.data.voiceOver ?? node.data.generateAudio;
+          const music = node.data.music ?? node.data.generateAudio;
+          const ownVoice = Boolean(inputs.voiceTrack?.length);
           const gen = await createVideoGeneration(
             user,
             {
@@ -421,10 +528,22 @@ export async function runGraph(
               resolution: node.data.resolution,
               ratio: node.data.ratio,
               generateAudio: node.data.generateAudio,
-              startAssetId: start && start.value.kind === "asset" ? start.value.assetId : undefined,
+              startAssetId: start.assetId,
+              endAssetId: end.assetId,
               characterId,
+              ...(split
+                ? {
+                    voiceOver,
+                    music,
+                    musicEngine: node.data.musicEngine ?? null,
+                    voiceModelId: voiceOver && !ownVoice ? node.data.voiceModelId || null : null,
+                    voice: voiceOver && !ownVoice ? node.data.voice || null : null,
+                    voiceAssetId: voiceTrack.assetId,
+                    musicAssetId: musicTrack.assetId,
+                  }
+                : {}),
             },
-            { enqueue: false, meta, startFrom: startFrom ?? undefined, pendingPrompt: pendingTexts("prompt") },
+            { enqueue: false, meta, startFrom: start.from, endFrom: end.from, voiceFrom: voiceTrack.from, musicFrom: musicTrack.from, pendingPrompt: pendingTexts("prompt") },
           );
           generationId = gen.id;
         } else if (node.type === "read") {
@@ -458,6 +577,40 @@ export async function runGraph(
         } else if (node.type === "join") {
           const gen = await createJoin(user, node, inputs.videos ?? [], inputs.audio?.[0], positions, meta, pendingOf);
           generationId = gen.id;
+        } else if (node.type === "write") {
+          const instruction = node.data.prompt.trim();
+          if (!instruction) throw new InputError("Say what Claude should write");
+          const source = texts("text").filter((t) => t.trim());
+          const pending = pendingTexts("text");
+          const [model] = await listModels("llm");
+          if (!model) throw new InputError("Claude isn't set up on this server");
+          const gen = await reserveAndCreateGeneration({
+            userId: user.id,
+            model,
+            kind: "llm",
+            inputs: {
+              // Text still being written is added to the end of the prompt when it's ready.
+              prompt: source.length || pending.length ? `${instruction}\n\nText to work from:\n${source.join("\n")}` : instruction,
+              imageAssetId: null,
+              write: { spoken: node.data.spoken },
+              ...meta,
+            },
+            estCostMicros: 0,
+          });
+          await addWaits(
+            gen.id,
+            pending.map((p, i) => ({ slot: `promptText.${i}`, sourceGenerationId: p.sourceGenerationId, outputIndex: p.outputIndex, failMessage: p.failMessage ?? "The text to work from wasn't written" })),
+          );
+          generationId = gen.id;
+        } else if (node.type === "bridge") {
+          const gen = await createBridge(user, node, inputs.from?.[0], inputs.to?.[0], joinText(node.data.prompt, ...texts("prompt")), pendingTexts("prompt"), { ...opts.meta, graphRunId: runId, graphNodeId: node.id }, meta, pendingOf);
+          generationId = gen.id;
+        } else if (node.type === "train") {
+          const made = await createTraining(user, node, inputs.photos ?? [], meta);
+          if (made.characterId && !isDryRun()) madeCharacters.push(made.characterId);
+          out.set(node.id, [{ kind: "character", characterId: made.characterId, training: true }]);
+          results.push({ nodeId: node.id, generationId: made.generationId, reused: false });
+          continue;
         } else if (node.type === "voice" || node.type === "music") {
           const ports = node.type === "voice" ? ["script"] : ["brief", "lyrics"];
           if (ports.some((p) => pendingTexts(p).length)) {
@@ -503,6 +656,15 @@ export async function runGraph(
           }
           const face = inputs.face?.[0];
           const faceFrom = face ? pendingOf(face.value, outputIndex(face.edge.sourceHandle), `The face from node "${face.edge.source}"`) : null;
+          // A face from an Avatar node speaks with the avatar's voice.
+          const avatarNode = face ? graph.nodes.find((n) => n.id === face.edge.source && n.type === "avatar") : undefined;
+          const [avatar] =
+            avatarNode?.type === "avatar"
+              ? await db()
+                  .select({ id: schema.avatars.id, voiceModelId: schema.avatars.voiceModelId, voice: schema.avatars.voice })
+                  .from(schema.avatars)
+                  .where(eq(schema.avatars.id, avatarNode.data.avatarId))
+              : [];
           // A connected voice track is spoken instead of the script.
           const lengthOf = async (source: string, generationId: string) => {
             const known = trackLength.get(source);
@@ -516,8 +678,9 @@ export async function runGraph(
             {
               talkModelId: node.data.talkModelId,
               script: joinText(node.data.script, ...texts("script")),
-              voiceModelId: node.data.voiceModelId,
-              voice: node.data.voice,
+              voiceModelId: avatar?.voiceModelId ?? node.data.voiceModelId,
+              voice: avatar?.voice ?? node.data.voice,
+              avatarId: avatar?.id,
               imageAssetId: face && face.value.kind === "asset" ? face.value.assetId : undefined,
               audioAssetId: track && track.value.kind === "asset" ? track.value.assetId : undefined,
             },
@@ -538,6 +701,8 @@ export async function runGraph(
       .update(generations)
       .set({ status: "failed", error: "Cancelled: another node on the board couldn't start", completedAt: new Date() })
       .where(and(sql`${generations.inputs}->>'graphRunId' = ${runId}`, eq(generations.status, "queued")));
+    // A character made for training that won't happen (its copies of the photos go with it).
+    for (const id of madeCharacters) await deleteCharacter(id);
     throw e;
   }
 
@@ -614,12 +779,124 @@ async function createJoin(
   return gen;
 }
 
+/**
+ * A Bridge node: a free Studio job fits the two images to one shape, then the video model makes a
+ * clip that starts on the first and ends on the second (as Studio's "generate between" does).
+ * The frames job carries the run's id but not the node's hash, so only the clip counts as the node's result.
+ */
+async function createBridge(
+  user: User,
+  node: Extract<GraphNode, { type: "bridge" }>,
+  from: Input | undefined,
+  to: Input | undefined,
+  prompt: string,
+  pendingPrompt: PendingOutput[],
+  runMeta: Record<string, string | number | null>,
+  meta: Record<string, string | number | null>,
+  pendingOf: (v: Value, idx: number, what: string) => PendingOutput | null,
+) {
+  if (!from || !to) throw new InputError("Connect the image to start from and the image to end on");
+  const [frameModel] = await db()
+    .select()
+    .from(schema.models)
+    .where(and(eq(schema.models.id, "studio-frames"), eq(schema.models.enabled, true)));
+  const [video] = await db().select().from(schema.models).where(eq(schema.models.id, node.data.modelId));
+  if (!frameModel) throw new InputError("Studio isn't set up on this server (run the seed)");
+  if (!video || video.kind !== "video" || !video.capabilities.supportsEndImage) throw new InputError("Pick a video model that can end on a given frame");
+  const caps = video.capabilities;
+  const waits: Wait[] = [];
+  const frameAssetIds = [from, to].map(({ edge, value }, n) => {
+    const p = pendingOf(value, outputIndex(edge.sourceHandle), `The image from node "${edge.source}"`);
+    if (p) waits.push({ slot: `frameAssetIds.${n}`, sourceGenerationId: p.sourceGenerationId, outputIndex: p.outputIndex, failMessage: p.failMessage ?? "An image to bridge failed" });
+    return value.kind === "asset" ? value.assetId : null;
+  });
+  const frames = await reserveAndCreateGeneration({
+    userId: user.id,
+    model: frameModel,
+    kind: "image",
+    inputs: {
+      prompt: "The two frames a bridge clip starts and ends on",
+      numImages: 2,
+      frames: { ratio: node.data.ratio, resolution: node.data.resolution === "1080p" ? "1080p" : "720p" },
+      frameAssetIds,
+      ...runMeta,
+    },
+    estCostMicros: 0,
+  });
+  await addWaits(frames.id, waits);
+  const fail = "The two images couldn't be fitted to one shape, so the clip wasn't made";
+  // The frames set the clip's shape; a model that still asks for a ratio gets the node's when it has it.
+  const ratio = caps.startImageForcesRatio ? null : caps.ratios?.includes(node.data.ratio) ? node.data.ratio : (caps.ratios?.[0] ?? null);
+  return createVideoGeneration(
+    user,
+    { modelId: video.id, prompt, duration: node.data.duration, resolution: node.data.resolution, ratio, generateAudio: node.data.generateAudio },
+    {
+      enqueue: false,
+      parentId: isDryRun() ? undefined : frames.id,
+      meta,
+      startFrom: { sourceGenerationId: frames.id, outputIndex: 0, failMessage: fail },
+      endFrom: { sourceGenerationId: frames.id, outputIndex: 1, failMessage: fail },
+      pendingPrompt,
+    },
+  );
+}
+
+/**
+ * A Train character node: a new character whose photos are the connected images, and a LoRA
+ * training job for it (the Characters page's training). A quote makes nothing.
+ */
+async function createTraining(user: User, node: Extract<GraphNode, { type: "train" }>, photos: Input[], meta: Record<string, unknown>): Promise<{ characterId: string; generationId: string }> {
+  const name = node.data.name.trim();
+  if (!name) throw new InputError("Give the character a name");
+  if (!node.data.consent) throw new InputError("Confirm you have permission to use these photos of the person");
+  if (photos.some((p) => p.value.kind !== "asset")) throw new InputError("Run the nodes that make the photos first, then train on them");
+  const ids = [...new Set(photos.map((p) => (p.value as { assetId: string }).assetId))];
+  if (ids.length < MIN_TRAINING_PHOTOS) throw new InputError(`Training needs at least ${MIN_TRAINING_PHOTOS} different photos; ${ids.length} are connected`);
+  const found = await db().select().from(assets).where(inArray(assets.id, ids));
+  if (found.length !== ids.length || found.some((a) => a.type !== "image" || !START_IMAGE_TYPES.includes(a.contentType))) {
+    throw new InputError("Training photos must be PNG, JPEG or WebP images");
+  }
+  const model = await trainingModel();
+  if (!model) throw new InputError("No training model is set up. Add a fal API key on the Keys page.");
+  if (!(model.capabilities.trainingSteps ?? []).includes(node.data.steps)) throw new InputError(`Pick ${(model.capabilities.trainingSteps ?? []).join(", ")} steps`);
+  const estCostMicros = trainingCostMicros(model, node.data.steps);
+  const inputs = { characterName: name, steps: node.data.steps, triggerWord: makeTriggerWord(name), photoCount: ids.length, ...meta };
+  if (isDryRun()) {
+    const gen = await reserveAndCreateGeneration({ userId: user.id, model, kind: "train", inputs: { ...inputs, characterId: null }, estCostMicros });
+    return { characterId: "", generationId: gen.id };
+  }
+  const [character] = await db().insert(schema.characters).values({ name, createdBy: user.id, consentConfirmedAt: new Date() }).returning();
+  try {
+    // Copies, as the Characters page makes: deleting the character deletes its photos, not the library images they came from.
+    for (const [i, id] of ids.entries()) {
+      const a = found.find((f) => f.id === id)!;
+      const key = `characters/${character.id}/${i}.${a.contentType.split("/")[1] === "jpeg" ? "jpg" : a.contentType.split("/")[1]}`;
+      await putObject(key, await readObject(a.storageKey), a.contentType);
+      const [copy] = await db()
+        .insert(assets)
+        .values({ uploadedBy: user.id, type: "image", storageKey: key, contentType: a.contentType, width: a.width, height: a.height })
+        .returning();
+      await db().insert(schema.characterImages).values({ characterId: character.id, assetId: copy.id, sortOrder: i });
+    }
+  } catch (e) {
+    await deleteCharacter(character.id);
+    throw e;
+  }
+  const gen = await reserveAndCreateGeneration({ userId: user.id, model, kind: "train", inputs: { ...inputs, characterId: character.id }, estCostMicros });
+  return { characterId: character.id, generationId: gen.id };
+}
+
 /** What running the board would cost: each job it would start, and the nodes it would reuse. */
-export async function quoteGraph(user: User, raw: unknown): Promise<{ parts: QuotePart[]; reusedNodeIds: string[]; totalMicros: number }> {
+export async function quoteGraph(
+  user: User,
+  raw: unknown,
+): Promise<{ parts: QuotePart[]; reusedNodeIds: string[]; waiting: { nodeId: string; reason: string }[]; totalMicros: number }> {
   let reused: string[] = [];
+  let waiting: { nodeId: string; reason: string }[] = [];
   const parts = await quoteDryRun(async () => {
     const r = await runGraph(user, raw);
     reused = r.nodes.filter((n) => n.reused).map((n) => n.nodeId);
+    waiting = r.nodes.flatMap((n) => (n.waiting ? [{ nodeId: n.nodeId, reason: n.waiting }] : []));
   });
-  return { parts, reusedNodeIds: reused, totalMicros: parts.reduce((s, p) => s + p.estCostMicros, 0) };
+  return { parts, reusedNodeIds: reused, waiting, totalMicros: parts.reduce((s, p) => s + p.estCostMicros, 0) };
 }

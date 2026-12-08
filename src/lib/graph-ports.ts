@@ -2,7 +2,7 @@
 // (which only lets you draw connections that would pass). No server imports: safe in the browser.
 
 export type PortType = "text" | "image" | "video" | "audio" | "character" | "lora" | "setting";
-export type NodeType = "text" | "image-asset" | "character" | "lora" | "field" | "image" | "video" | "talk" | "read" | "voice" | "music" | "audio-asset" | "video-asset" | "inpaint" | "join";
+export type NodeType = "text" | "image-asset" | "character" | "lora" | "field" | "image" | "video" | "talk" | "read" | "voice" | "music" | "audio-asset" | "video-asset" | "inpaint" | "join" | "avatar" | "write" | "stock" | "bridge" | "train";
 
 /** What each node type puts out. */
 export const OUTPUT: Record<NodeType, PortType> = {
@@ -21,6 +21,12 @@ export const OUTPUT: Record<NodeType, PortType> = {
   "video-asset": "video",
   inpaint: "image",
   join: "video",
+  avatar: "image",
+  write: "text",
+  /** A photo or a clip: see outputOf. */
+  stock: "image",
+  bridge: "video",
+  train: "character",
 };
 
 /** What each node type takes in: port → type, how many connections it accepts, and a label. */
@@ -39,7 +45,12 @@ export const INPUTS: Record<NodeType, Record<string, { type: PortType; max: numb
   video: {
     prompt: { type: "text", max: 8, label: "Prompt" },
     start: { type: "image", max: 1, label: "Start frame" },
+    /** Models with supportsEndImage only, and with a start frame. */
+    end: { type: "image", max: 1, label: "End frame" },
     character: { type: "character", max: 1, label: "Character" },
+    /** Animation only: your own voice-over and music instead of generated ones. */
+    voiceTrack: { type: "audio", max: 1, label: "Voice track (Animation)" },
+    musicTrack: { type: "audio", max: 1, label: "Music track (Animation)" },
   },
   talk: {
     script: { type: "text", max: 8, label: "Script" },
@@ -68,7 +79,26 @@ export const INPUTS: Record<NodeType, Record<string, { type: PortType; max: numb
     videos: { type: "video", max: 8, label: "Clips (top to bottom)" },
     audio: { type: "audio", max: 1, label: "Soundtrack" },
   },
+  avatar: {},
+  write: {
+    text: { type: "text", max: 8, label: "Text to work from" },
+  },
+  stock: {},
+  bridge: {
+    from: { type: "image", max: 1, label: "From image" },
+    to: { type: "image", max: 1, label: "To image" },
+    prompt: { type: "text", max: 8, label: "Prompt" },
+  },
+  train: {
+    photos: { type: "image", max: 20, label: "Photos of the person" },
+  },
 };
+
+/** Input ports a node doesn't offer with its current settings (the Video node's end frame and Animation tracks). */
+export function hiddenInputs(type: NodeType, caps: { supportsEndImage?: boolean; supportsVoiceScript?: boolean } | undefined): string[] {
+  if (type !== "video") return [];
+  return [...(caps?.supportsEndImage ? [] : ["end"]), ...(caps?.supportsVoiceScript ? [] : ["voiceTrack", "musicTrack"])];
+}
 
 /** "image" → 0, "image.2" → 2: which of a node's outputs an edge carries. */
 export function outputIndex(handle: string | null | undefined): number {
@@ -98,6 +128,8 @@ export const SETTINGS: Partial<Record<NodeType, Record<string, { label: string; 
     resolution: { label: "Resolution", kind: "text" },
     ratio: { label: "Ratio", kind: "text" },
     generateAudio: { label: "Sound", kind: "boolean" },
+    voiceOver: { label: "Voice-over", kind: "boolean" },
+    music: { label: "Music", kind: "boolean" },
   },
   talk: { voice: { label: "Voice", kind: "text" } },
   voice: { voice: { label: "Voice", kind: "text" } },
@@ -156,8 +188,9 @@ export function fieldText(data: Record<string, unknown> | undefined): string {
   return value && label ? `${label}: ${value}` : value;
 }
 
-/** What a node puts out: as OUTPUT, except a Form field that puts out text. */
+/** What a node puts out: as OUTPUT, except a Form field that puts out text and a Stock node holding a clip. */
 export function outputOf(type: NodeType, data?: Record<string, unknown>): PortType {
+  if (type === "stock") return data?.kind === "video" ? "video" : "image";
   return type === "field" && fieldPutsOutText(data) ? "text" : OUTPUT[type];
 }
 

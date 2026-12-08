@@ -140,7 +140,8 @@ function scopeGraph(graph: SavedGraph, rawScope: unknown) {
   }
   if (!keep.size) throw new InputError("The board is empty");
   return {
-    nodes: graph.nodes.filter((n) => keep.has(n.id)).map((n) => ({ id: n.id, type: n.type, data: n.data })),
+    // Positions too: a Join plays its clips top to bottom on the board.
+    nodes: graph.nodes.filter((n) => keep.has(n.id)).map((n) => ({ id: n.id, type: n.type, data: n.data, position: n.position })),
     edges: graph.edges
       .filter((e) => keep.has(e.source) && keep.has(e.target))
       .map((e) => ({ source: e.source, sourceHandle: e.sourceHandle ?? null, target: e.target, targetHandle: e.targetHandle ?? "" })),
