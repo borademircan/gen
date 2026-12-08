@@ -5,8 +5,8 @@ import { db, schema } from "@/db";
 import type { Generation, Model, User } from "@/db/schema";
 import { isDryRun, reserveAndCreateGeneration } from "@/lib/budget";
 import { characterSnapshot, getCharacter } from "@/lib/characters";
-import { refreshSecrets } from "@/lib/secrets";
-import { estimateImageMicros, estimateVideoMicros, IMAGE_SIZES, imageCostMicros, MICROS, type ImageSize } from "@/lib/pricing";
+import { refreshSecrets, secret } from "@/lib/secrets";
+import { estimateImageMicros, estimateVideoMicros, IMAGE_SIZES, imageCostMicros, MICROS, SUNO_EST_MICROS, type ImageSize } from "@/lib/pricing";
 import { getProvider } from "@/lib/providers";
 import { checkLoraUrl } from "@/lib/loras";
 import { EXTRA_LORA_SCALE, LORA_SCALE } from "@/lib/providers/types";
@@ -405,6 +405,8 @@ const videoInput = z.object({
   /** Animation: your own recorded voice-over, and your own music, instead of generated ones. */
   voiceAssetId: z.string().uuid().nullish(),
   musicAssetId: z.string().uuid().nullish(),
+  /** Animation: who makes the background music: ElevenLabs through fal (default) or Suno through sunoapi.org. */
+  musicEngine: z.enum(["elevenlabs", "suno"]).nullish(),
 });
 
 type AnimationSound = { voiceModelId?: string; voice?: string; voiceAssetId?: string; musicAssetId?: string };
@@ -525,6 +527,8 @@ export async function createVideoGeneration(
   if (voiceScript && !caps.supportsVoiceScript) throw new InputError(`${model.name} doesn't take a voice-over script`);
   if (voiceScript && !voiceOver) throw new InputError("Turn the voice on to use a voice-over script");
   const sound = split ? await animationSound(parsed.data, { voiceOver, music, duration }) : {};
+  const sunoMusic = music && !sound.musicAssetId && parsed.data.musicEngine === "suno";
+  if (sunoMusic && !secret("SUNO_API_KEY")) throw new InputError("Suno music needs a sunoapi.org key (Keys page)");
 
   const estCostMicros = estimateVideoMicros(model.pricing, caps, {
     resolution,
@@ -532,8 +536,8 @@ export async function createVideoGeneration(
     duration,
     // Your own recordings cost nothing to make.
     audio: split ? voiceOver && !sound.voiceAssetId : generateAudio,
-    music: music && !sound.musicAssetId,
-  });
+    music: music && !sound.musicAssetId && !sunoMusic,
+  }) + (sunoMusic ? SUNO_EST_MICROS : 0);
 
   if (seedanceAssets) {
     const gen = await reserveAndCreateGeneration({
@@ -569,7 +573,7 @@ export async function createVideoGeneration(
       startAssetId: startAssetId ?? null,
       ...(endAssetId ? { endAssetId } : {}),
       ...(voiceScript ? { voiceScript } : {}),
-      ...(split ? { voiceOver, music, ...sound } : {}),
+      ...(split ? { voiceOver, music, ...sound, ...(sunoMusic ? { musicEngine: "suno" } : {}) } : {}),
       // Shown on the library page as "first frame from"; the wait itself is a generation_waits row.
       ...(startFrom ? { keyframeGenerationId: startFrom.sourceGenerationId } : {}),
       ...opts.meta,

@@ -113,6 +113,7 @@ async function make(i: VideoInputs, signal: AbortSignal): Promise<Made> {
           voice: i.voice,
           voiceAssetId: i.voiceAssetId,
           musicAssetId: i.musicAssetId,
+          musicEngine: i.musicEngine,
         }) : null;
   const systemPrompt = [system(width, height, i.duration), scenesInstruction(i.duration), vo?.lines.length ? voiceOverBrief(vo.lines) : ""]
     .filter(Boolean)

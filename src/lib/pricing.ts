@@ -146,6 +146,9 @@ export function estimateVideoMicros(pricing: ModelPricing, caps: ModelCapabiliti
   throw new Error(`estimateVideoMicros: unsupported pricing unit "${pricing.unit}"`);
 }
 
+/** Suno (sunoapi.org) per request, an estimate until the real cost is read from the credit balance. */
+export const SUNO_EST_MICROS = 60_000;
+
 export function formatUsd(micros: number): string {
   const usd = micros / MICROS;
   return `$${usd.toFixed(usd > 0 && usd < 0.1 ? 3 : 2)}`;

@@ -110,6 +110,8 @@ export type VideoInputs = {
   voice?: string;
   voiceAssetId?: string;
   musicAssetId?: string;
+  /** Animation: who makes the background music (ElevenLabs through fal when unset). */
+  musicEngine?: "elevenlabs" | "suno";
   /** Animation edit: the job whose page is changed (the prompt is the change), and the scene it's limited to. */
   editOf?: string;
   editScene?: { title: string; start: number; end: number } | null;

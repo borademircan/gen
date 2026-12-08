@@ -6,7 +6,7 @@ import type { ModelOption } from "../create-image";
 import { VoicePreview } from "../voice-preview";
 
 // Animation's sound settings: who speaks (a generated voice you pick, or your own recording), the
-// lines (your script, or Claude's), and the music (generated, or your own track).
+// lines (your script, or Claude's), and the music (ElevenLabs, Suno, or your own track).
 
 const field = "rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white";
 
@@ -16,7 +16,8 @@ export type AnimationSoundState = {
   voice: string;
   voiceTrack: AssetView | null;
   script: string;
-  musicSource: "generate" | "upload";
+  /** "generate" is ElevenLabs Music through fal. */
+  musicSource: "generate" | "suno" | "upload";
   musicTrack: AssetView | null;
 };
 
@@ -43,6 +44,7 @@ export function animationSoundRequest(s: AnimationSoundState, voiceOn: boolean, 
     ...(voiceOn && s.voiceSource === "generate" && s.voiceModelId && s.voice ? { voiceModelId: s.voiceModelId, voice: s.voice } : {}),
     ...(voiceOn && s.voiceSource === "upload" && s.voiceTrack ? { voiceAssetId: s.voiceTrack.id } : {}),
     ...(musicOn && s.musicSource === "upload" && s.musicTrack ? { musicAssetId: s.musicTrack.id } : {}),
+    ...(musicOn && s.musicSource === "suno" ? { musicEngine: "suno" as const } : {}),
   };
 }
 
@@ -90,9 +92,9 @@ export function AnimationSound({
 
   if (!voiceOn && !musicOn) return null;
 
-  const sourceButtons = (current: "generate" | "upload", pick: (v: "generate" | "upload") => void, labels: [string, string]) => (
+  const sourceButtons = <T extends string>(current: T, pick: (v: T) => void, options: T[], labels: string[]) => (
     <div className="flex gap-1">
-      {(["generate", "upload"] as const).map((v, i) => (
+      {options.map((v, i) => (
         <button
           key={v}
           type="button"
@@ -121,7 +123,7 @@ export function AnimationSound({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-3 text-sm text-white/70">
             Voice-over
-            {sourceButtons(s.voiceSource, (v) => set({ voiceSource: v }), ["Generated voice", "My recording"])}
+            {sourceButtons(s.voiceSource, (v) => set({ voiceSource: v }), ["generate", "upload"], ["Generated voice", "My recording"])}
           </div>
           {s.voiceSource === "generate" ? (
             voiceModels.length ? (
@@ -180,8 +182,11 @@ export function AnimationSound({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-3 text-sm text-white/70">
             Music
-            {sourceButtons(s.musicSource, (v) => set({ musicSource: v }), ["Generated ($0.60/min)", "My track"])}
+            {sourceButtons(s.musicSource, (v) => set({ musicSource: v }), ["generate", "suno", "upload"], ["ElevenLabs ($0.60/min)", "Suno (≈ $0.06)", "My track"])}
           </div>
+          {s.musicSource === "suno" && (
+            <p className="text-xs text-white/40">Suno V6 through sunoapi.org (needs its key on the Keys page). The price is an estimate: you&apos;re charged what your credits actually drop.</p>
+          )}
           {s.musicSource === "upload" && (
             <>
               {uploadButton("music", s.musicTrack)}

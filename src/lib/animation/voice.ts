@@ -10,6 +10,7 @@ import { audioDurationSeconds } from "@/lib/audio";
 import { runClaude } from "@/lib/claude-cli";
 import { MICROS } from "@/lib/pricing";
 import { refreshSecrets, secret } from "@/lib/secrets";
+import { makeSunoSong } from "@/lib/providers/suno";
 import { readObject } from "@/lib/storage";
 
 // Soundtrack for animations: Claude writes the narration and a music brief, ElevenLabs speaks the
@@ -194,6 +195,8 @@ export type SoundOptions = {
   /** Your own recordings, used as they are instead of generated speech or music. */
   voiceAssetId?: string;
   musicAssetId?: string;
+  /** Who makes the background music: ElevenLabs through fal (default) or Suno. */
+  musicEngine?: "elevenlabs" | "suno";
 };
 
 async function storedAudio(id: string): Promise<{ audio: Buffer; contentType: string; durationS: number | null }> {
@@ -210,7 +213,7 @@ export async function makeVoiceOver(brief: string, seconds: number, o: SoundOpti
     voice: o.parts.voice,
     music: o.parts.music && !ownMusic,
   });
-  const musicJob = ownMusic ? Promise.resolve({ ...ownMusic, costMicros: 0 }) : o.parts.music ? makeMusic(musicBrief, seconds) : Promise.resolve(null);
+  const musicJob = ownMusic ? Promise.resolve({ ...ownMusic, costMicros: 0 }) : o.parts.music ? (o.musicEngine === "suno" ? makeSunoSong(musicBrief, seconds) : makeMusic(musicBrief, seconds)) : Promise.resolve(null);
   const lines: VoiceLine[] = [];
   let costMicros = 0;
   let t = LEAD_IN;

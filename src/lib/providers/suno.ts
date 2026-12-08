@@ -1,5 +1,6 @@
 import { sniffAudio } from "@/lib/audio";
 import { env } from "@/lib/env";
+import { SUNO_EST_MICROS } from "@/lib/pricing";
 import { secret } from "@/lib/secrets";
 import type { ModelProvider, ProviderOutput } from "./types";
 
@@ -20,6 +21,10 @@ export type SunoMusic = {
   lyrics?: string | null;
   title?: string | null;
   instrumental: boolean;
+  /** Simple mode: what the song is about, and Suno writes the rest (lyrics, length). */
+  description?: string | null;
+  /** "m" or "f": Suno tries, but doesn't promise. */
+  vocalGender?: "m" | "f" | null;
 };
 
 type Reply<T> = { code?: number; msg?: string; data?: T };
@@ -74,6 +79,87 @@ function musicOf(inputs: Record<string, unknown>): SunoMusic {
   return m;
 }
 
+/** Asks Suno for a song and returns its task id. */
+async function startSong(m: SunoMusic, model: string, webhookUrl?: string): Promise<string> {
+  const lyrics = m.instrumental ? "" : (m.lyrics ?? "").trim();
+  const seconds = Math.min(SUNO_SECONDS.max, Math.max(SUNO_SECONDS.min, Math.round(m.seconds)));
+  // Custom mode takes the brief as the style, sets the length and a title. Songs with vocals but
+  // no lyrics use simple mode, where Suno writes the words from the brief (length is its own).
+  const body =
+    !m.description && (m.instrumental || lyrics)
+      ? {
+          customMode: true,
+          instrumental: m.instrumental,
+          model,
+          style: m.brief,
+          ...(lyrics ? { lyrics } : {}),
+          title: (m.title?.trim() || m.brief).slice(0, 80),
+          duration: seconds,
+          ...(m.vocalGender && !m.instrumental ? { vocalGender: m.vocalGender } : {}),
+        }
+      : // Simple mode: Suno writes the lyrics and picks the length. The docs list the idea as "prompt" but ask for a style too.
+        { customMode: false, instrumental: m.instrumental, model, prompt: (m.instrumental ? "Instrumental, no vocals, no lyrics. " : "") + (m.description || m.brief), style: m.brief };
+  const data = await call<{ taskId?: string }>("/api/v1/generate", {
+    method: "POST",
+    // The docs list a callback URL as required; polling does the work, the callback only speeds it up.
+    body: JSON.stringify({ ...body, callBackUrl: webhookUrl ?? `${env().APP_URL.replace(/\/$/, "")}/api/webhooks/suno` }),
+  });
+  if (!data?.taskId) throw new Error("Suno didn't return a task id");
+  return data.taskId;
+}
+
+async function record(taskId: string): Promise<Record_> {
+  return call<Record_>(`/api/v1/generate/record-info?taskId=${encodeURIComponent(taskId)}`);
+}
+
+/** Downloads the finished takes, checking each really is audio. */
+async function downloadTracks(r: Record_, max = Infinity): Promise<ProviderOutput[]> {
+  const tracks = (r?.response?.sunoData ?? []).filter((t) => t.audio_url || t.source_audio_url).slice(0, max);
+  if (!tracks.length) throw new Error("Suno finished but returned no songs");
+  const outputs: ProviderOutput[] = [];
+  for (const t of tracks) {
+    const res = await fetch((t.audio_url || t.source_audio_url)!, { signal: AbortSignal.timeout(120_000) });
+    if (!res.ok) throw new Error(`Couldn't download the song (HTTP ${res.status})`);
+    const data = Buffer.from(await res.arrayBuffer());
+    // Trust the bytes, not the label: anything that isn't MP3 or WAV is an error page.
+    const kind = sniffAudio(data);
+    if (!kind) throw new Error("Suno's download wasn't an audio file");
+    outputs.push({ data, contentType: kind.contentType, ...(t.duration ? { durationS: Math.round(t.duration) } : {}) });
+  }
+  return outputs;
+}
+
+const usdMicros = (credits: number) => Math.max(0, Math.round(credits * SUNO_USD_PER_CREDIT * 1_000_000));
+
+/**
+ * One instrumental, made and waited for (Animation's background music). Returns the first take and
+ * what the credits dropped by (the estimate if the balance can't be read), or why it failed.
+ */
+export async function makeSunoSong(brief: string, seconds: number, signal?: AbortSignal): Promise<{ audio: Buffer; contentType: string; costMicros: number } | { error: string }> {
+  if (!secret("SUNO_API_KEY")) return { error: "there's no Suno key (Keys page)" };
+  try {
+    const start = await credits();
+    const taskId = await startSong({ brief, seconds, instrumental: true }, "V6");
+    const deadline = Date.now() + 8 * 60_000;
+    for (;;) {
+      if (signal?.aborted) throw new Error("Cancelled");
+      if (Date.now() > deadline) throw new Error("Suno took longer than 8 minutes");
+      await new Promise((r) => setTimeout(r, 5000));
+      const r = await record(taskId);
+      const status = r?.status ?? "PENDING";
+      if (FAILED[status]) throw new Error(`${FAILED[status]}${r.errorMessage ? `: ${r.errorMessage}` : ""}`);
+      if (status !== "SUCCESS") continue;
+      const [take] = await downloadTracks(r, 1);
+      const end = start != null ? await credits() : null;
+      return { audio: take.data!, contentType: take.contentType, costMicros: start != null && end != null ? usdMicros(start - end) : SUNO_EST_MICROS };
+    }
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    console.warn(`[suno] song failed: ${message}`);
+    return { error: /not enough credits/.test(message) ? "your sunoapi.org credits are used up" : `Suno couldn't make it (${message.slice(0, 160)})` };
+  }
+}
+
 export const sunoProvider: ModelProvider = {
   name: "suno",
 
@@ -82,36 +168,14 @@ export const sunoProvider: ModelProvider = {
   },
 
   async submit(model, inputs, opts) {
-    const m = musicOf(inputs);
-    const lyrics = m.instrumental ? "" : (m.lyrics ?? "").trim();
-    const seconds = Math.min(SUNO_SECONDS.max, Math.max(SUNO_SECONDS.min, Math.round(m.seconds)));
-    // Custom mode takes the brief as the style, sets the length and a title. Songs with vocals but
-    // no lyrics use simple mode, where Suno writes the words from the brief (length is its own).
-    const body =
-      m.instrumental || lyrics
-        ? {
-            customMode: true,
-            instrumental: m.instrumental,
-            model: model.endpoint,
-            style: m.brief,
-            ...(lyrics ? { lyrics } : {}),
-            title: (m.title?.trim() || m.brief).slice(0, 80),
-            duration: seconds,
-          }
-        : { customMode: false, instrumental: false, model: model.endpoint, style: m.brief };
     const start = await credits();
-    const data = await call<{ taskId?: string }>("/api/v1/generate", {
-      method: "POST",
-      // The docs list a callback URL as required; polling does the work, the callback only speeds it up.
-      body: JSON.stringify({ ...body, callBackUrl: opts.webhookUrl ?? `${env().APP_URL.replace(/\/$/, "")}/api/webhooks/suno` }),
-    });
-    if (!data?.taskId) throw new Error("Suno didn't return a task id");
-    if (start != null) before.set(data.taskId, start);
-    return { jobId: data.taskId };
+    const taskId = await startSong(musicOf(inputs), model.endpoint, opts.webhookUrl);
+    if (start != null) before.set(taskId, start);
+    return { jobId: taskId };
   },
 
   async check(_model, jobId) {
-    const r = await call<Record_>(`/api/v1/generate/record-info?taskId=${encodeURIComponent(jobId)}`);
+    const r = await record(jobId);
     const status = r?.status ?? "PENDING";
     if (status === "SUCCESS") return { state: "done" };
     if (FAILED[status]) {
@@ -122,24 +186,11 @@ export const sunoProvider: ModelProvider = {
   },
 
   async result(_model, jobId) {
-    const r = await call<Record_>(`/api/v1/generate/record-info?taskId=${encodeURIComponent(jobId)}`);
-    const tracks = (r?.response?.sunoData ?? []).filter((t) => t.audio_url || t.source_audio_url);
-    if (!tracks.length) throw new Error("Suno finished but returned no songs");
-    const outputs: ProviderOutput[] = [];
-    for (const t of tracks) {
-      const res = await fetch((t.audio_url || t.source_audio_url)!, { signal: AbortSignal.timeout(120_000) });
-      if (!res.ok) throw new Error(`Couldn't download the song (HTTP ${res.status})`);
-      const data = Buffer.from(await res.arrayBuffer());
-      // Trust the bytes, not the label: anything that isn't MP3 or WAV is an error page.
-      const kind = sniffAudio(data);
-      if (!kind) throw new Error("Suno's download wasn't an audio file");
-      outputs.push({ data, contentType: kind.contentType, ...(t.duration ? { durationS: Math.round(t.duration) } : {}) });
-    }
+    const outputs = await downloadTracks(await record(jobId));
     const start = before.get(jobId);
     before.delete(jobId);
     const end = start != null ? await credits() : null;
     // Other Suno jobs finishing at the same time can make this read high; it's never below zero.
-    const costMicros = start != null && end != null ? Math.max(0, Math.round((start - end) * SUNO_USD_PER_CREDIT * 1_000_000)) : undefined;
-    return { outputs, costMicros };
+    return { outputs, costMicros: start != null && end != null ? usdMicros(start - end) : undefined };
   },
 };

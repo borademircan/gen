@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { ModelPricing } from "@/db/schema";
 import type { AssetView, GenerationView } from "@/lib/generations";
-import { estimateImageMicros, estimateVideoMicros, formatUsd } from "@/lib/pricing";
+import { estimateImageMicros, estimateVideoMicros, formatUsd, SUNO_EST_MICROS } from "@/lib/pricing";
 import type { CharacterOption, ModelOption } from "../create-image";
 import { GenerationCard } from "../generation-card";
 import { AnimationSound, animationSoundIncomplete, animationSoundRequest, initialAnimationSound } from "./animation-sound";
@@ -132,7 +132,7 @@ export function CreateVideo({
         duration,
         audio: split ? voiceOn && sound.voiceSource === "generate" : effectiveAudio,
         music: musicOn && sound.musicSource === "generate",
-      });
+      }) + (musicOn && sound.musicSource === "suno" ? SUNO_EST_MICROS : 0);
     }
   } catch {
     videoEstimate = 0; // settings not ready yet (just switched model)
