@@ -1,14 +1,18 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { spendSummary } from "@/lib/budget";
 import { formatUsd } from "@/lib/pricing";
+import { setupPending } from "@/lib/setup";
 import { AssistantPanel } from "./assistant-panel";
 import { NavLinks } from "./nav-links";
 import { StudioSidebar } from "./studio-sidebar";
 
 export default async function StudioLayout({ children }: LayoutProps<"/">) {
   const user = await requireUser();
+  // An install whose setup wizard isn't finished goes back to it (installs from before it count as done).
+  if (await setupPending()) redirect("/setup");
   const spend = await spendSummary();
   // Set by the menu's collapse button (studio-sidebar.tsx).
   const navCollapsed = (await cookies()).get("gen-nav")?.value === "collapsed";

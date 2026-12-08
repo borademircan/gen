@@ -5,7 +5,10 @@ import { redirect } from "next/navigation";
 import { createLoginToken, requireUser } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { sendMagicLink } from "@/lib/mail";
-import { removeSecret, SECRET_NAMES, SecretsError, setSecret, type SecretName } from "@/lib/secrets";
+import { testClaude } from "@/lib/claude-cli";
+import { checkKey } from "@/lib/key-checks";
+import { removeSecret, SECRET_DEFS, SECRET_NAMES, SecretsError, setSecret, type SecretName } from "@/lib/secrets";
+import { forgetCheck, recordCheck } from "@/lib/setup";
 import { getSession, RECENT_SIGN_IN_MS } from "@/lib/session";
 
 const back = (params: Record<string, string>) => `/keys?${new URLSearchParams(params)}`;
@@ -29,13 +32,18 @@ function keyName(formData: FormData): SecretName {
 export async function saveKeyAction(formData: FormData) {
   const user = await requireRecentSignIn();
   const name = keyName(formData);
+  const value = String(formData.get("value") ?? "").trim();
+  // Tested before it's saved: a key the provider refuses isn't stored (see src/lib/key-checks.ts).
+  const result = !value ? null : name === "CLAUDE_CODE_OAUTH_TOKEN" ? await testClaude(value) : await checkKey(name, value);
+  if (result?.ok === false) redirect(back({ error: `${SECRET_DEFS[name].label}: ${result.message} It wasn't saved.` }));
   let error: string | null = null;
   try {
-    await setSecret(user, name, String(formData.get("value") ?? ""));
+    await setSecret(user, name, value);
   } catch (e) {
     if (!(e instanceof SecretsError)) throw e;
     error = e.message;
   }
+  if (!error && result) await recordCheck(name === "CLAUDE_CODE_OAUTH_TOKEN" ? "CLAUDE" : name, result);
   revalidatePath("/", "layout"); // model lists depend on which keys are set
   redirect(error ? back({ error }) : back({ saved: name }));
 }
@@ -44,6 +52,7 @@ export async function removeKeyAction(formData: FormData) {
   const user = await requireRecentSignIn();
   const name = keyName(formData);
   await removeSecret(user, name);
+  await forgetCheck(name === "CLAUDE_CODE_OAUTH_TOKEN" ? "CLAUDE" : name);
   revalidatePath("/", "layout");
   redirect(back({ removed: name }));
 }

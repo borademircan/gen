@@ -11,33 +11,34 @@ Models: images and most video run through fal (`FAL_KEY`). Seedance video runs d
 Needs Node 22+, pnpm and Docker.
 
 ```bash
-cp .env.example .env   # then fill in SESSION_SECRET, POSTGRES_PASSWORD (also inside DATABASE_URL), OWNER_EMAIL
 pnpm install
+pnpm setup:env         # makes .env and fills in the secrets (keeps anything already set)
 docker compose up -d postgres redis
 pnpm db:migrate && pnpm db:seed
-pnpm dev               # http://localhost:3200
+pnpm dev               # http://localhost:3200 opens the setup wizard
 pnpm worker            # in a second terminal
 ```
 
-- Without `SMTP_URL`, sign-in links are printed in the `pnpm dev` output.
+- The **setup wizard** (`/setup`) creates your account and signs you in, checks Claude, and takes and tests each provider key and your email settings. Every step after the account can be skipped; the Keys page keeps a checklist and can open the wizard again.
+- Without email set up, sign-in links are printed in the app's output.
 - `ENABLE_MOCK_PROVIDER=1` adds a free "Mock image" model, so you can test without spending. A prompt containing the word "fail" simulates a provider failure.
-- Add real models by setting `FAL_KEY`. FLUX schnell (budget) and FLUX dev (premium) are seeded.
 
 ## API keys (Keys page)
 
-You can save the fal, BytePlus and SMTP keys on the **Keys** page instead of editing `.env`:
+Provider keys, the Claude sign-in token and the SMTP URL can be saved in the setup wizard or on the **Keys** page instead of `.env`:
 
 - Keys are encrypted (AES-256-GCM) with `KEYS_ENCRYPTION_KEY` from `.env`, and only the last 4 characters are ever shown again.
 - Changing a key needs a sign-in from the last 15 minutes; the page can email a fresh link.
 - Every save and removal is logged (which key, when — never the value).
 - A key saved there replaces the same variable in `.env`. The app and worker pick changes up within about 15 seconds.
+- Each key is tested with a free call to its provider before it's saved; a key the provider refuses isn't stored. The last result shows in the Keys page's checklist.
 
 ## Claude (assistant and script writer)
 
 Claude runs through **Claude Code on your own Claude plan**, not the Anthropic API: no API key and no per-token charges, so Claude isn't in the spend totals. This fits Anthropic's terms only because this is a single-person app used by the plan's owner; don't add other people to it.
 
 - **Locally:** install Claude Code and sign in once (`claude`, then `/login`).
-- **On the server:** run `claude setup-token` on your own computer and put the token in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`.
+- **On the server:** run `claude setup-token` on your own computer and paste the token in the setup wizard (or on the Keys page). It's tested with a one-line Claude call, then stored encrypted. `CLAUDE_CODE_OAUTH_TOKEN` in `.env` still works.
 - Claude Code runs locked down: no file, shell or web tools, none of your own Claude Code settings, plugins or MCP servers; only the app's tools. Paid jobs are quoted first and run only after you approve them in the chat.
 
 ## Spend tracking
@@ -50,12 +51,10 @@ Jobs still running show at their estimated cost. Finished jobs are recorded in `
 ## Deploying to a VPS
 
 1. Point a DNS A record (e.g. `studio.example.com`) at the server. Open ports 80 and 443 only.
-2. Install Docker, clone the repo, `cp .env.example .env`, and set:
-   - `APP_URL=https://studio.example.com` and `DOMAIN=studio.example.com`
-   - `SESSION_SECRET`, `POSTGRES_PASSWORD`, `OWNER_EMAIL`, `FAL_KEY`, `SMTP_URL`, `MAIL_FROM`, `CLAUDE_CODE_OAUTH_TOKEN`
-   - `ENABLE_MOCK_PROVIDER=0`
+2. Install Docker, clone the repo and run `sh scripts/setup-env.sh`. Give it the address (`https://studio.example.com`); it fills in `APP_URL`, `DOMAIN` and the secrets. Keep `ENABLE_MOCK_PROVIDER=0`.
 3. `docker compose --profile caddy up -d --build` on a server with nothing else on ports 80/443 (Caddy gets the HTTPS certificate). The `migrate` service applies migrations and seeds before `app` and `worker` start.
    - **Behind an existing reverse proxy** (e.g. the host's nginx, as on gen.brainai.me): `docker compose up -d --build` without the profile. The app listens on `127.0.0.1:${APP_PORT:-3300}`; point the proxy there with `proxy_buffering off` so live updates and assistant replies stream.
+   - Open the address. The wizard asks for a one-time setup code so nobody else can claim a fresh server: `docker compose logs app | grep "Setup code"`. It's valid for an hour, and five wrong tries retire it.
 4. To update: `git pull && docker compose up -d --build` (add `--profile caddy` if you use it).
 
 ## Backups

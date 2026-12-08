@@ -11,6 +11,10 @@ import { env } from "@/lib/env";
 // - A key saved here takes precedence over the same variable in .env.
 
 export const SECRET_DEFS = {
+  CLAUDE_CODE_OAUTH_TOKEN: {
+    label: "Claude sign-in token",
+    help: "The assistant, Animation, Read image and Write text, on your own Claude plan. On your own computer run `claude setup-token` and paste what it prints. Not needed where Claude Code is already signed in on this machine.",
+  },
   FAL_KEY: {
     label: "fal.ai API key",
     help: "Images, most video, characters. From fal.ai → Dashboard → API keys.",

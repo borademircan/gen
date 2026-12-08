@@ -247,6 +247,23 @@ export const secrets = pgTable("secrets", {
 });
 
 // Who changed which key, and when. Never stores the value.
+/** One row (id 1): first-run setup state and settings made in the setup wizard. */
+export const appSettings = pgTable("app_settings", {
+  id: integer("id").primaryKey().default(1),
+  setupCompletedAt: timestamp("setup_completed_at", { withTimezone: true }),
+  /** The wizard step to reopen at. */
+  setupStep: text("setup_step"),
+  /** sha256 of the one-time setup code printed to the log; only used while there's no account. */
+  setupCodeHash: text("setup_code_hash"),
+  setupCodeExpiresAt: timestamp("setup_code_expires_at", { withTimezone: true }),
+  setupCodeAttempts: integer("setup_code_attempts").notNull().default(0),
+  /** Sender for sign-in emails; overrides MAIL_FROM in .env. */
+  mailFrom: text("mail_from"),
+  /** Last test of each connection (Claude, each key, email), shown on the Keys page. */
+  checks: jsonb("checks").$type<Record<string, { ok: boolean | null; message: string; at: string }>>().notNull().default({}),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const secretEvents = pgTable("secret_events", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),

@@ -1,6 +1,8 @@
+import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { encryptionConfigured, recentSecretEvents, secretStatus, type SecretStatus } from "@/lib/secrets";
 import { recentSignIn } from "@/lib/session";
+import { appSettings, type AppSettings } from "@/lib/setup";
 import { removeKeyAction, saveKeyAction, sendKeysSignInLinkAction } from "./actions";
 
 const field = "min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-3 py-1.5 text-sm outline-none focus:border-white/40";
@@ -24,12 +26,64 @@ function Status({ s }: { s: SecretStatus }) {
   return <span className="text-amber-300">Not set</span>;
 }
 
+/** What's connected and what's off, with each connection's last test (from the setup wizard or saving here). */
+function Checklist({ statuses, checks }: { statuses: SecretStatus[]; checks: AppSettings["checks"] }) {
+  const claude = checks.CLAUDE;
+  const rows = [
+    {
+      id: "CLAUDE",
+      label: "Claude (assistant, Animation, Read image, Write text)",
+      on: claude?.ok === true,
+      note: claude ? claude.message : "Not checked yet",
+      at: claude?.at,
+    },
+    ...statuses
+      .filter((s) => s.name !== "CLAUDE_CODE_OAUTH_TOKEN")
+      .map((s) => {
+        const c = checks[s.name];
+        const set = s.source !== "missing" && !s.unreadable;
+        return {
+          id: s.name,
+          label: s.label,
+          on: set && c?.ok !== false,
+          note: !set ? (s.unreadable ? "Saved, but can't be decrypted" : "Not set") : (c?.message ?? (s.source === "environment" ? "Set in .env, not tested" : "Saved, not tested")),
+          at: c?.at,
+        };
+      }),
+  ];
+  return (
+    <section className="space-y-2 rounded-xl border border-white/10 bg-white/5 p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="font-medium">Setup checklist</h3>
+        <Link href="/setup?step=claude" className="text-sm text-white/60 underline hover:text-white">
+          Run the setup wizard again
+        </Link>
+      </div>
+      <ul className="divide-y divide-white/10 text-sm">
+        {rows.map((r) => (
+          <li key={r.id} id={`check-${r.id}`} className="flex items-start justify-between gap-4 py-2">
+            <span className={r.on ? "" : "text-white/60"}>
+              <span aria-hidden className={r.on ? "text-emerald-400" : "text-white/30"}>
+                {r.on ? "● " : "○ "}
+              </span>
+              {r.label}
+            </span>
+            <span className="text-right text-xs text-white/50" title={r.at ? `Last test ${new Date(r.at).toLocaleString()}` : undefined}>
+              {r.note}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export default async function KeysPage({ searchParams }: PageProps<"/keys">) {
   const user = await requireUser();
   const sp = await searchParams;
   const { recent, minutesLeft } = await recentSignIn();
   const canEncrypt = encryptionConfigured();
-  const [statuses, events] = await Promise.all([secretStatus(), recentSecretEvents()]);
+  const [statuses, events, settings] = await Promise.all([secretStatus(), recentSecretEvents(), appSettings()]);
   const canEdit = recent && canEncrypt;
 
   const error = one(sp.error);
@@ -76,6 +130,8 @@ export default async function KeysPage({ searchParams }: PageProps<"/keys">) {
         </div>
       )}
       {canEdit && <p className="text-xs text-white/40">Changes unlocked for about {minutesLeft} more minute{minutesLeft === 1 ? "" : "s"}.</p>}
+
+      <Checklist statuses={statuses} checks={settings.checks} />
 
       <ul className="space-y-4">
         {statuses.map((s) => (

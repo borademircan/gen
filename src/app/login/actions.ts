@@ -6,6 +6,7 @@ import { db, schema } from "@/db";
 import { createLoginToken } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { sendMagicLink } from "@/lib/mail";
+import { refreshSecrets, secret } from "@/lib/secrets";
 
 export type LoginState = { status: "idle" | "sent" | "error"; message?: string };
 
@@ -29,6 +30,13 @@ export async function requestLink(_prev: LoginState, formData: FormData): Promis
     }
   }
   // Same answer whether or not the email is yours, so the form doesn't reveal which address works.
+  await refreshSecrets();
+  if (!secret("SMTP_URL")) {
+    return {
+      status: "sent",
+      message: "Email isn't set up on this server, so if that's the account email, the link is in the server log. On Docker: docker compose logs app | grep \"Sign-in link\"",
+    };
+  }
   return {
     status: "sent",
     message: "If that's the account email, a sign-in link is on its way. It expires in 15 minutes.",

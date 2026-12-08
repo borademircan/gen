@@ -7,6 +7,10 @@ export type SessionData = {
   userId?: string;
   /** When this session was created from an email link (ms). Sensitive pages require it to be recent. */
   signedInAt?: number;
+  /** When this browser entered the right setup code (first-run wizard, before the account exists). */
+  setupCodeOkAt?: number;
+  /** This session created the account in the setup wizard. */
+  setupOwner?: boolean;
 };
 
 /** How recent a sign-in must be to change API keys. */

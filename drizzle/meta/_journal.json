@@ -134,6 +134,13 @@
       "when": 1796728602829,
       "tag": "0018_avatar_images",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796745016618,
+      "tag": "0019_app_settings",
+      "breakpoints": true
     }
   ]
 }

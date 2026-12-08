@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { query, type McpSdkServerConfigWithInstance, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { InputError } from "@/lib/generations";
+import { refreshSecrets, secret } from "@/lib/secrets";
 
 // Claude runs through Claude Code (the Agent SDK starts the unmodified `claude` binary), signed in
 // with your own Claude plan: no API key and no per-token charges. This is a single-person app, so
@@ -17,11 +18,15 @@ export const CLAUDE_MODEL = "claude-opus-5-5";
 /** Claude Code keeps its sessions per working folder; resuming needs the same folder. */
 const WORK_DIR = path.join(homedir(), ".gen", "claude");
 
-function cliEnv(): Record<string, string | undefined> {
+async function cliEnv(oauthToken?: string): Promise<Record<string, string | undefined>> {
   // Without an API key in its environment, Claude Code uses your plan's sign-in.
   const env: Record<string, string | undefined> = { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: "gen/1.0" };
   delete env.ANTHROPIC_API_KEY;
   delete env.ANTHROPIC_AUTH_TOKEN;
+  // A token from `claude setup-token` saved on the Keys page (or in the setup wizard) wins over .env.
+  await refreshSecrets();
+  const signIn = oauthToken ?? secret("CLAUDE_CODE_OAUTH_TOKEN");
+  if (signIn) env.CLAUDE_CODE_OAUTH_TOKEN = signIn;
   return env;
 }
 
@@ -52,6 +57,8 @@ export type ClaudeRun = {
   onTextDelta?: (text: string) => void;
   /** Claude has started a call to one of the app's tools (name without the mcp__ prefix). */
   onToolStart?: (name: string) => void;
+  /** Try this sign-in token instead of the saved one (the setup wizard tests a token before saving it). */
+  oauthToken?: string;
 };
 
 export async function runClaude(run: ClaudeRun): Promise<{ text: string; sessionId: string | null; stoppedEarly: boolean }> {
@@ -71,7 +78,7 @@ export async function runClaude(run: ClaudeRun): Promise<{ text: string; session
         effort: run.effort,
         maxTurns: run.maxTurns,
         cwd: WORK_DIR,
-        env: cliEnv(),
+        env: await cliEnv(run.oauthToken),
         tools: [], // no built-in tools
         allowedTools: allowed,
         permissionMode: "dontAsk", // anything not allowed above is denied, never prompted
@@ -125,4 +132,25 @@ async function* withImages(prompt: string, images: NonNullable<ClaudeRun["images
     return { type: "image" as const, source: { type: "base64" as const, media_type: type, data } };
   });
   yield { type: "user", message: { role: "user", content: [...blocks, { type: "text", text: prompt }] }, parent_tool_use_id: null };
+}
+
+/** A one-line Claude call with no tools: does Claude Code work here, and if not, why. */
+export async function testClaude(oauthToken?: string): Promise<{ ok: boolean; message: string }> {
+  try {
+    const r = await runClaude({
+      prompt: "Reply with the single word OK.",
+      systemPrompt: "You are checking a connection. Reply with the single word OK and nothing else.",
+      maxTurns: 1,
+      effort: "low",
+      oauthToken,
+    });
+    return { ok: true, message: `Claude answered (${CLAUDE_MODEL}): ${r.text.slice(0, 40) || "(empty reply)"}` };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    // With a pasted sign-in value, "not signed in" means that value was refused, not that /login is needed.
+    if (oauthToken && message === ERRORS.authentication_failed) {
+      return { ok: false, message: "Claude refused it. Run `claude setup-token` again and paste the new value it prints." };
+    }
+    return { ok: false, message };
+  }
 }

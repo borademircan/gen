@@ -41,7 +41,8 @@ const schema = z.object({
   SMTP_URL: z.string().optional(),
   MAIL_FROM: z.string().default("Gen <no-reply@localhost>"),
 
-  OWNER_EMAIL: z.string().email().optional(),
+  // Optional: without it, the account is made in the setup wizard. Empty counts as unset.
+  OWNER_EMAIL: z.preprocess((v) => (v === "" ? undefined : v), z.string().email().optional()),
 });
 
 export type Env = z.infer<typeof schema>;

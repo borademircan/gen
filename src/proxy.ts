@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 // Optimistic check only (cookie present). Real session validation happens in server code.
 const SESSION_COOKIE = "mf_session"; // keep in sync with src/lib/session.ts
-const PUBLIC_PREFIXES = ["/login", "/auth/", "/api/webhooks/"];
+const PUBLIC_PREFIXES = ["/login", "/setup", "/auth/", "/api/webhooks/"];
 
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
