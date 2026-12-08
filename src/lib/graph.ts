@@ -886,6 +886,18 @@ async function createTraining(user: User, node: Extract<GraphNode, { type: "trai
   return { characterId: character.id, generationId: gen.id };
 }
 
+/**
+ * For the assistant: a new character from library photos, with a LoRA trained on them, the same
+ * way a Train character node makes one (photos copied, consent recorded). Starts the training.
+ */
+export async function trainCharacterFromAssets(user: User, a: { name: string; consent: boolean; steps: number; assetIds: string[] }, meta: Record<string, unknown> = {}) {
+  const node = { id: "assistant", type: "train" as const, data: { name: a.name, consent: a.consent, steps: a.steps } };
+  const edge = { source: "photo", target: "assistant", targetHandle: "photos" };
+  const made = await createTraining(user, node, a.assetIds.map((assetId) => ({ edge, value: { kind: "asset" as const, assetId } })), meta);
+  if (!isDryRun()) await enqueueReady([made.generationId]);
+  return made;
+}
+
 /** What running the board would cost: each job it would start, and the nodes it would reuse. */
 export async function quoteGraph(
   user: User,

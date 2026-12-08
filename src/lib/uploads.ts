@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNull, like, notLike, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
@@ -141,4 +142,32 @@ export async function listUploadedImages(limit = 120): Promise<AssetView[]> {
     .orderBy(desc(schema.assets.createdAt))
     .limit(limit);
   return rows.map(assetView);
+}
+
+export type MaskBox = { x: number; y: number; w: number; h: number };
+
+/**
+ * A mask for the assistant, which can't paint: white boxes (the areas to redraw) on black, at the
+ * image's size. Boxes are fractions of the image (0–1 from the top left), slightly feathered.
+ * Stored like a painted mask, so it stays out of the image pickers.
+ */
+export async function createBoxMask(user: User, width: number, height: number, boxes: MaskBox[]): Promise<AssetView> {
+  if (!boxes.length) throw new InputError("Mark at least one area to change");
+  const rects = boxes
+    .map((b) => {
+      const x = Math.max(0, Math.min(1, b.x)) * width;
+      const y = Math.max(0, Math.min(1, b.y)) * height;
+      const w = Math.max(0, Math.min(1 - Math.max(0, b.x), b.w)) * width;
+      const h = Math.max(0, Math.min(1 - Math.max(0, b.y), b.h)) * height;
+      return w >= 1 && h >= 1 ? `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="#fff"/>` : "";
+    })
+    .join("");
+  if (!rects) throw new InputError("The marked areas are empty");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#000"/>${rects}</svg>`;
+  const blur = Math.max(0.3, Math.min(width, height) / 300);
+  const data = await sharp(Buffer.from(svg)).blur(blur).png().toBuffer();
+  const key = `masks/${randomUUID()}.png`;
+  await putObject(key, data, "image/png");
+  const [asset] = await db().insert(schema.assets).values({ uploadedBy: user.id, type: "image", storageKey: key, contentType: "image/png", width, height }).returning();
+  return assetView(asset);
 }

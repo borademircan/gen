@@ -1,21 +1,34 @@
 import { createSdkMcpServer, tool, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
 import { getApp, listApps, planApp, runApp } from "@/lib/apps";
-import { getAvatar, listAvatars } from "@/lib/avatars";
-import { quoteDryRun, type QuotePart } from "@/lib/budget";
-import { createBoardFromNodes, getCanvas, listCanvases, quoteCanvas, resultViews, runCanvas, type SavedGraph } from "@/lib/canvases";
+import { createAvatar, getAvatar, listAvatars, updateAvatar } from "@/lib/avatars";
+import { quoteDryRun, spendSummary, startOfUtcMonth, type QuotePart } from "@/lib/budget";
+import { AGENT_NODE_TYPES, createBoardFromNodes, getCanvas, listCanvases, quoteCanvas, resultViews, runCanvas, updateBoardFromNodes, type SavedGraph } from "@/lib/canvases";
+import { addToFolder, createFolder, listFolders, removeFromFolder } from "@/lib/folders";
+import { trainCharacterFromAssets } from "@/lib/graph";
+import { createSong } from "@/lib/music";
+import { createBoxMask } from "@/lib/uploads";
 import { listCharacters } from "@/lib/characters";
 import { lookupLoraLink, searchLoras, type LoraHit } from "@/lib/loras";
 import { refreshSecrets } from "@/lib/secrets";
 import { runClaude } from "@/lib/claude-cli";
 import {
+  cancelGeneration,
+  createAnimationEdit,
+  createEdit,
   createImageGeneration,
+  createSpeechGeneration,
   createTalkGeneration,
+  createUploadEdit,
   createVideoGeneration,
+  deleteGeneration,
+  getEditableUpload,
   getGenerationView,
+  rerunGeneration,
+  setPrivate,
   InputError,
   listGenerations,
   listModels,
@@ -82,9 +95,17 @@ Working rules:
 - Be brief. Write prompts for image and video models as concrete visual descriptions.
 - The chat renders Markdown (GitHub style: lists, bold, tables, links, code). Use it where it helps, e.g. a table to compare models; keep it compact. Link generations as [label](/library/<id>).
 
+Other pages you can act on:
+- Voice: quote_speech makes speech on its own (saved to the library). Music: quote_song makes a Suno song or instrumental on its own (two takes). Inside a Studio project use quote_studio_voice / quote_studio_music instead.
+- Changing an image: quote_edit_image, mode "revise" for a change to the whole picture, "inpaint" to redraw only boxed areas (you can't paint, so give generous boxes around the thing to change). An Animation video: edit_animation changes one scene (get_generation lists them) or the whole video, free. quote_video also takes an end frame and, for Animation, voice-over and music on or off, the music engine, the person's own lines or voice, and their own voice or music tracks.
+- Jobs: cancel_generation stops one when asked; quote_rerun runs one again with the same settings.
+- Characters and avatars: quote_train_character makes a new character from 10+ library photos of one person (only with their stated permission); create_avatar / update_avatar make or change an avatar (several faces, a voice).
+- Library: list_folders, create_folder, add_to_folder, remove_from_folder, set_private; delete_generation only after the person confirms the item by name. get_spending answers what's been spent.
+- Paid tools here follow the same quote-then-approve rule as every other quote.
+
 Boards (the Canvas): a board is a pipeline of connected nodes. Look at them with list_boards and get_board; link a board as [name](/canvas/<id>).
 - quote_board prices running a whole board, one node (mode "node": it and what feeds it), or a node and everything after it (mode "from"). Unchanged nodes are reused at no cost, so a re-run only pays for what changed. Running follows the same quote-then-approve rules.
-- create_board builds a NEW board from nodes and connections (it costs nothing and runs nothing). You can't edit an existing board; make a new one instead. After creating one, link it and offer to quote it.
+- create_board builds a NEW board from nodes and connections, and update_board changes an existing one (send its whole node list and connections, from get_board, with your changes). Both cost nothing and run nothing. Afterwards, link the board and offer to quote it.
 - Node types and their data (ids from list_models / list_characters / search_library):
   - text: { text }. Output "text"; connect to a prompt or script input.
   - image-asset: { assetId } (a library image), or { ask: true, label } to leave it for the person to pick. Output "image".
@@ -167,7 +188,16 @@ const TOOLS = {
           "Sound, for models with supportsAudio: on Animation (Claude) it adds a voice-over and background music. Off by default. When remaking or changing an existing video, keep its setting (get_generation's sound) unless the person asks otherwise.",
         ),
       startAssetId: id.optional(),
+      endAssetId: id.optional().describe("Last frame (models with supportsEndImage); needs startAssetId"),
       characterId: id.optional(),
+      voiceOver: z.boolean().optional().describe("Animation (Claude) only: the voice-over on or off (follows generateAudio when unset)"),
+      music: z.boolean().optional().describe("Animation only: background music on or off (follows generateAudio when unset)"),
+      musicEngine: z.enum(["elevenlabs", "suno"]).optional().describe("Animation only: who makes the music"),
+      voiceScript: z.string().optional().describe("Animation only: the person's own voice-over lines, one spoken line per line"),
+      voiceModelId: id.optional().describe("Animation only: a tts model (list_models) to speak the lines"),
+      voice: z.string().optional().describe("Animation only: one of that model's voices"),
+      voiceAssetId: id.optional().describe("Animation only: library audio (list_library_audio) used as the voice-over instead"),
+      musicAssetId: id.optional().describe("Animation only: library audio used as the music instead"),
     },
   },
   quote_talking_clip: {
@@ -198,10 +228,20 @@ const TOOLS = {
     shape: {
       name: z.string().max(80),
       nodes: z
-        .array(z.object({ id: z.string().describe("Short id, e.g. img1"), type: z.enum(["text", "image-asset", "character", "lora", "image", "video", "talk", "read"]), data: z.record(z.string(), z.unknown()) }))
+        .array(z.object({ id: z.string().describe("Short id, e.g. img1"), type: z.enum(AGENT_NODE_TYPES), data: z.record(z.string(), z.unknown()) }))
         .min(1)
         .max(40),
-      edges: z.array(z.object({ source: z.string(), target: z.string(), targetHandle: z.string().describe("The target's input: prompt, images, character, loras, start, script, face or image (read)") })).max(120),
+      edges: z.array(z.object({ source: z.string(), target: z.string(), targetHandle: z.string().describe("The target's input, e.g. prompt, images, character, loras, start, end, script, face, audio, image, brief, lyrics, videos, photos (an error lists a node's inputs)") })).max(120),
+    },
+  },
+  update_board: {
+    description:
+      "Changes an EXISTING board: send its whole node list and connections as they should be (start from get_board's nodes and edges, then add, change or drop). Nodes keep their place; new ones go to the right. Free: nothing runs, earlier results stay. Optionally renames it.",
+    shape: {
+      boardId: id,
+      name: z.string().max(80).optional(),
+      nodes: z.array(z.object({ id: z.string(), type: z.enum(AGENT_NODE_TYPES), data: z.record(z.string(), z.unknown()) })).min(1).max(40),
+      edges: z.array(z.object({ source: z.string(), target: z.string(), targetHandle: z.string() })).max(120),
     },
   },
   quote_board: {
@@ -368,6 +408,89 @@ const TOOLS = {
     },
   },
   render_studio_project: { description: "Renders a Studio project to a video in the library. Free (on this server). Fails while a generated scene, voice or music is still being made.", shape: { projectId: id } },
+  quote_speech: {
+    description: "Prices speech from a script (the Voice page: a tts model and voice from list_models) without starting it; once run it's saved to the library as an audio track. Returns a quote_id for run_quote.",
+    shape: { text: z.string(), voiceModelId: id, voice: z.string(), speed: z.number().min(0.5).max(2).optional() },
+  },
+  quote_song: {
+    description:
+      'Prices a Suno song (the Music page; two takes, saved to the library) without starting it. mode "simple": describe the song and Suno writes the words and picks the length. mode "custom": style of music, optional lyrics and title, vocalGender, lengthS 10–360. instrumental for no singing. Its price is an estimate. Returns a quote_id for run_quote.',
+    shape: {
+      mode: z.enum(["simple", "custom"]),
+      description: z.string().optional().describe("simple: what the song is about"),
+      style: z.string().optional().describe("custom: genre, mood, instruments, tempo (no artist names)"),
+      lyrics: z.string().optional(),
+      title: z.string().optional(),
+      instrumental: z.boolean().optional(),
+      vocalGender: z.enum(["m", "f"]).optional(),
+      lengthS: z.number().int().min(10).max(360).optional(),
+    },
+  },
+  quote_edit_image: {
+    description:
+      'Prices changing a library image (generated or uploaded; assetId from get_generation or search_library) without starting it. mode "revise": redraws the whole image to the instruction. mode "inpaint": redraws only the areas given as boxes (fractions of the image, 0–1 from the top left; make them generous) and keeps the rest. Returns a quote_id for run_quote.',
+    shape: {
+      assetId: id,
+      mode: z.enum(["revise", "inpaint"]),
+      instruction: z.string(),
+      modelId: id.optional().describe("Leave out for the default edit model"),
+      areas: z.array(z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), w: z.number().min(0).max(1), h: z.number().min(0).max(1) })).max(10).optional(),
+    },
+  },
+  edit_animation: {
+    description:
+      "Makes a new version of a finished Animation (Claude) video: Claude changes one scene (scene index from get_generation's scenes) or the whole video as instructed, with the same voice and music. Free. Returns the new job's id.",
+    shape: { generationId: id, instruction: z.string(), scene: z.number().int().min(0).optional() },
+  },
+  quote_rerun: {
+    description: "Prices running a job again with exactly the same settings (e.g. one that failed) without starting it. Returns a quote_id for run_quote.",
+    shape: { generationId: id },
+  },
+  cancel_generation: { description: "Stops a queued or running job (get_generation shows its status). Only when the person asks.", shape: { generationId: id } },
+  quote_train_character: {
+    description:
+      "Prices making a new character from library photos of one person, with a LoRA trained on them (at least 10 different photos; takes minutes) without starting it. Only when the person has said they have permission to use these photos of that person (consent: true). Returns a quote_id for run_quote.",
+    shape: { name: z.string().max(60), imageAssetIds: z.array(id).min(1).max(40), consent: z.boolean(), steps: z.number().int().optional().describe("Training steps; 1000 by default") },
+  },
+  create_avatar: {
+    description: "Creates an avatar (a face, or several, plus a voice) for talking clips: images from the library (the first is the default face), a tts model and voice from list_models, and optional notes. Free.",
+    shape: {
+      name: z.string().max(60),
+      imageAssetIds: z.array(id).min(1).max(12),
+      voiceModelId: id,
+      voice: z.string(),
+      characterId: id.optional(),
+      bio: z.string().max(600).optional(),
+      tone: z.string().max(200).optional(),
+      style: z.string().max(300).optional(),
+    },
+  },
+  update_avatar: {
+    description: "Changes an avatar (list_avatars): name, its images (the full list in order; the first is the default face), voice, or notes. Leave out what stays the same. Free.",
+    shape: {
+      avatarId: id,
+      name: z.string().max(60).optional(),
+      imageAssetIds: z.array(id).min(1).max(12).optional(),
+      voiceModelId: id.optional(),
+      voice: z.string().optional(),
+      bio: z.string().max(600).optional(),
+      tone: z.string().max(200).optional(),
+      style: z.string().max(300).optional(),
+    },
+  },
+  list_folders: { description: "Lists the library's folders: id, name, how many items.", shape: {} },
+  create_folder: { description: "Creates a library folder. Free.", shape: { name: z.string().max(80) } },
+  add_to_folder: { description: "Puts a library item (generation id) in a folder. Free.", shape: { folderId: id, generationId: id } },
+  remove_from_folder: { description: "Takes a library item out of a folder (it stays in the library). Free.", shape: { folderId: id, generationId: id } },
+  set_private: {
+    description: "Moves library items (generation ids) to the person's private library (private: true; only they see them) or back to the shared one (false).",
+    shape: { generationIds: z.array(id).min(1).max(200), private: z.boolean() },
+  },
+  delete_generation: {
+    description: "Deletes a library item and its files for good. Only after the person has confirmed, in a message after you named the item, that they want it deleted.",
+    shape: { generationId: id },
+  },
+  get_spending: { description: "What's been spent: today, this month, running now (estimated), this month by model, and the latest charges.", shape: {} },
   run_quote: {
     description: "Starts a quoted job. Only allowed after the person has approved that quote in a message sent after it was made. Each quote runs once.",
     shape: { quote_id: id },
@@ -437,6 +560,17 @@ const ACTIONS = {
     addVoiceSound(user, String(a.projectId), { text: a.text, voiceModelId: a.voiceModelId, voice: a.voice, speed: a.speed ?? 1, start: a.startS ?? 0 }).then((r) => [r.generation.id]),
   quote_studio_music: (user, a) =>
     addMusicSound(user, String(a.projectId), { brief: a.brief, lengthS: a.lengthS, startS: a.startS ?? 0, volume: a.volume ?? 0.4, engine: a.engine, vocals: a.vocals, lyrics: a.lyrics, title: a.title }).then((r) => [r.generation.id]),
+  quote_speech: (user, a, meta) =>
+    createSpeechGeneration(user, { text: a.text, voiceModelId: a.voiceModelId, voice: a.voice, speed: a.speed ?? 1 }, { meta }).then((g) => [g.id]),
+  quote_song: (user, a, meta) => createSong(user, a, { meta }).then((g) => [g.id]),
+  // quote() works out whether the image is part of a result or an upload, and makes the mask for inpainting.
+  quote_edit_image: (user, a) => {
+    const raw = { assetId: a.assetId, mode: a.mode, instruction: a.instruction, modelId: a.modelId ?? null, maskAssetId: a.maskAssetId ?? null };
+    return (typeof a.sourceGenerationId === "string" ? createEdit(user, a.sourceGenerationId, raw) : createUploadEdit(user, String(a.assetId), raw)).then((g) => [g.id]);
+  },
+  quote_rerun: (user, a) => rerunGeneration(user, String(a.generationId)).then((g) => [g.id]),
+  quote_train_character: (user, a, meta) =>
+    trainCharacterFromAssets(user, { name: String(a.name ?? ""), consent: a.consent === true, steps: Number(a.steps ?? 1000), assetIds: (a.imageAssetIds as string[]) ?? [] }, meta).then((m) => [m.generationId]),
 } satisfies Record<string, Action>;
 type QuoteTool = keyof typeof ACTIONS;
 
@@ -458,6 +592,16 @@ function describe(tool: QuoteTool, a: Record<string, unknown>, parts: QuotePart[
       return `App "${a.appName ?? a.slug}" (${parts.length} job${parts.length === 1 ? "" : "s"})`;
     case "quote_studio_clip":
       return `${a.duration} s clip for Studio ${a.mode === "bridge" ? `between scenes ${Number(a.index) + 1} and ${Number(a.index) + 2}` : a.mode === "animate" ? `scene ${Number(a.index) + 1} (from its image)` : a.index == null ? "(new scene at the end)" : `(new scene after scene ${Number(a.index) + 1})`} with ${main.modelName}, ${a.generateAudio ? "with sound" : "no sound"}: "${clip(a.prompt)}"`;
+    case "quote_speech":
+      return `Speech with ${main.modelName}: "${clip(a.text)}"`;
+    case "quote_song":
+      return `Suno ${a.instrumental ? "instrumental" : "song"} (two takes): "${clip(a.description ?? a.style)}"`;
+    case "quote_edit_image":
+      return `${a.mode === "inpaint" ? "Repaint the marked area" : "Revise the image"} with ${main.modelName}: "${clip(a.instruction)}"`;
+    case "quote_rerun":
+      return `Run again with ${main.modelName}`;
+    case "quote_train_character":
+      return `New character "${a.name}" trained on ${(a.imageAssetIds as unknown[]).length} photos with ${main.modelName}`;
     case "quote_studio_voice":
       return `Voice-over at ${a.startS ?? 0}s with ${main.modelName}: "${clip(a.text)}"`;
     case "quote_studio_music":
@@ -478,6 +622,22 @@ async function quote(ctx: Ctx, tool: QuoteTool, input: Record<string, unknown>):
     const picked = typeof args.imageAssetId === "string" ? args.imageAssetId : avatar.portrait.id;
     if (!avatar.images.some((i) => i.id === picked)) return fail(`That image isn't one of ${avatar.name}'s images; use one of the imageAssetIds from list_avatars`);
     args = { ...args, imageAssetId: picked, voiceModelId: avatar.voiceModelId, voice: avatar.voice };
+  }
+  if (tool === "quote_edit_image") {
+    const [asset] = await db().select().from(schema.assets).where(eq(schema.assets.id, String(args.assetId)));
+    if (!asset || asset.type !== "image") return fail("That isn't a library image");
+    if (asset.generationId) {
+      const g = await getGenerationView(asset.generationId);
+      if (!g || (g.privateTo && g.privateTo !== ctx.user.id)) return fail("Image not found");
+      args = { ...args, sourceGenerationId: asset.generationId };
+    } else if (!(await getEditableUpload(asset.id))) return fail("That image can't be edited");
+    if (args.mode === "inpaint") {
+      const areas = (args.areas as { x: number; y: number; w: number; h: number }[] | undefined) ?? [];
+      if (!areas.length) return fail("Inpaint needs areas: boxes around what to change");
+      if (!asset.width || !asset.height) return fail("This image's size isn't known, so an area can't be marked on it; use mode revise");
+      const mask = await createBoxMask(ctx.user, asset.width, asset.height, areas);
+      args = { ...args, maskAssetId: mask.id };
+    }
   }
   if (tool === "quote_app") {
     const app = await getApp(String(args.slug));
@@ -705,6 +865,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
           model: g.modelName,
           prompt: g.prompt,
           ...(g.kind === "video" ? { sound: g.inputs.generateAudio === true } : {}),
+          ...(Array.isArray(g.inputs.scenes) ? { scenes: (g.inputs.scenes as { title?: string }[]).map((x, index) => ({ index, title: x.title })) } : {}),
           error: g.error,
           ...(typeof g.inputs.soundWarning === "string" ? { warning: g.inputs.soundWarning } : {}),
           estimate: formatUsd(g.estCostMicros),
@@ -734,6 +895,90 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
           edges: g.edges.map((e) => ({ source: e.source, target: e.target, targetHandle: e.targetHandle })),
         });
       }
+      case "update_board": {
+        const b = await updateBoardFromNodes(ctx.user, String(input.boardId ?? ""), input);
+        return json({ board_id: b.id, name: b.name, link: `/canvas/${b.id}`, next: "Link the board; offer to quote what changed (quote_board)." });
+      }
+      case "edit_animation": {
+        const src = await getGenerationView(String(input.generationId ?? ""));
+        if (!src || (src.privateTo && src.privateTo !== ctx.user.id)) return fail("Video not found");
+        const g = await createAnimationEdit(ctx.user, src.id, { instruction: input.instruction, scene: input.scene ?? null });
+        return json({ started: true, generation_id: g.id, note: "Free. The new version appears in the library when done." });
+      }
+      case "cancel_generation": {
+        const g = await getGenerationView(String(input.generationId ?? ""));
+        if (!g || (g.privateTo && g.privateTo !== ctx.user.id)) return fail("Generation not found");
+        await cancelGeneration(g.id);
+        return json({ cancelled: true });
+      }
+      case "create_avatar": {
+        const a = await createAvatar(ctx.user, input);
+        return json({ avatar_id: a.id, link: "/avatars" });
+      }
+      case "update_avatar": {
+        const cur = await getAvatar(String(input.avatarId ?? ""));
+        if (!cur) return fail("Avatar not found");
+        const pick = <T,>(v: unknown, d: T) => (v === undefined ? d : v);
+        await updateAvatar(cur.id, {
+          name: pick(input.name, cur.name),
+          imageAssetIds: pick(input.imageAssetIds, cur.images.map((i) => i.id)),
+          voiceModelId: pick(input.voiceModelId, cur.voiceModelId),
+          voice: pick(input.voice, cur.voice),
+          bio: pick(input.bio, cur.bio),
+          tone: pick(input.tone, cur.tone),
+          style: pick(input.style, cur.style),
+        });
+        return json({ updated: true, avatar: (await listAvatars(cur.id))[0] ?? null });
+      }
+      case "list_folders":
+        return json(await listFolders());
+      case "create_folder": {
+        const f = await createFolder(ctx.user, String(input.name ?? ""));
+        return json({ folder_id: f.id, name: f.name });
+      }
+      case "add_to_folder":
+        await addToFolder(ctx.user, String(input.folderId ?? ""), String(input.generationId ?? ""));
+        return json({ added: true });
+      case "remove_from_folder":
+        await removeFromFolder(String(input.folderId ?? ""), String(input.generationId ?? ""));
+        return json({ removed: true });
+      case "set_private":
+        return json({ changed: await setPrivate(ctx.user, { ids: input.generationIds, private: input.private }) });
+      case "delete_generation": {
+        const g = await getGenerationView(String(input.generationId ?? ""));
+        if (!g || (g.privateTo && g.privateTo !== ctx.user.id)) return fail("Generation not found");
+        await deleteGeneration(g.id);
+        return json({ deleted: true });
+      }
+      case "get_spending": {
+        const { spendLedger, generations: gens, models } = schema;
+        const total = sql<string>`coalesce(sum(${spendLedger.amountMicros}), 0)`;
+        const [sum, byModel, recent] = await Promise.all([
+          spendSummary(),
+          db()
+            .select({ model: models.name, total, jobs: sql<string>`count(*)` })
+            .from(spendLedger)
+            .innerJoin(gens, eq(gens.id, spendLedger.generationId))
+            .innerJoin(models, eq(models.id, gens.modelId))
+            .where(gte(spendLedger.createdAt, startOfUtcMonth()))
+            .groupBy(models.name)
+            .orderBy(desc(total)),
+          db()
+            .select({ at: spendLedger.createdAt, amount: spendLedger.amountMicros, model: models.name, generationId: spendLedger.generationId })
+            .from(spendLedger)
+            .leftJoin(gens, eq(gens.id, spendLedger.generationId))
+            .leftJoin(models, eq(models.id, gens.modelId))
+            .orderBy(desc(spendLedger.createdAt))
+            .limit(15),
+        ]);
+        return json({
+          today: formatUsd(sum.todayMicros),
+          thisMonth: formatUsd(sum.monthMicros),
+          runningNow: formatUsd(sum.runningMicros),
+          thisMonthByModel: byModel.map((r) => ({ model: r.model, spent: formatUsd(Number(r.total)), jobs: Number(r.jobs) })),
+          latest: recent.map((r) => ({ at: r.at.toISOString(), spent: formatUsd(r.amount), model: r.model ?? "(other)", generationId: r.generationId })),
+        });
+      }
       case "create_board": {
         const b = await createBoardFromNodes(ctx.user, input);
         return json({ board_id: b.id, name: b.name, link: `/canvas/${b.id}`, next: "Link the board and offer to quote it (quote_board)." });
@@ -746,6 +991,11 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       case "quote_studio_clip":
       case "quote_studio_voice":
       case "quote_studio_music":
+      case "quote_speech":
+      case "quote_song":
+      case "quote_edit_image":
+      case "quote_rerun":
+      case "quote_train_character":
         return await quote(ctx, name, input);
       case "run_quote":
         return await runQuote(ctx, String(input.quote_id ?? ""));

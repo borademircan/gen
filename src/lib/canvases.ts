@@ -5,7 +5,7 @@ import type { User } from "@/db/schema";
 import { saveBoardAsApp, templateBoard } from "@/lib/apps";
 import { InputError, listGenerations, listModels, type GenerationView } from "@/lib/generations";
 import { quoteGraph, runGraph, validateGraph } from "@/lib/graph";
-import { INPUTS } from "@/lib/graph-ports";
+import { INPUTS, OUTPUT, type NodeType } from "@/lib/graph-ports";
 
 // Canvas boards (Phase 6): saved editor state, plus quoting and running all or part of a board
 // through the graph engine (graph.ts). Boards are private to the person who made them.
@@ -180,15 +180,47 @@ export async function resultViews(results: Record<string, string>): Promise<Reco
 
 // ---------- Boards built by the assistant ----------
 
-const agentNode = z.object({ id: z.string().min(1).max(64), type: z.enum(["text", "image-asset", "character", "lora", "image", "video", "talk", "read"]), data: z.record(z.string(), z.unknown()) });
+/** Every node type the editor offers (Form fields excepted: those are made in the editor). */
+export const AGENT_NODE_TYPES = (Object.keys(OUTPUT) as NodeType[]).filter((t) => t !== "field") as [Exclude<NodeType, "field">, ...Exclude<NodeType, "field">[]];
+const agentNode = z.object({ id: z.string().min(1).max(64), type: z.enum(AGENT_NODE_TYPES), data: z.record(z.string(), z.unknown()) });
 const agentEdge = z.object({ source: z.string(), sourceHandle: z.string().nullish(), target: z.string(), targetHandle: z.string() });
-const OUTPUT_HANDLE: Record<string, string> = { text: "text", "image-asset": "image", character: "character", lora: "lora", image: "image", video: "video", talk: "video", read: "text" };
+const OUTPUT_HANDLE: Record<string, string> = OUTPUT;
 
 /**
  * A new board from nodes and connections (no positions needed: nodes are laid out left to
  * right by how deep they sit in the graph). Checked like the editor checks it; nothing runs.
  */
 export async function createBoardFromNodes(user: User, raw: { name?: unknown; nodes?: unknown; edges?: unknown }) {
+  const { placed, list } = await checkAgentBoard(raw);
+  const c = await createCanvas(user, { name: typeof raw.name === "string" ? raw.name : "Board from the assistant" });
+  await saveCanvas(user, c.id, {
+    graph: { nodes: placed, edges: list.map((e) => ({ id: `e-${e.source}-${e.sourceHandle}-${e.target}-${e.targetHandle}`, ...e })) },
+  });
+  return { id: c.id, name: c.name };
+}
+
+/**
+ * Replaces an existing board's nodes and connections (the assistant sends the whole board, as
+ * get_board shows it, with its changes). Nodes that were already there keep their place; new ones
+ * are laid out after them. Checked like create_board; nothing runs, and earlier results stay.
+ */
+export async function updateBoardFromNodes(user: User, id: string, raw: { name?: unknown; nodes?: unknown; edges?: unknown }) {
+  const board = await getCanvas(user, id);
+  if (!board) throw new InputError("Board not found");
+  const { placed, list } = await checkAgentBoard(raw);
+  const before = new Map(((board.graph as { nodes?: { id: string; position?: { x: number; y: number } }[] }).nodes ?? []).map((n) => [n.id, n.position]));
+  const right = Math.max(0, ...[...before.values()].map((p) => p?.x ?? 0)) + 380;
+  const nodes = placed.map((n) => ({ ...n, position: before.get(n.id) ?? { x: right + n.position.x, y: n.position.y } }));
+  const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : null;
+  await saveCanvas(user, id, {
+    ...(name ? { name } : {}),
+    graph: { nodes, edges: list.map((e) => ({ id: `e-${e.source}-${e.sourceHandle}-${e.target}-${e.targetHandle}`, ...e })) },
+  });
+  return { id, name: name ?? board.name };
+}
+
+/** Checks nodes and connections from the assistant and lays them out (column = depth in the graph). */
+async function checkAgentBoard(raw: { nodes?: unknown; edges?: unknown }) {
   const nodes = z.array(agentNode).min(1).max(40).safeParse(raw.nodes);
   if (!nodes.success) throw new InputError(`Nodes: ${nodes.error.issues[0]?.path.join(".")} ${nodes.error.issues[0]?.message}`);
   const edges = z.array(agentEdge).max(120).safeParse(raw.edges ?? []);
@@ -209,7 +241,7 @@ export async function createBoardFromNodes(user: User, raw: { name?: unknown; no
   const kinds = { image: "image", video: "video", talk: "lipsync" } as const;
   for (const n of nodes.data) {
     const checks: [string, "image" | "video" | "lipsync" | "tts"][] =
-      n.type === "talk" ? [[String(n.data.talkModelId), "lipsync"], [String(n.data.voiceModelId), "tts"]] : n.type in kinds ? [[String(n.data.modelId), kinds[n.type as keyof typeof kinds]]] : [];
+      n.type === "talk" ? [[String(n.data.talkModelId), "lipsync"], [String(n.data.voiceModelId), "tts"]] : n.type === "voice" ? [[String(n.data.voiceModelId), "tts"]] : n.type in kinds ? [[String(n.data.modelId), kinds[n.type as keyof typeof kinds]]] : [];
     for (const [mid, kind] of checks) {
       const available = await listModels(kind);
       if (!available.some((m) => m.id === mid)) {
@@ -227,9 +259,5 @@ export async function createBoardFromNodes(user: User, raw: { name?: unknown; no
     rows.set(d, r + 1);
     return { id: n.id, type: n.type, position: { x: d * 380, y: r * 380 }, data: n.data };
   });
-  const c = await createCanvas(user, { name: typeof raw.name === "string" ? raw.name : "Board from the assistant" });
-  await saveCanvas(user, c.id, {
-    graph: { nodes: placed, edges: list.map((e) => ({ id: `e-${e.source}-${e.sourceHandle}-${e.target}-${e.targetHandle}`, ...e })) },
-  });
-  return { id: c.id, name: c.name };
+  return { placed, list };
 }
