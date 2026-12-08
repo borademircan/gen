@@ -11,7 +11,7 @@ const { generations, generationWaits, assets } = schema;
 
 export type Wait = {
   /**
-   * The input this fills: "startAssetId", "endAssetId", "audioAssetId", "imageAssetId", "inputImageAssetIds.<n>",
+   * The input this fills: "startAssetId", "endAssetId", "audioAssetId", "imageAssetId", "inputImageAssetIds.<n>", "videoAssetIds.<n>" (a canvas Join's clips),
    * or "promptText.<n>": text another job wrote (Read image), added to the end of the prompt.
    */
   slot: string;
@@ -22,7 +22,7 @@ export type Wait = {
   failMessage: string;
 };
 
-const SLOT = /^(startAssetId|endAssetId|audioAssetId|imageAssetId|inputImageAssetIds\.[0-3]|promptText\.[0-7])$/;
+const SLOT = /^(startAssetId|endAssetId|audioAssetId|imageAssetId|inputImageAssetIds\.[0-3]|videoAssetIds\.[0-7]|promptText\.[0-7])$/;
 
 export async function addWaits(generationId: string, waits: Wait[]) {
   if (!waits.length || isDryRun()) return; // a quote creates nothing

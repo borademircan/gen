@@ -109,6 +109,22 @@ export async function listRecentImages(limit = 24): Promise<AssetView[]> {
   return rows.map(assetView);
 }
 
+/** Recent library audio or video (generated or uploaded), newest first, for the canvas's asset nodes. */
+export async function listRecentMedia(type: "audio" | "video", limit = 40): Promise<AssetView[]> {
+  const rows = await db()
+    .select()
+    .from(schema.assets)
+    .where(
+      and(
+        eq(schema.assets.type, type),
+        sql`not exists (select 1 from ${schema.generations} g where g.id = ${schema.assets.generationId} and g.private_to is not null)`,
+      ),
+    )
+    .orderBy(desc(schema.assets.createdAt))
+    .limit(limit);
+  return rows.map(assetView);
+}
+
 /** Images people uploaded (not results, masks or character photos), newest first: the Library's Uploads view. */
 export async function listUploadedImages(limit = 120): Promise<AssetView[]> {
   const rows = await db()

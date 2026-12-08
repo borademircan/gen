@@ -35,6 +35,22 @@ function run(cmd: string, args: string[], signal?: AbortSignal): Promise<string>
   });
 }
 
+/** How long a video or audio file runs (seconds), read with ffprobe; null when it can't be read. */
+export async function probeSeconds(data: Buffer, signal?: AbortSignal): Promise<number | null> {
+  const dir = await mkdtemp(path.join(tmpdir(), "gen-probe-"));
+  try {
+    const file = path.join(dir, "media");
+    await writeFile(file, data);
+    const out = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file], signal);
+    const s = Number.parseFloat(out.trim());
+    return Number.isFinite(s) && s > 0 ? s : null;
+  } catch {
+    return null;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 async function hasAudio(file: string): Promise<boolean> {
   const out = await run("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", file]);
   return out.trim().length > 0;

@@ -4,8 +4,8 @@ import { db, schema } from "@/db";
 import { makeMusic } from "@/lib/animation/voice";
 import { refreshSecrets } from "@/lib/secrets";
 import { readObject } from "@/lib/storage";
-import { bridgeFrames, renderStudio, type StudioMedia } from "@/lib/studio-render";
-import { sceneSchema, timelineSchema, type Scene, type Sound } from "@/lib/studio-timeline";
+import { bridgeFrames, probeSeconds, renderStudio, type StudioMedia } from "@/lib/studio-render";
+import { MAX_SCENE_S, MIN_SCENE_S, RATIOS, RESOLUTIONS, sceneSchema, timelineSchema, type Scene, type Sound, type Timeline } from "@/lib/studio-timeline";
 import type { ModelProvider, ProviderResult } from "./types";
 
 // Studio jobs run inside the worker (like Animation, so a restart loses one in progress), free:
@@ -45,10 +45,52 @@ async function make(inputs: Record<string, unknown>, signal: AbortSignal): Promi
     const r = await bridgeFrames(shape.data, before.data, after.data, await loadMedia([before.data, after.data]), signal);
     return r.frames.map((data) => ({ data, contentType: "image/png", width: r.width, height: r.height }));
   }
+  if (inputs.join) return join(inputs, signal);
   const parsed = timelineSchema.safeParse(inputs.timeline);
   if (!parsed.success) throw new Error("This render's timeline is damaged. Render it again from Studio.");
   const t = parsed.data;
   const r = await renderStudio(t, await loadMedia(t.scenes, t.sounds), signal);
+  return [{ data: r.video, contentType: "video/mp4", width: r.width, height: r.height, durationS: Math.max(1, Math.round(r.seconds)) }];
+}
+
+/**
+ * A canvas Join node: its clips one after another (cuts, each played whole up to a minute) and the
+ * soundtrack laid under them from the start, as long as the clips run.
+ */
+async function join(inputs: Record<string, unknown>, signal: AbortSignal): Promise<Made> {
+  const j = inputs.join as { ratio?: unknown; resolution?: unknown; clipSound?: unknown; audioVolume?: unknown };
+  const ids = Array.isArray(inputs.videoAssetIds) ? (inputs.videoAssetIds as unknown[]) : [];
+  if (!ids.length || ids.some((id) => typeof id !== "string")) throw new Error("A clip to join is missing");
+  const ratio = (RATIOS as readonly string[]).includes(String(j.ratio)) ? (j.ratio as Timeline["ratio"]) : "16:9";
+  const resolution = (RESOLUTIONS as readonly string[]).includes(String(j.resolution)) ? (j.resolution as Timeline["resolution"]) : "720p";
+  const audioId = typeof inputs.audioAssetId === "string" ? inputs.audioAssetId : null;
+  const rows = await db().select().from(schema.assets).where(inArray(schema.assets.id, [...(ids as string[]), ...(audioId ? [audioId] : [])]));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const media: StudioMedia = new Map();
+  const length = async (id: string) => {
+    const r = byId.get(id)!;
+    const data = await readObject(r.storageKey);
+    media.set(id, { data, contentType: r.contentType });
+    return (await probeSeconds(data, signal)) ?? r.durationS ?? null;
+  };
+  const scenes: Scene[] = [];
+  for (const [n, id] of (ids as string[]).entries()) {
+    if (byId.get(id)?.type !== "video") throw new Error(`Clip ${n + 1} isn't a video`);
+    const s = await length(id);
+    if (!s) throw new Error(`Couldn't read how long clip ${n + 1} is`);
+    scenes.push({ id: `c${n}`, name: `Clip ${n + 1}`, type: "video", assetId: id, inS: 0, d: Math.min(MAX_SCENE_S, Math.max(MIN_SCENE_S, s)), volume: j.clipSound === false ? 0 : 1 });
+  }
+  const total = scenes.reduce((sum, s) => sum + s.d, 0);
+  const sounds: Sound[] = [];
+  if (audioId) {
+    if (byId.get(audioId)?.type !== "audio") throw new Error("The soundtrack isn't an audio track");
+    const s = await length(audioId);
+    if (!s) throw new Error("Couldn't read how long the soundtrack is");
+    const volume = Math.min(2, Math.max(0, Number(j.audioVolume ?? 1)));
+    sounds.push({ id: "soundtrack", kind: "music", name: "Soundtrack", assetId: audioId, start: 0, inS: 0, d: Math.max(0.1, Math.min(s, total)), volume, fadeIn: 0, fadeOut: Math.min(1, total / 4) });
+  }
+  const t = timelineSchema.parse({ ratio, resolution, scenes, transitions: scenes.slice(1).map(() => ({ name: "Cut", d: 0 })), sounds });
+  const r = await renderStudio(t, media, signal);
   return [{ data: r.video, contentType: "video/mp4", width: r.width, height: r.height, durationS: Math.max(1, Math.round(r.seconds)) }];
 }
 

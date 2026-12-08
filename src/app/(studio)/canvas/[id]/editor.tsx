@@ -31,7 +31,7 @@ import { defaultData, NODE_LABELS, type CanvasModels, type CharacterOpt, type No
 type Saved = { nodes: Node<NodeData>[]; edges: Edge[]; viewport?: { x: number; y: number; zoom: number } };
 type Scope = { mode: "all" } | { mode: RunMode; nodeId: string };
 type Quote = { parts: QuotePart[]; reusedNodeIds: string[]; totalMicros: number };
-const PALETTE: NodeType[] = ["text", "field", "image-asset", "character", "lora", "image", "read", "video", "talk", "voice", "music"];
+const PALETTE: NodeType[] = ["text", "field", "image-asset", "audio-asset", "video-asset", "character", "lora", "image", "inpaint", "read", "video", "talk", "voice", "music", "join"];
 const TERMINAL = new Set(["succeeded", "failed"]);
 const DRAG_TYPE = "application/gen-node";
 
@@ -43,6 +43,8 @@ export function CanvasEditor(props: {
   models: CanvasModels;
   characters: CharacterOpt[];
   images: AssetView[];
+  audios: AssetView[];
+  videos: AssetView[];
 }) {
   return (
     <ReactFlowProvider>
@@ -51,13 +53,14 @@ export function CanvasEditor(props: {
   );
 }
 
-function Editor({ id, name: initialName, graph, results: initialResults, models, characters, images: initialImages }: Parameters<typeof CanvasEditor>[0]) {
+function Editor({ id, name: initialName, graph, results: initialResults, models, characters, images: initialImages, audios: initialAudios, videos }: Parameters<typeof CanvasEditor>[0]) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<NodeData>>(graph.nodes);
   // Colours aren't saved; they follow the port type.
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(graph.edges.map((e) => ({ ...e, type: "removable", style: edgeStyle(e.sourceHandle) })));
   const { screenToFlowPosition, getNodes, getEdges, getViewport } = useReactFlow<Node<NodeData>, Edge>();
   const [name, setName] = useState(initialName);
   const [images, setImages] = useState(initialImages);
+  const [audios, setAudios] = useState(initialAudios);
   const [results, setResults] = useState(initialResults);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
   const [busy, setBusy] = useState(false);
@@ -225,10 +228,10 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
 
   const running = Object.values(results).filter((v) => !TERMINAL.has(v.status)).length;
   const ctx = useMemo(
-    () => ({ models, characters, images, results, update, run: (nodeId: string, mode: RunMode) => void askToRun({ mode, nodeId }), addImage: (a: AssetView) => setImages((xs) => [a, ...xs]), busy }),
+    () => ({ models, characters, images, results, update, run: (nodeId: string, mode: RunMode) => void askToRun({ mode, nodeId }), addImage: (a: AssetView) => setImages((xs) => [a, ...xs]), audios, addAudio: (a: AssetView) => setAudios((xs) => [a, ...xs]), videos, busy }),
     // askToRun only reads state through setters and fetches; it doesn't need to be a dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [models, characters, images, results, update, busy],
+    [models, characters, images, audios, videos, results, update, busy],
   );
 
   return (

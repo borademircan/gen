@@ -2,7 +2,7 @@
 // (which only lets you draw connections that would pass). No server imports: safe in the browser.
 
 export type PortType = "text" | "image" | "video" | "audio" | "character" | "lora" | "setting";
-export type NodeType = "text" | "image-asset" | "character" | "lora" | "field" | "image" | "video" | "talk" | "read" | "voice" | "music";
+export type NodeType = "text" | "image-asset" | "character" | "lora" | "field" | "image" | "video" | "talk" | "read" | "voice" | "music" | "audio-asset" | "video-asset" | "inpaint" | "join";
 
 /** What each node type puts out. */
 export const OUTPUT: Record<NodeType, PortType> = {
@@ -17,6 +17,10 @@ export const OUTPUT: Record<NodeType, PortType> = {
   read: "text",
   voice: "audio",
   music: "audio",
+  "audio-asset": "audio",
+  "video-asset": "video",
+  inpaint: "image",
+  join: "video",
 };
 
 /** What each node type takes in: port → type, how many connections it accepts, and a label. */
@@ -40,6 +44,8 @@ export const INPUTS: Record<NodeType, Record<string, { type: PortType; max: numb
   talk: {
     script: { type: "text", max: 8, label: "Script" },
     face: { type: "image", max: 1, label: "Face" },
+    /** A ready voice track: spoken instead of the script. */
+    audio: { type: "audio", max: 1, label: "Voice track" },
   },
   read: {
     image: { type: "image", max: 1, label: "Image" },
@@ -51,6 +57,16 @@ export const INPUTS: Record<NodeType, Record<string, { type: PortType; max: numb
   music: {
     brief: { type: "text", max: 8, label: "Description or style" },
     lyrics: { type: "text", max: 8, label: "Lyrics" },
+  },
+  "audio-asset": {},
+  "video-asset": {},
+  inpaint: {
+    image: { type: "image", max: 1, label: "Image" },
+    prompt: { type: "text", max: 8, label: "What to put in the painted area" },
+  },
+  join: {
+    videos: { type: "video", max: 8, label: "Clips (top to bottom)" },
+    audio: { type: "audio", max: 1, label: "Soundtrack" },
   },
 };
 
@@ -88,6 +104,10 @@ export const SETTINGS: Partial<Record<NodeType, Record<string, { label: string; 
   music: {
     instrumental: { label: "Instrumental", kind: "boolean" },
     lengthS: { label: "Length", kind: "number" },
+  },
+  join: {
+    ratio: { label: "Ratio", kind: "text" },
+    resolution: { label: "Size", kind: "text" },
   },
   lora: { scale: { label: "Strength", kind: "number" } },
 };

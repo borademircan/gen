@@ -10,13 +10,17 @@ import {
   createSpeechGeneration,
   createTalkGeneration,
   createVideoGeneration,
+  inpaintModels,
   InputError,
   type PendingOutput,
 } from "@/lib/generations";
 import { applyFields, FIELD_TYPES, fieldPutsOutText, fieldText, INPUTS, outputIndex, outputOf, SETTINGS, settingOf, type FieldType } from "@/lib/graph-ports";
+import { estimateSpeechSeconds } from "@/lib/audio";
+import { reserveAndCreateGeneration } from "@/lib/budget";
 import { createSong } from "@/lib/music";
+import { RATIOS, RESOLUTIONS } from "@/lib/studio-timeline";
 import type { ExtraLora } from "@/lib/providers/types";
-import { enqueueReady } from "@/lib/waits";
+import { addWaits, enqueueReady, type Wait } from "@/lib/waits";
 
 // Node graphs (the canvas, Phase 6): a board is a JSON graph of nodes and edges. Running it
 // turns each generating node into a job, wired with generation_waits so a node starts once the
@@ -96,6 +100,36 @@ const NODE_DEFS = z.discriminatedUnion("type", [
   }),
   /** Read image: Claude reads the connected image and writes what the prompt asks for. */
   z.object({ id: nodeId, type: z.literal("read"), data: z.object({ prompt: z.string().max(2000).default("") }) }),
+  /** A library audio track (uploaded or generated). */
+  z.object({ id: nodeId, type: z.literal("audio-asset"), data: z.object({ assetId: z.string().uuid() }) }),
+  /** A library video. */
+  z.object({ id: nodeId, type: z.literal("video-asset"), data: z.object({ assetId: z.string().uuid() }) }),
+  /**
+   * Inpaint: redraws only the area painted on the connected image, to the prompt (the Edit page's
+   * inpainting). The mask is painted on the node, for the image it was painted on (`maskFor`).
+   */
+  z.object({
+    id: nodeId,
+    type: z.literal("inpaint"),
+    data: z.object({
+      modelId: z.string().default(""),
+      prompt: z.string().max(2000).default(""),
+      maskAssetId: z.string().uuid().nullish(),
+      maskFor: z.string().uuid().nullish(),
+    }),
+  }),
+  /** Join: the connected clips one after another (top to bottom on the board), with a soundtrack under them (Studio's render). */
+  z.object({
+    id: nodeId,
+    type: z.literal("join"),
+    data: z.object({
+      ratio: z.enum(RATIOS).default("16:9"),
+      resolution: z.enum(RESOLUTIONS).default("720p"),
+      /** Keep each clip's own sound under the soundtrack. */
+      clipSound: z.boolean().default(true),
+      audioVolume: z.number().min(0).max(2).default(1),
+    }),
+  }),
   /** Voice: speech from a script (the Voice page's text to speech). */
   z.object({
     id: nodeId,
@@ -237,7 +271,14 @@ export async function runGraph(
 ): Promise<{ runId: string; nodes: NodeResult[] }> {
   const { graph, order } = validateGraph(raw);
   const runId = randomUUID();
+  // Where each node sits on the board (a Join plays its clips top to bottom); boards made without positions keep connection order.
+  const positions = new Map<string, { x: number; y: number }>();
+  for (const n of (raw as { nodes?: { id?: unknown; position?: { x?: unknown; y?: unknown } }[] }).nodes ?? []) {
+    if (typeof n?.id === "string" && typeof n.position?.x === "number" && typeof n.position?.y === "number") positions.set(n.id, { x: n.position.x, y: n.position.y });
+  }
   const out = new Map<string, Value[]>(); // node id → its outputs (index = output number)
+  // How long each Voice / Music node's track will run (or why it can't be known), for a talking clip that speaks it.
+  const trackLength = new Map<string, number | string>();
   const results: NodeResult[] = [];
   const incoming = (id: string, port: string) => graph.edges.filter((e) => e.target === id && e.targetHandle === port);
   const valueOf = (e: GraphEdge): Value => {
@@ -270,6 +311,13 @@ export async function runGraph(
         continue;
       }
       if (node.type === "image-asset") {
+        out.set(node.id, [{ kind: "asset", assetId: node.data.assetId }]);
+        continue;
+      }
+      if (node.type === "audio-asset" || node.type === "video-asset") {
+        const kind = node.type === "audio-asset" ? "audio" : "video";
+        const [a] = await db().select({ type: assets.type }).from(assets).where(eq(assets.id, node.data.assetId));
+        if (a?.type !== kind) throw new InputError(`Node "${node.id}": pick ${kind === "audio" ? "an audio track" : "a video"} from the library`);
         out.set(node.id, [{ kind: "asset", assetId: node.data.assetId }]);
         continue;
       }
@@ -392,17 +440,44 @@ export async function runGraph(
             { enqueue: false, meta, imageFrom: imageFrom ?? undefined, pendingPrompt: pendingTexts("prompt") },
           );
           generationId = gen.id;
+        } else if (node.type === "inpaint") {
+          const image = inputs.image?.[0];
+          if (!image) throw new InputError("Connect the image to change");
+          if (image.value.kind !== "asset") throw new InputError("Run the node that makes the image first, then paint the area to change on this node");
+          if (!node.data.maskAssetId) throw new InputError("Paint the area to change on the image, then save it");
+          if (node.data.maskFor !== image.value.assetId) throw new InputError("The image has changed since the area was painted. Paint it again");
+          const models = await inpaintModels();
+          const model = models.find((m) => m.id === node.data.modelId) ?? models[0];
+          if (!model) throw new InputError("Inpainting needs a fal or Replicate key. Add one on the Keys page");
+          const gen = await createImageGeneration(
+            user,
+            { modelId: model.id, prompt: joinText(node.data.prompt, ...texts("prompt")), numImages: 1, inputImageAssetIds: [image.value.assetId], maskAssetId: node.data.maskAssetId },
+            { enqueue: false, meta: { ...meta, revisionOf: image.value.assetId }, pendingPrompt: pendingTexts("prompt") },
+          );
+          generationId = gen.id;
+        } else if (node.type === "join") {
+          const gen = await createJoin(user, node, inputs.videos ?? [], inputs.audio?.[0], positions, meta, pendingOf);
+          generationId = gen.id;
         } else if (node.type === "voice" || node.type === "music") {
           const ports = node.type === "voice" ? ["script"] : ["brief", "lyrics"];
           if (ports.some((p) => pendingTexts(p).length)) {
             // Speech is priced by its script's length, and a song's words go to Suno when it starts, so the text has to be known now.
             throw new InputError(`A ${node.type === "voice" ? "voice's script" : "song's text"} can't come from a Read image node that hasn't run yet. Run that node first, then this one.`);
           }
+          const script = node.type === "voice" ? joinText(node.data.script, ...texts("script")) : "";
+          trackLength.set(
+            node.id,
+            node.type === "voice"
+              ? estimateSpeechSeconds(script, node.data.speed)
+              : node.data.mode === "custom"
+                ? node.data.lengthS
+                : "A song from Simple mode has no set length. Switch the Music node to Custom and pick a length that fits the clip",
+          );
           const gen =
             node.type === "voice"
               ? await createSpeechGeneration(
                   user,
-                  { text: joinText(node.data.script, ...texts("script")), voiceModelId: node.data.voiceModelId, voice: node.data.voice, speed: node.data.speed },
+                  { text: script, voiceModelId: node.data.voiceModelId, voice: node.data.voice, speed: node.data.speed },
                   { enqueue: false, meta },
                 )
               : await createSong(
@@ -422,12 +497,20 @@ export async function runGraph(
                 );
           generationId = gen.id;
         } else {
-          if (pendingTexts("script").length) {
+          if (!inputs.audio?.length && pendingTexts("script").length) {
             // A clip is priced by its script's length, so the script has to be known before it starts.
             throw new InputError("A talking clip's script can't come from a Read image node that hasn't run yet. Run that node first, then this one.");
           }
           const face = inputs.face?.[0];
           const faceFrom = face ? pendingOf(face.value, outputIndex(face.edge.sourceHandle), `The face from node "${face.edge.source}"`) : null;
+          // A connected voice track is spoken instead of the script.
+          const lengthOf = async (source: string, generationId: string) => {
+            const known = trackLength.get(source);
+            if (typeof known === "string") throw new InputError(known);
+            return known ?? trackSeconds(generationId);
+          };
+          const track = inputs.audio?.[0];
+          const trackFrom = track ? pendingOf(track.value, outputIndex(track.edge.sourceHandle), `The voice track from node "${track.edge.source}"`) : null;
           const gen = await createTalkGeneration(
             user,
             {
@@ -436,8 +519,9 @@ export async function runGraph(
               voiceModelId: node.data.voiceModelId,
               voice: node.data.voice,
               imageAssetId: face && face.value.kind === "asset" ? face.value.assetId : undefined,
+              audioAssetId: track && track.value.kind === "asset" ? track.value.assetId : undefined,
             },
-            { enqueue: false, meta, faceFrom: faceFrom ?? undefined },
+            { enqueue: false, meta, faceFrom: faceFrom ?? undefined, audioFrom: trackFrom ? { ...trackFrom, seconds: await lengthOf(track!.edge.source, trackFrom.sourceGenerationId) } : undefined },
           );
           generationId = gen.id;
         }
@@ -464,6 +548,70 @@ export async function runGraph(
     .where(sql`${generations.inputs}->>'graphRunId' = ${runId}`);
   await enqueueReady(created.map((g) => g.id));
   return { runId, nodes: results };
+}
+
+/** How long the track an earlier Voice or Music job (still running) is making will run, to price a talking clip that speaks it. */
+async function trackSeconds(generationId: string): Promise<number> {
+  const [g] = await db().select({ kind: generations.kind, inputs: generations.inputs }).from(generations).where(eq(generations.id, generationId));
+  const i = (g?.inputs ?? {}) as { text?: unknown; speed?: unknown; music?: { seconds?: unknown; description?: unknown } };
+  if (i.music) {
+    if (i.music.description) throw new InputError("A song from Simple mode has no set length. Switch the Music node to Custom and pick a length that fits the clip");
+    return Number(i.music.seconds);
+  }
+  if (typeof i.text === "string") return estimateSpeechSeconds(i.text, Number(i.speed ?? 1));
+  throw new InputError("A talking clip can only speak a track from a Voice node, a Music node or the library");
+}
+
+type Input = { edge: GraphEdge; value: Value };
+
+/** A Join node's render: its clips in order with the soundtrack under them, made by Studio's renderer once every clip is ready. */
+async function createJoin(
+  user: User,
+  node: Extract<GraphNode, { type: "join" }>,
+  clips: Input[],
+  soundtrack: Input | undefined,
+  positions: Map<string, { x: number; y: number }>,
+  meta: Record<string, unknown>,
+  pendingOf: (v: Value, idx: number, what: string) => PendingOutput | null,
+) {
+  if (!clips.length) throw new InputError("Connect the clips to join");
+  const at = (e: GraphEdge) => positions.get(e.source) ?? { x: 0, y: Number.MAX_SAFE_INTEGER };
+  const ordered = clips.map((c, i) => ({ ...c, i })).sort((a, b) => at(a.edge).y - at(b.edge).y || at(a.edge).x - at(b.edge).x || a.i - b.i);
+  const [model] = await db()
+    .select()
+    .from(schema.models)
+    .where(and(eq(schema.models.id, "studio-render"), eq(schema.models.enabled, true)));
+  if (!model) throw new InputError("Studio's renderer isn't set up on this server (run the seed)");
+  const waits: Wait[] = [];
+  const videoAssetIds: (string | null)[] = ordered.map(({ edge, value }, n) => {
+    const p = pendingOf(value, outputIndex(edge.sourceHandle), `The clip from node "${edge.source}"`);
+    if (p) {
+      waits.push({ slot: `videoAssetIds.${n}`, sourceGenerationId: p.sourceGenerationId, outputIndex: p.outputIndex, failMessage: p.failMessage ?? "A clip failed" });
+      return null;
+    }
+    return value.kind === "asset" ? value.assetId : null;
+  });
+  let audioAssetId: string | null = null;
+  if (soundtrack) {
+    const p = pendingOf(soundtrack.value, outputIndex(soundtrack.edge.sourceHandle), `The soundtrack from node "${soundtrack.edge.source}"`);
+    if (p) waits.push({ slot: "audioAssetId", sourceGenerationId: p.sourceGenerationId, outputIndex: p.outputIndex, failMessage: p.failMessage ?? "The soundtrack failed" });
+    else if (soundtrack.value.kind === "asset") audioAssetId = soundtrack.value.assetId;
+  }
+  const gen = await reserveAndCreateGeneration({
+    userId: user.id,
+    model,
+    kind: "video",
+    inputs: {
+      prompt: `${ordered.length} clip${ordered.length === 1 ? "" : "s"} joined${soundtrack ? " with a soundtrack" : ""}`,
+      join: { ratio: node.data.ratio, resolution: node.data.resolution, clipSound: node.data.clipSound, audioVolume: node.data.audioVolume },
+      videoAssetIds,
+      audioAssetId,
+      ...meta,
+    },
+    estCostMicros: 0,
+  });
+  await addWaits(gen.id, waits);
+  return gen;
 }
 
 /** What running the board would cost: each job it would start, and the nodes it would reuse. */

@@ -3,7 +3,7 @@
 import { Handle, Position, useEdges, useNodes, useReactFlow, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import Link from "next/link";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { FIELD_TYPES, fieldTypeOf, fieldTypesFor, INPUTS, linesToOptions, sliderValues, OUTPUT, outputOf, SET_PREFIX, SETTINGS, settingOf, type FieldType, type NodeType, type PortType, type SettingKind } from "@/lib/graph-ports";
+import { FIELD_TYPES, fieldTypeOf, fieldTypesFor, INPUTS, linesToOptions, outputIndex, sliderValues, OUTPUT, outputOf, SET_PREFIX, SETTINGS, settingOf, type FieldType, type NodeType, type PortType, type SettingKind } from "@/lib/graph-ports";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { formatUsd, IMAGE_ASPECT_LABELS, IMAGE_SIZE_LABELS, type ImageSize } from "@/lib/pricing";
 import type { LoraHit, LoraSource } from "@/lib/loras";
@@ -21,6 +21,9 @@ type CanvasCtx = {
   update: (id: string, patch: NodeData) => void;
   run: (id: string, mode: RunMode) => void;
   addImage: (a: AssetView) => void;
+  audios: AssetView[];
+  addAudio: (a: AssetView) => void;
+  videos: AssetView[];
   busy: boolean;
 };
 export const CanvasContext = createContext<CanvasCtx | null>(null);
@@ -49,7 +52,7 @@ function Shell({ id, type, out = OUTPUT[type], children }: { id: string; type: N
   const { run, busy } = useCanvas();
   const { deleteElements } = useReactFlow();
   const inputs = Object.entries(INPUTS[type]);
-  const generates = type === "image" || type === "video" || type === "talk" || type === "read" || type === "voice" || type === "music";
+  const generates = type === "image" || type === "video" || type === "talk" || type === "read" || type === "voice" || type === "music" || type === "inpaint" || type === "join";
   return (
     <div className="w-72 rounded-xl border border-white/15 bg-neutral-900 text-white shadow-xl">
       <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
@@ -795,8 +798,10 @@ export function VideoNode({ id, data }: P) {
 export function TalkNode({ id, data }: P) {
   const { models, update } = useCanvas();
   const voiceModel = models.tts.find((x) => x.id === data.voiceModelId);
+  const hasTrack = useEdges().some((e) => e.target === id && e.targetHandle === "audio");
   return (
     <Shell id={id} type="talk">
+      {hasTrack && <p className="rounded-md border border-teal-400/40 px-2 py-1 text-[10px] text-teal-200">Speaks the connected voice track; the script and voice below aren&apos;t used.</p>}
       <ModelSelect value={String(data.talkModelId ?? "")} models={models.lipsync} onChange={(mid) => update(id, { talkModelId: mid })} />
       <textarea value={String(data.script ?? "")} onChange={(e) => update(id, { script: e.target.value })} rows={3} placeholder="What they say (connected text is added)" className={area} />
       <ModelSelect
@@ -940,6 +945,288 @@ export function MusicNode({ id, data }: P) {
   );
 }
 
+const minutes = (s: number | null) => (s == null ? "" : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`);
+
+export function AudioAssetNode({ id, data }: P) {
+  const { audios, update, addAudio } = useCanvas();
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const chosen = audios.find((a) => a.id === data.assetId);
+
+  async function upload(file: File) {
+    setUploading(true);
+    setError(null);
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch("/api/uploads?kind=audio", { method: "POST", body: form });
+    const body = (await res.json().catch(() => ({}))) as { asset?: AssetView; error?: string };
+    setUploading(false);
+    if (!res.ok || !body.asset) return setError(body.error ?? "Upload failed");
+    addAudio(body.asset);
+    update(id, { assetId: body.asset.id });
+  }
+
+  return (
+    <Shell id={id} type="audio-asset">
+      <select value={String(data.assetId ?? "")} onChange={(e) => update(id, { assetId: e.target.value })} className={field}>
+        <option value="">Pick a track from the library</option>
+        {audios.map((a, i) => (
+          <option key={a.id} value={a.id}>
+            Track {audios.length - i}
+            {a.durationS ? ` · ${minutes(a.durationS)}` : ""}
+          </option>
+        ))}
+      </select>
+      {chosen && <audio src={chosen.url} controls className="nodrag w-full" />}
+      <input ref={fileRef} type="file" accept="audio/mpeg,audio/wav,audio/x-wav,.mp3,.wav" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+      <button onClick={() => fileRef.current?.click()} disabled={uploading} className="nodrag text-[10px] text-white/60 underline hover:text-white disabled:opacity-50">
+        {uploading ? "Uploading…" : "Upload an MP3 or WAV"}
+      </button>
+      {error && <p className="text-[10px] text-red-400">{error}</p>}
+    </Shell>
+  );
+}
+
+export function VideoAssetNode({ id, data }: P) {
+  const { videos, update } = useCanvas();
+  const [picking, setPicking] = useState(!data.assetId);
+  const chosen = videos.find((a) => a.id === data.assetId);
+  return (
+    <Shell id={id} type="video-asset">
+      {chosen && !picking ? (
+        <div className="space-y-1">
+          <video src={`${chosen.url}#t=0.1`} controls muted playsInline className="nodrag max-h-48 w-full rounded bg-black" />
+          <button onClick={() => setPicking(true)} className="nodrag text-[10px] text-white/60 underline hover:text-white">
+            Change video
+          </button>
+        </div>
+      ) : (
+        <div className="nodrag nowheel grid max-h-48 grid-cols-3 gap-1 overflow-y-auto">
+          {videos.map((a) => (
+            <button key={a.id} onClick={() => (update(id, { assetId: a.id }), setPicking(false))} className="relative aspect-video overflow-hidden rounded bg-black hover:ring-2 hover:ring-white" title={minutes(a.durationS)}>
+              <video src={`${a.url}#t=0.1`} muted playsInline preload="metadata" className="pointer-events-none h-full w-full object-cover" />
+              {a.durationS ? <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 text-[9px]">{minutes(a.durationS)}</span> : null}
+            </button>
+          ))}
+          {videos.length === 0 && <p className="col-span-3 text-[10px] text-white/40">No videos in the library yet.</p>}
+        </div>
+      )}
+    </Shell>
+  );
+}
+
+type Stroke = { r: number; points: { x: number; y: number }[] };
+
+/** The image an Inpaint node changes: from an Image (library) node, or the result of the node that made it. */
+function useConnectedImage(id: string): { assetId: string; url: string } | null {
+  const { images, results } = useCanvas();
+  const edge = useEdges().find((e) => e.target === id && e.targetHandle === "image");
+  const src = useNodes().find((n) => n.id === edge?.source);
+  if (!edge || !src) return null;
+  if (src.type === "image-asset") {
+    const a = images.find((x) => x.id === src.data.assetId);
+    return a ? { assetId: a.id, url: a.url } : null;
+  }
+  const g = results[src.id];
+  const a = g?.status === "succeeded" ? g.assets.filter((x) => x.type === "image")[outputIndex(edge.sourceHandle)] : undefined;
+  return a ? { assetId: a.id, url: a.url } : null;
+}
+
+/** Paint the area to change over the image; saved as a black-and-white mask the size of the image. */
+function MaskPainter({ image, onSaved }: { image: { assetId: string; url: string }; onSaved: (maskAssetId: string) => void }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const [strokes, setStrokes] = useState<Stroke[]>([]);
+  const [brush, setBrush] = useState(0.06);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const drawing = useRef<Stroke | null>(null);
+
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c || !size) return;
+    const ctx = c.getContext("2d")!;
+    ctx.clearRect(0, 0, size.w, size.h);
+    paintStrokes(ctx, drawing.current ? [...strokes, drawing.current] : strokes, "rgba(239,68,68,0.55)");
+  });
+
+  function at(e: React.PointerEvent<HTMLCanvasElement>) {
+    const r = e.currentTarget.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * (size?.w ?? 1), y: ((e.clientY - r.top) / r.height) * (size?.h ?? 1) };
+  }
+  function redraw() {
+    const c = canvasRef.current;
+    if (!c || !size) return;
+    const ctx = c.getContext("2d")!;
+    ctx.clearRect(0, 0, size.w, size.h);
+    paintStrokes(ctx, drawing.current ? [...strokes, drawing.current] : strokes, "rgba(239,68,68,0.55)");
+  }
+
+  async function save() {
+    if (!size || !strokes.length) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const c = document.createElement("canvas");
+      c.width = size.w;
+      c.height = size.h;
+      const ctx = c.getContext("2d")!;
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, size.w, size.h);
+      paintStrokes(ctx, strokes, "#fff");
+      const blob = await new Promise<Blob | null>((res) => c.toBlob(res, "image/png"));
+      if (!blob) throw new Error("The painted area couldn't be saved");
+      const body = new FormData();
+      body.append("file", new File([blob], "mask.png", { type: "image/png" }));
+      const res = await fetch("/api/uploads?kind=mask", { method: "POST", body });
+      const data = (await res.json().catch(() => ({}))) as { asset?: { id: string }; error?: string };
+      if (!res.ok || !data.asset) throw new Error(data.error ?? "The painted area couldn't be saved");
+      onSaved(data.asset.id);
+      setStrokes([]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-1">
+      <div className="relative">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={image.url} alt="" onLoad={(e) => setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} className="w-full rounded bg-black" />
+        {size && (
+          <canvas
+            ref={canvasRef}
+            width={size.w}
+            height={size.h}
+            className="nodrag nowheel absolute inset-0 h-full w-full cursor-crosshair touch-none"
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              drawing.current = { r: brush * size.w, points: [at(e)] };
+              redraw();
+            }}
+            onPointerMove={(e) => {
+              if (!drawing.current) return;
+              drawing.current.points.push(at(e));
+              redraw();
+            }}
+            onPointerUp={() => {
+              const s = drawing.current;
+              drawing.current = null;
+              if (s) setStrokes((prev) => [...prev, s]);
+            }}
+          />
+        )}
+      </div>
+      <div className="flex items-center gap-2 text-[10px] text-white/50">
+        <span className="shrink-0">Brush</span>
+        <input type="range" min={0.01} max={0.2} step={0.01} value={brush} onChange={(e) => setBrush(Number(e.target.value))} className="nodrag min-w-0 flex-1" />
+        <button onClick={() => setStrokes((xs) => xs.slice(0, -1))} disabled={!strokes.length} className="nodrag underline hover:text-white disabled:opacity-40">
+          Undo
+        </button>
+        <button onClick={() => setStrokes([])} disabled={!strokes.length} className="nodrag underline hover:text-white disabled:opacity-40">
+          Clear
+        </button>
+      </div>
+      <button
+        onClick={() => void save()}
+        disabled={!strokes.length || saving}
+        className="nodrag w-full rounded-md border border-white/15 px-2 py-1 text-[10px] text-white/80 hover:bg-white/10 disabled:opacity-40"
+      >
+        {saving ? "Saving…" : "Save painted area"}
+      </button>
+      {error && <p className="text-[10px] text-red-400">{error}</p>}
+    </div>
+  );
+}
+
+function paintStrokes(ctx: CanvasRenderingContext2D, strokes: Stroke[], color: string) {
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const s of strokes) {
+    ctx.lineWidth = s.r;
+    if (s.points.length === 1) {
+      ctx.beginPath();
+      ctx.arc(s.points[0].x, s.points[0].y, s.r / 2, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
+    ctx.beginPath();
+    s.points.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.stroke();
+  }
+}
+
+export function InpaintNode({ id, data }: P) {
+  const { models, update } = useCanvas();
+  const image = useConnectedImage(id);
+  const saved = Boolean(data.maskAssetId && image && data.maskFor === image.assetId);
+  return (
+    <Shell id={id} type="inpaint">
+      {models.inpaint.length ? (
+        <ModelSelect value={String(data.modelId ?? "")} models={models.inpaint} onChange={(mid) => update(id, { modelId: mid })} />
+      ) : (
+        <p className="rounded-md border border-amber-400/40 px-2 py-1 text-[10px] text-amber-200">
+          Inpainting needs a fal or Replicate key.{" "}
+          <Link href="/keys" className="nodrag underline">
+            Add one on the Keys page
+          </Link>
+        </p>
+      )}
+      <textarea value={String(data.prompt ?? "")} onChange={(e) => update(id, { prompt: e.target.value })} rows={2} placeholder="What to put in the painted area (connected text is added)" className={area} />
+      {image ? (
+        <MaskPainter key={image.assetId} image={image} onSaved={(maskAssetId) => update(id, { maskAssetId, maskFor: image.assetId })} />
+      ) : (
+        <p className="text-[10px] text-white/40">Connect an image. If it comes from a model node, run that node first, then paint the area to change here.</p>
+      )}
+      <p className={`text-[10px] ${saved ? "text-emerald-400" : "text-white/40"}`}>
+        {saved ? "A painted area is saved for this image. Paint and save again to replace it." : data.maskAssetId ? "The image changed: paint the area again." : "Paint over what should change, then save."}
+      </p>
+    </Shell>
+  );
+}
+
+export function JoinNode({ id, data }: P) {
+  const { update } = useCanvas();
+  const pick = (k: string, values: string[]) => (
+    <SettingRow id={id} type="join" k={k}>
+      <select value={String(data[k] ?? "")} onChange={(e) => update(id, { [k]: e.target.value })} className={field}>
+        {values.map((v) => (
+          <option key={v}>{v}</option>
+        ))}
+      </select>
+    </SettingRow>
+  );
+  return (
+    <Shell id={id} type="join">
+      {pick("ratio", ["16:9", "9:16", "1:1"])}
+      {pick("resolution", ["720p", "1080p"])}
+      <label className="nodrag flex items-center gap-2 text-[10px] text-white/70">
+        <input type="checkbox" checked={data.clipSound !== false} onChange={(e) => update(id, { clipSound: e.target.checked })} />
+        Keep the clips&apos; own sound
+      </label>
+      <div className="flex items-center gap-2 text-[10px] text-white/50">
+        <span className="w-14 shrink-0">Soundtrack</span>
+        <input
+          type="range"
+          min={0}
+          max={2}
+          step={0.05}
+          value={Number(data.audioVolume ?? 1)}
+          onChange={(e) => update(id, { audioVolume: Number(e.target.value) })}
+          className="nodrag min-w-0 flex-1"
+        />
+        <span className="w-8 text-right">{Math.round(Number(data.audioVolume ?? 1) * 100)}%</span>
+      </div>
+      <p className="text-[10px] text-white/40">Clips play in order from top to bottom on the board, each up to a minute. The soundtrack starts with the first clip. Made on this server, free.</p>
+    </Shell>
+  );
+}
+
 export const NODE_TYPES = {
   text: TextNode,
   "image-asset": ImageAssetNode,
@@ -952,4 +1239,8 @@ export const NODE_TYPES = {
   read: ReadNode,
   voice: VoiceNode,
   music: MusicNode,
+  "audio-asset": AudioAssetNode,
+  "video-asset": VideoAssetNode,
+  inpaint: InpaintNode,
+  join: JoinNode,
 };

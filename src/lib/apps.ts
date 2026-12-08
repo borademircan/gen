@@ -45,7 +45,7 @@ const inputDef = z.discriminatedUnion("type", [
   z.object({ id, type: z.literal("character"), label: z.string(), help: z.string().optional() }),
 ]);
 
-const NODE_TYPES = ["text", "image-asset", "character", "lora", "field", "image", "video", "talk", "read", "voice", "music"] as const;
+const NODE_TYPES = ["text", "image-asset", "character", "lora", "field", "image", "video", "talk", "read", "voice", "music", "audio-asset", "video-asset", "inpaint", "join"] as const;
 const graphNode = z.object({
   id: z.string().min(1).max(64),
   type: z.enum(NODE_TYPES),

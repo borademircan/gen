@@ -3,9 +3,9 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { getCanvas, resultViews } from "@/lib/canvases";
 import { listCharacters } from "@/lib/characters";
-import { listModels } from "@/lib/generations";
+import { inpaintModels, listModels } from "@/lib/generations";
 import { secret } from "@/lib/secrets";
-import { listRecentImages } from "@/lib/uploads";
+import { listRecentImages, listRecentMedia } from "@/lib/uploads";
 import type { ModelOption } from "../../create-image";
 import { CanvasEditor } from "./editor";
 import type { NodeData } from "./types";
@@ -14,7 +14,7 @@ export default async function CanvasPage({ params }: PageProps<"/canvas/[id]">) 
   const user = await requireUser();
   const canvas = await getCanvas(user, (await params).id);
   if (!canvas) notFound();
-  const [image, video, lipsync, tts, chars, images, results] = await Promise.all([
+  const [image, video, lipsync, tts, chars, images, results, inpaint, audios, videos] = await Promise.all([
     listModels("image"),
     listModels("video"),
     listModels("lipsync"),
@@ -22,6 +22,9 @@ export default async function CanvasPage({ params }: PageProps<"/canvas/[id]">) 
     listCharacters(),
     listRecentImages(60),
     resultViews(canvas.results),
+    inpaintModels(),
+    listRecentMedia("audio"),
+    listRecentMedia("video"),
   ]);
   const opt = (m: Awaited<ReturnType<typeof listModels>>[number]): ModelOption => ({
     id: m.id,
@@ -37,9 +40,11 @@ export default async function CanvasPage({ params }: PageProps<"/canvas/[id]">) 
       name={canvas.name}
       graph={canvas.graph as { nodes: Node<NodeData>[]; edges: Edge[]; viewport?: { x: number; y: number; zoom: number } }}
       results={results}
-      models={{ image: image.map(opt), video: video.map(opt), lipsync: lipsync.map(opt), tts: tts.map(opt), suno: Boolean(secret("SUNO_API_KEY")) }}
+      models={{ image: image.map(opt), video: video.map(opt), lipsync: lipsync.map(opt), tts: tts.map(opt), suno: Boolean(secret("SUNO_API_KEY")), inpaint: inpaint.map(opt) }}
       characters={chars.map((c) => ({ id: c.id, name: c.name, coverUrl: c.cover?.url ?? null }))}
       images={images}
+      audios={audios}
+      videos={videos}
     />
   );
 }

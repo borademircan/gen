@@ -738,8 +738,12 @@ function talkCostMicros(model: Model, seconds: number) {
 export async function createTalkGeneration(
   user: User,
   raw: unknown,
-  /** faceFrom: a job whose output becomes the face (canvas nodes); then imageAssetId is left out. */
-  opts: { parentId?: string; enqueue?: boolean; meta?: Meta; faceFrom?: PendingOutput } = {},
+  /**
+   * faceFrom: a job whose output becomes the face (canvas nodes); then imageAssetId is left out.
+   * audioFrom: a job whose output is the voice track (a canvas Voice or Music node), with how long it's
+   * expected to run, for the price; the clip speaks that track instead of a script.
+   */
+  opts: { parentId?: string; enqueue?: boolean; meta?: Meta; faceFrom?: PendingOutput; audioFrom?: PendingOutput & { seconds: number } } = {},
 ) {
   const parsed = talkInput.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
@@ -770,6 +774,31 @@ export async function createTalkGeneration(
     const [a] = await db().select().from(schema.avatars).where(eq(schema.avatars.id, p.avatarId));
     if (!a) throw new InputError("Avatar not found");
     avatar = { avatarId: a.id, avatarName: a.name };
+  }
+
+  // Voice from a track another job is making (canvas).
+  if (opts.audioFrom) {
+    if (p.audioAssetId) throw new InputError("Use either a voice track or a connected one, not both");
+    const seconds = Math.ceil(opts.audioFrom.seconds);
+    if (seconds > maxSeconds) throw new InputError(`Clips can be at most ${maxSeconds} seconds; the connected track runs about ${seconds}`);
+    const gen = await reserveAndCreateGeneration({
+      userId: user.id,
+      model: talkModel,
+      kind: "lipsync",
+      inputs: { imageAssetId: faceId, audioAssetId: null, audioGenerationId: opts.audioFrom.sourceGenerationId, script: p.script ?? null, ...avatar, ...opts.meta },
+      estCostMicros: talkCostMicros(talkModel, seconds * TALK_ESTIMATE_MARGIN),
+      parentId: opts.parentId,
+    });
+    await addWaits(gen.id, [
+      ...faceWait,
+      {
+        slot: "audioAssetId",
+        sourceGenerationId: opts.audioFrom.sourceGenerationId,
+        outputIndex: opts.audioFrom.outputIndex,
+        failMessage: opts.audioFrom.failMessage ?? "The voice track failed, so the clip wasn't made",
+      },
+    ]);
+    return gen;
   }
 
   // Voice from an uploaded track.

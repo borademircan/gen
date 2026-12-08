@@ -12,6 +12,8 @@ export type CanvasModels = {
   tts: ModelOption[];
   /** Whether a Suno key is set (the Music node needs one). */
   suno: boolean;
+  /** Models that redraw a painted area (the Inpaint node). */
+  inpaint: ModelOption[];
 };
 
 /** Song lengths the Music node offers in custom mode (seconds). */
@@ -31,6 +33,10 @@ export const NODE_LABELS: Record<NodeType, string> = {
   read: "Read image",
   voice: "Voice",
   music: "Music",
+  "audio-asset": "Audio (library)",
+  "video-asset": "Video (library)",
+  inpaint: "Inpaint",
+  join: "Join clips",
 };
 
 export function durationOptions(m: ModelOption): number[] {
@@ -103,6 +109,13 @@ export function defaultData(type: NodeType, models: CanvasModels): NodeData {
     }
     case "music":
       return { mode: "simple", brief: "", lyrics: "", title: "", instrumental: false, vocalGender: null, lengthS: 120 };
+    case "audio-asset":
+    case "video-asset":
+      return { assetId: "" };
+    case "inpaint":
+      return { modelId: models.inpaint[0]?.id ?? "", prompt: "", maskAssetId: null, maskFor: null };
+    case "join":
+      return { ratio: "16:9", resolution: "720p", clipSound: true, audioVolume: 1 };
   }
 }
 
@@ -127,6 +140,10 @@ export function settingChoices(type: string | undefined, data: NodeData, key: st
     if (key === "resolution") return opts(c.resolutions ?? []);
     if (key === "ratio") return opts(c.ratios ?? []);
     if (key === "generateAudio") return c.supportsAudio ? [{ value: "false", label: "No sound" }, { value: "true", label: "Sound" }] : [];
+  }
+  if (type === "join") {
+    if (key === "ratio") return opts(["16:9", "9:16", "1:1"]);
+    if (key === "resolution") return opts(["720p", "1080p"]);
   }
   if (type === "music") {
     if (key === "instrumental") return [{ value: "false", label: "With vocals" }, { value: "true", label: "Instrumental" }];
