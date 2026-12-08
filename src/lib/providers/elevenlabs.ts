@@ -28,6 +28,21 @@ async function errorText(res: Response): Promise<string> {
   return text.slice(0, 300) || res.statusText;
 }
 
+const unit = (n: number) => Math.min(1, Math.max(0, n));
+
+/** voice_settings for the request: speed always, the others only when the Voice page set them. */
+function voiceSettings(model: Model, t: TtsInputs) {
+  // ElevenLabs accepts speeds from 0.7 to 1.2.
+  const s: Record<string, number> = { speed: Math.min(1.2, Math.max(0.7, t.speed ?? 1)) };
+  if (typeof t.stability === "number") {
+    // Eleven v3 only takes three stability settings (creative, natural, robust).
+    s.stability = model.endpoint === "eleven_v3" ? Math.round(unit(t.stability) * 2) / 2 : unit(t.stability);
+  }
+  if (typeof t.similarity === "number") s.similarity_boost = unit(t.similarity);
+  if (typeof t.style === "number") s.style = unit(t.style);
+  return s;
+}
+
 export const elevenlabsProvider: ModelProvider = {
   name: "elevenlabs",
 
@@ -52,8 +67,7 @@ export const elevenlabsProvider: ModelProvider = {
       body: JSON.stringify({
         text: t.text,
         model_id: model.endpoint,
-        // ElevenLabs accepts speeds from 0.7 to 1.2.
-        voice_settings: { speed: Math.min(1.2, Math.max(0.7, t.speed ?? 1)) },
+        voice_settings: voiceSettings(model, t),
       }),
     });
     if (!res.ok) throw new Error(`ElevenLabs HTTP ${res.status}: ${await errorText(res)}`);

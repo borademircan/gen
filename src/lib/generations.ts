@@ -812,14 +812,26 @@ const speechInput = z.object({
   voiceModelId: z.string().min(1, "Pick a voice"),
   voice: z.string().min(1, "Pick a voice").max(200),
   speed: z.number().min(0.5).max(2).default(1),
+  // Voice page: ElevenLabs voice_settings (ignored for other models).
+  stability: z.number().min(0).max(1).nullish(),
+  similarity: z.number().min(0).max(1).nullish(),
+  style: z.number().min(0).max(1).nullish(),
 });
 
-/** Speech from a script, saved to the library as an audio track (Studio's voice-overs). */
+/** Speech from a script, saved to the library as an audio track (Studio's voice-overs, the Voice page). */
 export async function createSpeechGeneration(user: User, raw: unknown, opts: { meta?: Record<string, unknown> } = {}): Promise<Generation> {
   const p = speechInput.safeParse(raw);
   if (!p.success) throw new InputError(p.error.issues[0]?.message ?? "Invalid input");
   const { text, voiceModelId, voice, speed } = p.data;
   const model = await loadModel(voiceModelId, "tts");
+  // Only ElevenLabs called directly sends voice_settings, so only its jobs record them.
+  const settings: Record<string, number> = {};
+  if (model.provider === "elevenlabs") {
+    for (const k of ["stability", "similarity", "style"] as const) {
+      const v = p.data[k];
+      if (typeof v === "number") settings[k] = v;
+    }
+  }
   const voices = model.capabilities.voices ?? [];
   if (voices.length && !voices.some((v) => v.id === voice)) throw new InputError("That voice isn't offered by this model");
   const max = model.capabilities.maxChars ?? 3000;
@@ -828,7 +840,7 @@ export async function createSpeechGeneration(user: User, raw: unknown, opts: { m
     userId: user.id,
     model,
     kind: "tts",
-    inputs: { text, voice, speed, ...opts.meta },
+    inputs: { text, voice, speed, ...settings, ...opts.meta },
     estCostMicros: ttsCostMicros(model, text),
   });
   await enqueueOrRelease(gen);
@@ -1030,6 +1042,8 @@ export type LibraryFilters = {
   studioProjectId?: string;
   /** This person's private library. Without it, private items are left out (unless asked for by id). */
   privateTo?: string;
+  /** Voice page: speech only, without the voice pickers' samples or music made by hidden models (Studio's music lane). */
+  speechOnly?: boolean;
   limit?: number;
 };
 
@@ -1054,6 +1068,10 @@ export async function listGenerations(f: LibraryFilters = {}): Promise<Generatio
   if (f.editOf) where.push(sql`${generations.inputs}->>'editOf' = ${f.editOf}`);
   if (f.revisionOf) where.push(sql`${generations.inputs}->>'revisionOf' = ${f.revisionOf}`);
   if (f.studioProjectId) where.push(sql`${generations.inputs}->>'studioProjectId' = ${f.studioProjectId}`);
+  if (f.speechOnly) {
+    where.push(sql`coalesce(${generations.inputs}->>'preview', 'false') <> 'true'`);
+    where.push(sql`coalesce(${models.capabilities}->>'hidden', 'false') <> 'true'`);
+  }
   if (f.privateTo) where.push(eq(generations.privateTo, f.privateTo));
   else if (!f.ids) where.push(isNull(generations.privateTo));
   if (f.folderId) {

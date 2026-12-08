@@ -2,9 +2,10 @@
 
 import { useRef, useState } from "react";
 import type { GenerationView } from "@/lib/generations";
+import { IconButton } from "./studio/studio-icons";
 
 /** Plays a short sample of a voice. The sample is made once per voice and reused. */
-export function VoicePreview({ voiceModelId, voice }: { voiceModelId: string; voice: string }) {
+export function VoicePreview({ voiceModelId, voice, compact = false }: { voiceModelId: string; voice: string; /** An icon button (lists of voices). */ compact?: boolean }) {
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -47,6 +48,23 @@ export function VoicePreview({ voiceModelId, voice }: { voiceModelId: string; vo
       }
     });
     es.addEventListener("error", () => es.close());
+  }
+
+  if (compact) {
+    return (
+      <IconButton
+        icon={state === "error" ? "refresh" : "play"}
+        label={state === "loading" ? "Loading sample…" : state === "error" ? (error ?? "The preview failed") : "Play a sample"}
+        tip="end"
+        variant="ghost"
+        onClick={(e) => {
+          e.stopPropagation();
+          void preview();
+        }}
+        disabled={state === "loading" || !voice}
+        className={state === "loading" ? "animate-pulse" : state === "error" ? "text-red-300" : ""}
+      />
+    );
   }
 
   return (

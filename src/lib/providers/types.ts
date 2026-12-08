@@ -35,6 +35,10 @@ export type TtsInputs = {
   text: string;
   voice: string;
   speed?: number;
+  /** ElevenLabs direct only (voice_settings), each 0 to 1. */
+  stability?: number;
+  similarity?: number;
+  style?: number;
   /** A short sample for the voice picker. */
   preview?: boolean;
 };
