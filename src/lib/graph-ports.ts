@@ -1,8 +1,8 @@
 // The canvas's port rules, shared by the server (graph.ts checks every board) and the editor
 // (which only lets you draw connections that would pass). No server imports: safe in the browser.
 
-export type PortType = "text" | "image" | "video" | "character" | "lora" | "setting";
-export type NodeType = "text" | "image-asset" | "character" | "lora" | "field" | "image" | "video" | "talk" | "read";
+export type PortType = "text" | "image" | "video" | "audio" | "character" | "lora" | "setting";
+export type NodeType = "text" | "image-asset" | "character" | "lora" | "field" | "image" | "video" | "talk" | "read" | "voice" | "music";
 
 /** What each node type puts out. */
 export const OUTPUT: Record<NodeType, PortType> = {
@@ -15,6 +15,8 @@ export const OUTPUT: Record<NodeType, PortType> = {
   video: "video",
   talk: "video",
   read: "text",
+  voice: "audio",
+  music: "audio",
 };
 
 /** What each node type takes in: port → type, how many connections it accepts, and a label. */
@@ -42,6 +44,13 @@ export const INPUTS: Record<NodeType, Record<string, { type: PortType; max: numb
   read: {
     image: { type: "image", max: 1, label: "Image" },
     prompt: { type: "text", max: 8, label: "Prompt" },
+  },
+  voice: {
+    script: { type: "text", max: 8, label: "Script" },
+  },
+  music: {
+    brief: { type: "text", max: 8, label: "Description or style" },
+    lyrics: { type: "text", max: 8, label: "Lyrics" },
   },
 };
 
@@ -75,6 +84,11 @@ export const SETTINGS: Partial<Record<NodeType, Record<string, { label: string; 
     generateAudio: { label: "Sound", kind: "boolean" },
   },
   talk: { voice: { label: "Voice", kind: "text" } },
+  voice: { voice: { label: "Voice", kind: "text" } },
+  music: {
+    instrumental: { label: "Instrumental", kind: "boolean" },
+    lengthS: { label: "Length", kind: "number" },
+  },
   lora: { scale: { label: "Strength", kind: "number" } },
 };
 

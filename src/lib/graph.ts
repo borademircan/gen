@@ -7,12 +7,14 @@ import { quoteDryRun, type QuotePart } from "@/lib/budget";
 import {
   createImageGeneration,
   createReadGeneration,
+  createSpeechGeneration,
   createTalkGeneration,
   createVideoGeneration,
   InputError,
   type PendingOutput,
 } from "@/lib/generations";
 import { applyFields, FIELD_TYPES, fieldPutsOutText, fieldText, INPUTS, outputIndex, outputOf, SETTINGS, settingOf, type FieldType } from "@/lib/graph-ports";
+import { createSong } from "@/lib/music";
 import type { ExtraLora } from "@/lib/providers/types";
 import { enqueueReady } from "@/lib/waits";
 
@@ -94,6 +96,27 @@ const NODE_DEFS = z.discriminatedUnion("type", [
   }),
   /** Read image: Claude reads the connected image and writes what the prompt asks for. */
   z.object({ id: nodeId, type: z.literal("read"), data: z.object({ prompt: z.string().max(2000).default("") }) }),
+  /** Voice: speech from a script (the Voice page's text to speech). */
+  z.object({
+    id: nodeId,
+    type: z.literal("voice"),
+    data: z.object({ voiceModelId: z.string(), voice: z.string(), script: z.string().max(5000).default(""), speed: z.number().min(0.5).max(2).default(1) }),
+  }),
+  /** Music: a Suno song or instrumental (the Music page), two takes. */
+  z.object({
+    id: nodeId,
+    type: z.literal("music"),
+    data: z.object({
+      /** simple: Suno writes the song from a description; custom: a style, your lyrics and a title. */
+      mode: z.enum(["simple", "custom"]).default("simple"),
+      brief: z.string().max(1000).default(""),
+      lyrics: z.string().max(5000).default(""),
+      title: z.string().max(80).default(""),
+      instrumental: z.boolean().default(false),
+      vocalGender: z.enum(["m", "f"]).nullish(),
+      lengthS: z.number().int().default(120),
+    }),
+  }),
 ]);
 const edgeDef = z.object({
   source: nodeId,
@@ -142,7 +165,7 @@ export function validateGraph(raw: unknown): { graph: Graph; order: GraphNode[] 
     if (!port) throw new InputError(`A ${to.type} node has no "${e.targetHandle}" input`);
     const out = outputOf(from.type, from.data);
     if (out !== port.type) {
-      throw new InputError(`Can't connect a ${out} to the "${e.targetHandle}" input (it takes a ${port.type})`);
+      throw new InputError(`Can't connect ${/^[aei]/.test(out) ? "an" : "a"} ${out} to the "${e.targetHandle}" input (it takes ${/^[aei]/.test(port.type) ? "an" : "a"} ${port.type})`);
     }
     if (outputIndex(e.sourceHandle) > 0 && (from.type !== "image" || outputIndex(e.sourceHandle) >= from.data.numImages)) {
       throw new InputError(`Node "${from.id}" has no output ${e.sourceHandle}`);
@@ -298,7 +321,7 @@ export async function runGraph(
 
       const meta = { ...opts.meta, graphRunId: runId, graphNodeId: node.id, graphHash: hash };
       // A Form field adds "Label: value" to a prompt; a spoken script gets only the value, so the label isn't read aloud.
-      const texts = (port: string) => inputs[port]?.map(({ value }) => (value.kind !== "text" ? "" : port === "script" ? value.text : fieldText({ label: value.label, value: value.text }))) ?? [];
+      const texts = (port: string) => inputs[port]?.map(({ value }) => (value.kind !== "text" ? "" : port === "script" || port === "lyrics" ? value.text : fieldText({ label: value.label, value: value.text }))) ?? [];
       // Text a Read image node is still to write: the job waits for it, then adds it to the prompt.
       const pendingTexts = (port: string): PendingOutput[] =>
         (inputs[port] ?? [])
@@ -368,6 +391,35 @@ export async function runGraph(
             },
             { enqueue: false, meta, imageFrom: imageFrom ?? undefined, pendingPrompt: pendingTexts("prompt") },
           );
+          generationId = gen.id;
+        } else if (node.type === "voice" || node.type === "music") {
+          const ports = node.type === "voice" ? ["script"] : ["brief", "lyrics"];
+          if (ports.some((p) => pendingTexts(p).length)) {
+            // Speech is priced by its script's length, and a song's words go to Suno when it starts, so the text has to be known now.
+            throw new InputError(`A ${node.type === "voice" ? "voice's script" : "song's text"} can't come from a Read image node that hasn't run yet. Run that node first, then this one.`);
+          }
+          const gen =
+            node.type === "voice"
+              ? await createSpeechGeneration(
+                  user,
+                  { text: joinText(node.data.script, ...texts("script")), voiceModelId: node.data.voiceModelId, voice: node.data.voice, speed: node.data.speed },
+                  { enqueue: false, meta },
+                )
+              : await createSong(
+                  user,
+                  node.data.mode === "simple"
+                    ? { mode: "simple", description: joinText(node.data.brief, ...texts("brief")), instrumental: node.data.instrumental }
+                    : {
+                        mode: "custom",
+                        style: joinText(node.data.brief, ...texts("brief")),
+                        lyrics: joinText(node.data.lyrics, ...texts("lyrics")) || undefined,
+                        title: node.data.title || undefined,
+                        instrumental: node.data.instrumental,
+                        vocalGender: node.data.vocalGender ?? null,
+                        lengthS: node.data.lengthS,
+                      },
+                  { enqueue: false, meta },
+                );
           generationId = gen.id;
         } else {
           if (pendingTexts("script").length) {

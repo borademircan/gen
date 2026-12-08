@@ -7,12 +7,14 @@ import { formatUsd, MICROS } from "@/lib/pricing";
 import type { ModelOption } from "../create-image";
 import { GenerationCard } from "../generation-card";
 import { postGeneration, useGenerationStreams } from "../use-generation-streams";
+import { AvatarImagePicker } from "../avatars/avatar-images";
 import { VoicePreview } from "../voice-preview";
 
 const field = "rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white";
 const MARGIN = 1.15; // same headroom the server reserves
 
-export type AvatarOption = { id: string; name: string; portrait: AssetView; voiceModelId: string; voice: string; voiceLabel: string };
+/** images: the avatar's faces in order; the first (the portrait) is the default. */
+export type AvatarOption = { id: string; name: string; portrait: AssetView; images: AssetView[]; voiceModelId: string; voice: string; voiceLabel: string };
 
 export function TalkForm({
   voiceModels,
@@ -164,6 +166,8 @@ export function TalkForm({
             <p className="text-xs text-white/40">Works best with a clear, front-facing photo of one person.</p>
           </div>
         )}
+
+        {avatar && <AvatarImagePicker images={avatar.images} value={face?.id} onChange={setFace} name={avatar.name} />}
 
         {avatar ? (
           <div className="space-y-2">

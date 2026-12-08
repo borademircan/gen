@@ -31,7 +31,7 @@ const songInput = z.discriminatedUnion("mode", [
 ]);
 
 /** Starts a Suno song from the Music page. */
-export async function createSong(user: User, raw: unknown): Promise<Generation> {
+export async function createSong(user: User, raw: unknown, opts: { enqueue?: boolean; meta?: Record<string, unknown> } = {}): Promise<Generation> {
   const parsed = songInput.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
   const s = parsed.data;
@@ -57,9 +57,9 @@ export async function createSong(user: User, raw: unknown): Promise<Generation> 
     userId: user.id,
     model,
     kind: "tts",
-    inputs: { prompt: (s.mode === "custom" && s.title) || (s.mode === "simple" ? s.description : s.style), music, musicPage: true },
+    inputs: { prompt: (s.mode === "custom" && s.title) || (s.mode === "simple" ? s.description : s.style), music, musicPage: true, ...opts.meta },
     estCostMicros: SUNO_EST_MICROS,
   });
-  await enqueueOrRelease(generation);
+  if (opts.enqueue !== false) await enqueueOrRelease(generation);
   return generation;
 }

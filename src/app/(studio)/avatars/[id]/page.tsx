@@ -6,6 +6,7 @@ import { listGenerations, listModels } from "@/lib/generations";
 import { listRecentImages } from "@/lib/uploads";
 import type { ModelOption } from "../../create-image";
 import { TalkForm } from "../../talk/talk-form";
+import { thumb } from "../thumb";
 import { DeleteAvatar } from "./delete-avatar";
 import { EditAvatar } from "./edit-avatar";
 
@@ -36,7 +37,7 @@ export default async function AvatarPage({ params }: PageProps<"/avatars/[id]">)
       </Link>
       <div className="flex flex-wrap items-start gap-4">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={a.portrait.url} alt={a.name} className="h-24 w-24 rounded-xl object-cover" />
+        <img src={thumb(a.portrait)} alt={a.name} className="h-24 w-24 rounded-xl object-cover" />
         <div className="min-w-0 flex-1 space-y-1">
           <h2 className="text-xl font-semibold">{a.name}</h2>
           {a.bio && <p className="text-sm text-white/70">{a.bio}</p>}
@@ -60,7 +61,7 @@ export default async function AvatarPage({ params }: PageProps<"/avatars/[id]">)
         talkModels={talkModels.map(option)}
         faces={[]}
         initial={clips}
-        avatar={{ id: a.id, name: a.name, portrait: a.portrait, voiceModelId: a.voiceModelId, voice: a.voice, voiceLabel: a.voiceLabel }}
+        avatar={{ id: a.id, name: a.name, portrait: a.portrait, images: a.images, voiceModelId: a.voiceModelId, voice: a.voice, voiceLabel: a.voiceLabel }}
       />
     </div>
   );

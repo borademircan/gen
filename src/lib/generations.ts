@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { estimateSpeechSeconds } from "@/lib/audio";
 import { z } from "zod";
 import { db, schema } from "@/db";
@@ -847,7 +847,7 @@ const speechInput = z.object({
 });
 
 /** Speech from a script, saved to the library as an audio track (Studio's voice-overs, the Voice page). */
-export async function createSpeechGeneration(user: User, raw: unknown, opts: { meta?: Record<string, unknown> } = {}): Promise<Generation> {
+export async function createSpeechGeneration(user: User, raw: unknown, opts: { enqueue?: boolean; meta?: Record<string, unknown> } = {}): Promise<Generation> {
   const p = speechInput.safeParse(raw);
   if (!p.success) throw new InputError(p.error.issues[0]?.message ?? "Invalid input");
   const { text, voiceModelId, voice, speed } = p.data;
@@ -871,7 +871,7 @@ export async function createSpeechGeneration(user: User, raw: unknown, opts: { m
     inputs: { text, voice, speed, ...settings, ...opts.meta },
     estCostMicros: ttsCostMicros(model, text),
   });
-  await enqueueOrRelease(gen);
+  if (opts.enqueue !== false) await enqueueOrRelease(gen);
   return gen;
 }
 
@@ -1211,9 +1211,10 @@ export async function deleteGeneration(id: string): Promise<void> {
     const [avatar] = await db()
       .select({ name: schema.avatars.name })
       .from(schema.avatars)
-      .where(inArray(schema.avatars.portraitAssetId, fileIds))
+      .leftJoin(schema.avatarImages, eq(schema.avatarImages.avatarId, schema.avatars.id))
+      .where(or(inArray(schema.avatars.portraitAssetId, fileIds), inArray(schema.avatarImages.assetId, fileIds)))
       .limit(1);
-    if (avatar) throw new InputError(`This is the portrait of the avatar “${avatar.name}”. Change or delete that avatar first.`);
+    if (avatar) throw new InputError(`This is an image of the avatar “${avatar.name}”. Remove it from that avatar first.`);
     const [character] = await db()
       .select({ name: schema.characters.name })
       .from(schema.characterImages)

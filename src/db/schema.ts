@@ -279,6 +279,22 @@ export const avatars = pgTable("avatars", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// An avatar's images, in order. The first is the default face, and it is mirrored in
+// avatars.portrait_asset_id, so code that only knows the portrait keeps working.
+export const avatarImages = pgTable(
+  "avatar_images",
+  {
+    avatarId: uuid("avatar_id")
+      .notNull()
+      .references(() => avatars.id, { onDelete: "cascade" }),
+    assetId: uuid("asset_id")
+      .notNull()
+      .references(() => assets.id, { onDelete: "cascade" }),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.avatarId, t.assetId] })],
+);
+
 // One-click apps (Phase 4). The recipe JSON comes from apps/*.json and is validated by
 // src/lib/apps.ts before it's stored; adding an app needs no code change.
 export const apps = pgTable("apps", {

@@ -61,7 +61,7 @@ export function EditStart({ images }: { images: AssetView[] }) {
               <li key={a.id}>
                 <Link href={`/edit/${a.id}`} aria-label="Edit this image" className="block overflow-hidden rounded-md border border-white/10 hover:border-white/50">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={a.url} alt="" loading="lazy" className="aspect-square w-full object-cover" />
+                  <img src={a.url.startsWith("/media/") ? `${a.url}?w=800` : a.url} alt="" loading="lazy" className="aspect-square w-full object-cover" />
                 </Link>
               </li>
             ))}

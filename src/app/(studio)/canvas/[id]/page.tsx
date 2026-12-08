@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/auth";
 import { getCanvas, resultViews } from "@/lib/canvases";
 import { listCharacters } from "@/lib/characters";
 import { listModels } from "@/lib/generations";
+import { secret } from "@/lib/secrets";
 import { listRecentImages } from "@/lib/uploads";
 import type { ModelOption } from "../../create-image";
 import { CanvasEditor } from "./editor";
@@ -36,7 +37,7 @@ export default async function CanvasPage({ params }: PageProps<"/canvas/[id]">) 
       name={canvas.name}
       graph={canvas.graph as { nodes: Node<NodeData>[]; edges: Edge[]; viewport?: { x: number; y: number; zoom: number } }}
       results={results}
-      models={{ image: image.map(opt), video: video.map(opt), lipsync: lipsync.map(opt), tts: tts.map(opt) }}
+      models={{ image: image.map(opt), video: video.map(opt), lipsync: lipsync.map(opt), tts: tts.map(opt), suno: Boolean(secret("SUNO_API_KEY")) }}
       characters={chars.map((c) => ({ id: c.id, name: c.name, coverUrl: c.cover?.url ?? null }))}
       images={images}
     />

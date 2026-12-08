@@ -5,7 +5,17 @@ import { IMAGE_ASPECT_LABELS, IMAGE_SIZE_LABELS, type ImageSize } from "@/lib/pr
 import { EXTRA_LORA_SCALE_CHOICES, LORA_SCALE_CHOICES } from "@/lib/providers/types";
 import type { ModelOption } from "../../create-image";
 
-export type CanvasModels = { image: ModelOption[]; video: ModelOption[]; lipsync: ModelOption[]; tts: ModelOption[] };
+export type CanvasModels = {
+  image: ModelOption[];
+  video: ModelOption[];
+  lipsync: ModelOption[];
+  tts: ModelOption[];
+  /** Whether a Suno key is set (the Music node needs one). */
+  suno: boolean;
+};
+
+/** Song lengths the Music node offers in custom mode (seconds). */
+export const MUSIC_LENGTHS = [30, 60, 90, 120, 180, 240, 300, 360];
 export type CharacterOpt = { id: string; name: string; coverUrl: string | null };
 export type NodeData = Record<string, unknown>;
 
@@ -19,6 +29,8 @@ export const NODE_LABELS: Record<NodeType, string> = {
   video: "Video model",
   talk: "Talking clip",
   read: "Read image",
+  voice: "Voice",
+  music: "Music",
 };
 
 export function durationOptions(m: ModelOption): number[] {
@@ -85,6 +97,12 @@ export function defaultData(type: NodeType, models: CanvasModels): NodeData {
     }
     case "read":
       return { prompt: "" };
+    case "voice": {
+      const voice = pick(models.tts);
+      return { voiceModelId: voice?.id ?? "", voice: voice?.capabilities.voices?.[0]?.id ?? "", script: "", speed: 1 };
+    }
+    case "music":
+      return { mode: "simple", brief: "", lyrics: "", title: "", instrumental: false, vocalGender: null, lengthS: 120 };
   }
 }
 
@@ -110,7 +128,11 @@ export function settingChoices(type: string | undefined, data: NodeData, key: st
     if (key === "ratio") return opts(c.ratios ?? []);
     if (key === "generateAudio") return c.supportsAudio ? [{ value: "false", label: "No sound" }, { value: "true", label: "Sound" }] : [];
   }
-  if (type === "talk" && key === "voice") {
+  if (type === "music") {
+    if (key === "instrumental") return [{ value: "false", label: "With vocals" }, { value: "true", label: "Instrumental" }];
+    if (key === "lengthS") return opts(MUSIC_LENGTHS, (v) => `${Math.floor(Number(v) / 60)}:${String(Number(v) % 60).padStart(2, "0")}`);
+  }
+  if ((type === "talk" || type === "voice") && key === "voice") {
     const voices = models.tts.find((x) => x.id === data.voiceModelId)?.capabilities.voices ?? [];
     return voices.map((v) => ({ value: v.id, label: v.label }));
   }

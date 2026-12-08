@@ -8,7 +8,7 @@ import type { AssetView, GenerationView } from "@/lib/generations";
 import { formatUsd, IMAGE_ASPECT_LABELS, IMAGE_SIZE_LABELS, type ImageSize } from "@/lib/pricing";
 import type { LoraHit, LoraSource } from "@/lib/loras";
 import { EXTRA_LORA_SCALE_CHOICES, LORA_SCALE_CHOICES } from "@/lib/providers/types";
-import { durationOptions, imageSettings, NODE_LABELS, settingChoices, videoSettings, type CanvasModels, type CharacterOpt, type Choice, type NodeData } from "./types";
+import { durationOptions, imageSettings, MUSIC_LENGTHS, NODE_LABELS, settingChoices, videoSettings, type CanvasModels, type CharacterOpt, type Choice, type NodeData } from "./types";
 
 // ---------- Shared state for every node ----------
 
@@ -34,6 +34,7 @@ export const PORT_COLORS: Record<PortType, string> = {
   text: "#fbbf24",
   image: "#38bdf8",
   video: "#a78bfa",
+  audio: "#2dd4bf",
   character: "#34d399",
   lora: "#f472b6",
   setting: "#fb923c",
@@ -48,7 +49,7 @@ function Shell({ id, type, out = OUTPUT[type], children }: { id: string; type: N
   const { run, busy } = useCanvas();
   const { deleteElements } = useReactFlow();
   const inputs = Object.entries(INPUTS[type]);
-  const generates = type === "image" || type === "video" || type === "talk" || type === "read";
+  const generates = type === "image" || type === "video" || type === "talk" || type === "read" || type === "voice" || type === "music";
   return (
     <div className="w-72 rounded-xl border border-white/15 bg-neutral-900 text-white shadow-xl">
       <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
@@ -121,7 +122,14 @@ function Result({ id }: { id: string }) {
         <img src={a.url} alt="" style={shape} className="max-h-48 w-full rounded bg-black object-contain" />
       )}
       {a?.type === "video" && <video src={`${a.url}#t=0.1`} controls muted playsInline style={shape} className="nodrag max-h-48 w-full rounded bg-black" />}
-      {a?.type === "audio" && <audio src={a.url} controls className="nodrag w-full" />}
+      {g.assets
+        .filter((x) => x.type === "audio")
+        .map((x, i, all) => (
+          <div key={x.id}>
+            {all.length > 1 && <p className="text-[10px] text-white/40">Take {i + 1}</p>}
+            <audio src={x.url} controls className="nodrag w-full" />
+          </div>
+        ))}
       {typeof g.inputs.outputText === "string" && <ReadText text={g.inputs.outputText} />}
       <p className={`text-[10px] ${g.status === "failed" ? "text-red-400" : g.status === "succeeded" ? "text-emerald-400" : "text-amber-300"}`}>
         {g.status === "succeeded" ? "Done" : g.status === "failed" ? "Failed" : `${g.status[0].toUpperCase()}${g.status.slice(1)}…`}
@@ -153,7 +161,7 @@ function ReadText({ text }: { text: string }) {
   );
 }
 
-function ModelSelect({ value, models, onChange }: { value: string; models: CanvasModels[keyof CanvasModels]; onChange: (id: string) => void }) {
+function ModelSelect({ value, models, onChange }: { value: string; models: CanvasModels["image"]; onChange: (id: string) => void }) {
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)} className={field}>
       {!models.some((m) => m.id === value) && <option value={value}>{value ? `${value} (not set up)` : "Pick a model"}</option>}
@@ -825,6 +833,113 @@ export function ReadNode({ id, data }: P) {
   );
 }
 
+export function VoiceNode({ id, data }: P) {
+  const { models, update } = useCanvas();
+  const voiceModel = models.tts.find((x) => x.id === data.voiceModelId);
+  const max = voiceModel?.capabilities.maxChars;
+  const script = String(data.script ?? "");
+  return (
+    <Shell id={id} type="voice">
+      <ModelSelect
+        value={String(data.voiceModelId ?? "")}
+        models={models.tts}
+        onChange={(mid) => update(id, { voiceModelId: mid, voice: models.tts.find((x) => x.id === mid)?.capabilities.voices?.[0]?.id ?? "" })}
+      />
+      <SettingRow id={id} type="voice" k="voice">
+        <select value={String(data.voice ?? "")} onChange={(e) => update(id, { voice: e.target.value })} className={field}>
+          {(voiceModel?.capabilities.voices ?? []).map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.label}
+            </option>
+          ))}
+        </select>
+      </SettingRow>
+      <textarea value={script} onChange={(e) => update(id, { script: e.target.value })} rows={3} placeholder="What the voice says (connected text is added)" className={area} />
+      <div className="flex items-center gap-2 text-[10px] text-white/50">
+        <span className="w-14 shrink-0">Speed</span>
+        <input
+          type="range"
+          min={0.5}
+          max={2}
+          step={0.05}
+          value={Number(data.speed ?? 1)}
+          onChange={(e) => update(id, { speed: Number(e.target.value) })}
+          className="nodrag min-w-0 flex-1"
+        />
+        <span className="w-8 text-right">{Number(data.speed ?? 1).toFixed(2)}×</span>
+      </div>
+      {max ? <p className="text-[10px] text-white/40">{script.length} / {max} characters (connected text counts too)</p> : null}
+      <p className="text-[10px] text-white/40">Its audio track goes to the library.</p>
+    </Shell>
+  );
+}
+
+export function MusicNode({ id, data }: P) {
+  const { models, update } = useCanvas();
+  const custom = data.mode === "custom";
+  const instrumental = Boolean(data.instrumental);
+  const tab = (on: boolean) => `nodrag flex-1 rounded px-2 py-1 text-[10px] ${on ? "bg-white/15 text-white" : "text-white/50 hover:text-white"}`;
+  return (
+    <Shell id={id} type="music">
+      {!models.suno && (
+        <p className="rounded-md border border-amber-400/40 px-2 py-1 text-[10px] text-amber-200">
+          Suno needs a sunoapi.org key.{" "}
+          <Link href="/keys" className="nodrag underline">
+            Add it on the Keys page
+          </Link>
+        </p>
+      )}
+      <div className="flex gap-1 rounded-md border border-white/15 p-0.5">
+        <button onClick={() => update(id, { mode: "simple" })} className={tab(!custom)} title="Describe the song and Suno writes the words">
+          Simple
+        </button>
+        <button onClick={() => update(id, { mode: "custom" })} className={tab(custom)} title="Your lyrics, a style of music and a title">
+          Custom
+        </button>
+      </div>
+      <textarea
+        value={String(data.brief ?? "")}
+        onChange={(e) => update(id, { brief: e.target.value })}
+        rows={3}
+        placeholder={custom ? "Style of music, e.g. “dreamy synth-pop, female vocals, 90 bpm” (connected text is added)" : "What the song is about (connected text is added)"}
+        className={area}
+      />
+      {custom && !instrumental && (
+        <textarea value={String(data.lyrics ?? "")} onChange={(e) => update(id, { lyrics: e.target.value })} rows={4} placeholder="Lyrics (connected lyrics are added)" className={area} />
+      )}
+      {custom && <input value={String(data.title ?? "")} onChange={(e) => update(id, { title: e.target.value })} maxLength={80} placeholder="Title (optional)" className={field} />}
+      <SettingRow id={id} type="music" k="instrumental">
+        <label className="nodrag flex items-center gap-2 py-1 text-[10px] text-white/70">
+          <input type="checkbox" checked={instrumental} onChange={(e) => update(id, { instrumental: e.target.checked })} />
+          No vocals
+        </label>
+      </SettingRow>
+      {custom && !instrumental && (
+        <div className="flex items-center gap-2 text-[10px] text-white/50">
+          <span className="w-14 shrink-0">Voice</span>
+          <select value={String(data.vocalGender ?? "")} onChange={(e) => update(id, { vocalGender: e.target.value || null })} className={field}>
+            <option value="">Any</option>
+            <option value="f">Female</option>
+            <option value="m">Male</option>
+          </select>
+        </div>
+      )}
+      {custom && (
+        <SettingRow id={id} type="music" k="lengthS">
+          <select value={Number(data.lengthS ?? 120)} onChange={(e) => update(id, { lengthS: Number(e.target.value) })} className={field}>
+            {MUSIC_LENGTHS.map((v) => (
+              <option key={v} value={v}>
+                {Math.floor(v / 60)}:{String(v % 60).padStart(2, "0")}
+              </option>
+            ))}
+          </select>
+        </SettingRow>
+      )}
+      <p className="text-[10px] text-white/40">Suno makes two takes; both go to the library.{custom ? "" : " Suno picks the length."}</p>
+    </Shell>
+  );
+}
+
 export const NODE_TYPES = {
   text: TextNode,
   "image-asset": ImageAssetNode,
@@ -835,4 +950,6 @@ export const NODE_TYPES = {
   video: VideoNode,
   talk: TalkNode,
   read: ReadNode,
+  voice: VoiceNode,
+  music: MusicNode,
 };

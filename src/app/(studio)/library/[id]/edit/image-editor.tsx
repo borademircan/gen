@@ -37,7 +37,12 @@ export function ImageEditor({
   const [brush, setBrush] = useState(40);
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   // The mask is drawn at the size the image really is (as loaded), never the size on record.
-  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  // The mask is painted at the original's pixel size. When that size is known, the editor shows the
+  // 1600 px copy, which loads far faster than the full PNG (about 66 KB instead of 1.5 MB).
+  const known = current.width && current.height ? { w: current.width, h: current.height } : null;
+  const shown = known && current.url.startsWith("/media/") ? `${current.url}?w=1600` : current.url;
+  const [size, setSize] = useState<{ w: number; h: number } | null>(known);
+  const sizeKnown = known !== null;
   const img = useRef<HTMLImageElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,8 +66,8 @@ export function ImageEditor({
   // An image that loaded before the page became interactive fires no load event.
   useEffect(() => {
     const el = img.current;
-    if (el?.complete && el.naturalWidth) setSize({ w: el.naturalWidth, h: el.naturalHeight });
-  }, []);
+    if (!sizeKnown && el?.complete && el.naturalWidth) setSize({ w: el.naturalWidth, h: el.naturalHeight });
+  }, [sizeKnown]);
 
   /** A pointer position in image pixels, and how many image pixels one screen pixel is. */
   function at(e: React.PointerEvent<HTMLCanvasElement>): { p: [number, number]; scale: number } {
@@ -160,7 +165,7 @@ export function ImageEditor({
           {images.map((a, i) => (
             <Link key={a.id} href={`?asset=${a.id}`} className={`overflow-hidden rounded-md border ${a.id === current.id ? "border-white" : "border-white/15 opacity-60 hover:opacity-100"}`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={a.url} alt={`Image ${i + 1}`} className="h-16 w-16 object-cover" />
+              <img src={a.url.startsWith("/media/") ? `${a.url}?w=800` : a.url} alt={`Image ${i + 1}`} className="h-16 w-16 object-cover" />
             </Link>
           ))}
         </div>
@@ -175,11 +180,11 @@ export function ImageEditor({
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           ref={img}
-          src={current.url}
+          src={shown}
           alt="Image to edit"
           className="block max-h-[65vh] max-w-full rounded-xl select-none"
           draggable={false}
-          onLoad={(e) => setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+          onLoad={(e) => !known && setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
         />
         {mode === "inpaint" && size && (
           <canvas

@@ -113,7 +113,7 @@ const TOOLS = {
     shape: { kind: z.enum(["image", "video", "lipsync", "tts"]) },
   },
   list_characters: { description: "Lists your consistent characters (reference photos, optionally a trained LoRA).", shape: {} },
-  list_avatars: { description: "Lists your talking avatars (portrait, voice, persona).", shape: {} },
+  list_avatars: { description: "Lists your talking avatars (images, voice, persona). imageAssetIds are the avatar's faces in order; the first is the default.", shape: {} },
   list_apps: { description: "Lists one-click apps (fixed recipes such as relight or product packshot) with the inputs each needs.", shape: {} },
   search_library: {
     description: "Searches the library (newest first). Returns generations with their asset ids, which can be used as input images or start frames.",
@@ -171,8 +171,8 @@ const TOOLS = {
     shape: {
       talkModelId: id.describe("A lipsync model from list_models"),
       script: z.string().describe("The exact words to be spoken"),
-      avatarId: id.optional().describe("Uses the avatar's portrait and voice"),
-      imageAssetId: id.optional().describe("Face image, when not using an avatar"),
+      avatarId: id.optional().describe("Uses the avatar's voice and, unless imageAssetId picks another of its images, its first image"),
+      imageAssetId: id.optional().describe("Face image; with an avatar, one of its imageAssetIds from list_avatars"),
       voiceModelId: id.optional().describe("A tts model, when not using an avatar"),
       voice: z.string().optional(),
     },
@@ -442,7 +442,9 @@ async function quote(ctx: Ctx, tool: QuoteTool, input: Record<string, unknown>):
   if (tool === "quote_talking_clip" && typeof args.avatarId === "string") {
     const avatar = await getAvatar(args.avatarId);
     if (!avatar) return fail("Avatar not found");
-    args = { ...args, imageAssetId: avatar.portrait.id, voiceModelId: avatar.voiceModelId, voice: avatar.voice };
+    const picked = typeof args.imageAssetId === "string" ? args.imageAssetId : avatar.portrait.id;
+    if (!avatar.images.some((i) => i.id === picked)) return fail(`That image isn't one of ${avatar.name}'s images; use one of the imageAssetIds from list_avatars`);
+    args = { ...args, imageAssetId: picked, voiceModelId: avatar.voiceModelId, voice: avatar.voice };
   }
   if (tool === "quote_app") {
     const app = await getApp(String(args.slug));
@@ -544,6 +546,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
             tone: a.tone,
             voice: `${a.voiceLabel} (${a.voiceModelName})`,
             portraitAssetId: a.portrait.id,
+            imageAssetIds: a.images.map((i) => i.id),
           })),
         );
       case "list_apps": {
