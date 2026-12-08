@@ -74,10 +74,19 @@ async function writeNarration(brief: string, seconds: number, script: string | n
   };
 }
 
-/** Instrumental music the length of the video (ElevenLabs Music through fal), or null when it can't be made. */
-export async function makeMusic(brief: string, seconds: number): Promise<{ audio: Buffer; contentType: string; costMicros: number } | null> {
+export type MadeMusic = { audio: Buffer; contentType: string; costMicros: number };
+
+/** Why fal didn't make the music, in words the person can act on. */
+function musicFailure(message: string): string {
+  if (/exhausted balance/i.test(message)) return "your fal balance is used up (top it up at fal.ai/dashboard/billing)";
+  if (/HTTP 401|HTTP 403/.test(message)) return `fal refused the request (${message.slice(0, 160)})`;
+  return `fal couldn't make it (${message.slice(0, 160)})`;
+}
+
+/** Instrumental music the length of the video (ElevenLabs Music through fal), or why it couldn't be made. */
+export async function makeMusic(brief: string, seconds: number): Promise<MadeMusic | { error: string }> {
   const key = secret("FAL_KEY");
-  if (!key) return null;
+  if (!key) return { error: "there's no fal key (Keys page)" };
   try {
     const res = await fetch("https://fal.run/fal-ai/elevenlabs/music", {
       method: "POST",
@@ -96,9 +105,10 @@ export async function makeMusic(brief: string, seconds: number): Promise<{ audio
       costMicros: Math.round(Math.ceil(seconds / 60) * MUSIC_USD_PER_MINUTE * MICROS),
     };
   } catch (e) {
-    // The video is still worth having with the voice alone.
-    console.warn(`[animation] background music failed, continuing without it: ${e instanceof Error ? e.message : e}`);
-    return null;
+    // The caller decides: a video with a voice is still worth having, and says the music is missing.
+    const message = e instanceof Error ? e.message : String(e);
+    console.warn(`[animation] background music failed: ${message}`);
+    return { error: musicFailure(message) };
   }
 }
 
@@ -192,7 +202,7 @@ async function storedAudio(id: string): Promise<{ audio: Buffer; contentType: st
   return { audio: await readObject(a.storageKey), contentType: a.contentType, durationS: a.durationS };
 }
 
-export async function makeVoiceOver(brief: string, seconds: number, o: SoundOptions): Promise<{ lines: VoiceLine[]; music: Music | null; costMicros: number }> {
+export async function makeVoiceOver(brief: string, seconds: number, o: SoundOptions): Promise<{ lines: VoiceLine[]; music: Music | null; costMicros: number; musicError?: string }> {
   const ownVoice = o.parts.voice && o.voiceAssetId ? await storedAudio(o.voiceAssetId) : null;
   const ownMusic = o.parts.music && o.musicAssetId ? await storedAudio(o.musicAssetId) : null;
   // Claude writes only what isn't supplied: no lines over a recorded voice-over, no music brief for your own music.
@@ -219,10 +229,12 @@ export async function makeVoiceOver(brief: string, seconds: number, o: SoundOpti
     lines.push({ text, start: t, end: t + s.seconds, audio: s.audio, contentType: s.contentType });
     t += s.seconds + GAP;
   }
-  const music = await musicJob;
+  const made = await musicJob;
+  const music = made && !("error" in made) ? made : null;
+  const musicError = made && "error" in made ? made.error : undefined;
   // With music only, the music is the whole soundtrack, so the job fails without it.
-  if (!lines.length && !music) throw new Error("Couldn't make the background music. Try again, or turn the voice on.");
-  return { lines, music: music && { audio: music.audio, contentType: music.contentType }, costMicros: costMicros + (music?.costMicros ?? 0) };
+  if (!lines.length && !music) throw new Error(`Couldn't make the background music: ${musicError ?? "no music was made"}. Try again, or turn the voice on.`);
+  return { lines, music: music && { audio: music.audio, contentType: music.contentType }, costMicros: costMicros + (music?.costMicros ?? 0), ...(musicError ? { musicError } : {}) };
 }
 
 /** For the animation prompt: when each line is spoken. */

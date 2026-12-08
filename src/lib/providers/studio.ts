@@ -33,7 +33,7 @@ async function make(inputs: Record<string, unknown>, signal: AbortSignal): Promi
     if (typeof m.brief !== "string" || !(seconds > 0)) throw new Error("This music job is damaged. Make it again from Studio.");
     await refreshSecrets();
     const made = await makeMusic(m.brief, seconds);
-    if (!made) throw new Error("Couldn't make the music. Try again.");
+    if ("error" in made) throw new Error(`Couldn't make the music: ${made.error}.`);
     return [{ data: made.audio, contentType: made.contentType, durationS: Math.round(seconds) }];
   }
   if (inputs.frames) {

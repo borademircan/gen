@@ -23,6 +23,10 @@ export const SECRET_DEFS = {
     label: "ElevenLabs API key",
     help: "Voices straight from your ElevenLabs account, including voices you clone there. From elevenlabs.io → Developers → API keys.",
   },
+  SUNO_API_KEY: {
+    label: "Suno API key (sunoapi.org)",
+    help: "Optional. Songs and instrumentals from Suno in Studio's music lane, through sunoapi.org (a third-party gateway, not Suno itself). From sunoapi.org → API key.",
+  },
   REPLICATE_API_TOKEN: {
     label: "Replicate API token",
     help: "FLUX with a character's LoRA and no safety filter. From replicate.com → Account settings → API tokens.",

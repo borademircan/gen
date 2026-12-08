@@ -102,7 +102,7 @@ Making a whole video from a script (in a Studio project: the open one, or create
 2. Lay out the free parts: add_studio_scene for title cards, library items and placeholders (a dark color screen with the scene's description, to be replaced), stock via search_stock choices + add_stock_to_studio. Set lengths, transitions and image camera moves (Ken Burns keeps stills alive) with update_studio_scene.
 3. Paid parts go one at a time, each quoted and approved on its own: quote_studio_clip for a generated clip (mode "animate" on an image scene, or "new"; to replace a placeholder, make it "new" after it, then remove the placeholder), then wait for approval, run_quote, and only then quote the next. Never bundle several paid parts into one approval.
 4. Voice-over: one quote_studio_voice per line, placed at its scene's startS (get_studio_project), each approved on its own. Use one voice for the whole video. Keep each line shorter than its scene; lengthen the scene if needed.
-5. Music: library audio with add_studio_sound (free), or quote_studio_music for the whole length (volume ~0.35 under a voice-over).
+5. Music: library audio with add_studio_sound (free), or quote_studio_music for the whole length (volume ~0.35 under a voice-over). Use engine \"suno\" when the person asks for Suno or for a song with singing.
 6. Text and graphics over the picture (titles, lower thirds, captions, callouts): add_studio_overlay, free, over any scene (stock, library or generated). Describe the text exactly, the look and the motion.
 7. When everything is made (get_studio_project shows no pending parts), offer render_studio_project (free). Link the project as [name](/studio/<id>).`;
 
@@ -322,8 +322,19 @@ const TOOLS = {
     shape: { projectId: id, text: z.string(), voiceModelId: id, voice: z.string(), startS: z.number().min(0), speed: z.number().min(0.5).max(2).optional() },
   },
   quote_studio_music: {
-    description: "Prices instrumental music made to a brief (genre, mood, instruments, tempo; no lyrics or artist names) without starting it; once run it goes on the music lane. Returns a quote_id for run_quote.",
-    shape: { projectId: id, brief: z.string(), lengthS: z.number().min(3).max(300), startS: z.number().min(0).optional(), volume: z.number().min(0).max(2).optional() },
+    description:
+      "Prices music made to a brief (genre, mood, instruments, tempo; no artist names) without starting it; once run it goes on the music lane. engine 'elevenlabs' (default): instrumental only, 3–300 s. engine 'suno': Suno V6 through sunoapi.org, 10–360 s, two takes (the first goes on the lane), instrumental or a song with vocals (lyrics optional: Suno writes them and picks the length when none are given); its price is an estimate. Returns a quote_id for run_quote.",
+    shape: {
+      projectId: id,
+      brief: z.string(),
+      lengthS: z.number().min(3).max(360),
+      startS: z.number().min(0).optional(),
+      volume: z.number().min(0).max(2).optional(),
+      engine: z.enum(["elevenlabs", "suno"]).optional(),
+      vocals: z.boolean().optional().describe("Suno only: a song with singing"),
+      lyrics: z.string().optional().describe("Suno with vocals: the words to sing"),
+      title: z.string().optional().describe("Suno only: the song's title"),
+    },
   },
   render_studio_project: { description: "Renders a Studio project to a video in the library. Free (on this server). Fails while a generated scene, voice or music is still being made.", shape: { projectId: id } },
   run_quote: {
@@ -392,7 +403,7 @@ const ACTIONS = {
   quote_studio_voice: (user, a) =>
     addVoiceSound(user, String(a.projectId), { text: a.text, voiceModelId: a.voiceModelId, voice: a.voice, speed: a.speed ?? 1, start: a.startS ?? 0 }).then((r) => [r.generation.id]),
   quote_studio_music: (user, a) =>
-    addMusicSound(user, String(a.projectId), { brief: a.brief, lengthS: a.lengthS, startS: a.startS ?? 0, volume: a.volume ?? 0.4 }).then((r) => [r.generation.id]),
+    addMusicSound(user, String(a.projectId), { brief: a.brief, lengthS: a.lengthS, startS: a.startS ?? 0, volume: a.volume ?? 0.4, engine: a.engine, vocals: a.vocals, lyrics: a.lyrics, title: a.title }).then((r) => [r.generation.id]),
 } satisfies Record<string, Action>;
 type QuoteTool = keyof typeof ACTIONS;
 
@@ -417,7 +428,7 @@ function describe(tool: QuoteTool, a: Record<string, unknown>, parts: QuotePart[
     case "quote_studio_voice":
       return `Voice-over at ${a.startS ?? 0}s with ${main.modelName}: "${clip(a.text)}"`;
     case "quote_studio_music":
-      return `${a.lengthS} s of music for the music lane: "${clip(a.brief)}"`;
+      return `${a.lengthS} s of ${a.engine === "suno" ? (a.vocals ? "a Suno song" : "Suno music") : "music"} for the music lane: "${clip(a.brief)}"`;
     case "quote_board": {
       const what = (a.scope as { mode?: string; nodeId?: string })?.mode === "all" ? "" : ` (${(a.scope as { mode: string }).mode === "node" ? "node" : "from node"} ${(a.scope as { nodeId: string }).nodeId})`;
       const reused = Number(a.reused ?? 0);
@@ -649,6 +660,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
           prompt: g.prompt,
           ...(g.kind === "video" ? { sound: g.inputs.generateAudio === true } : {}),
           error: g.error,
+          ...(typeof g.inputs.soundWarning === "string" ? { warning: g.inputs.soundWarning } : {}),
           estimate: formatUsd(g.estCostMicros),
           cost: g.costMicros === null ? null : formatUsd(g.costMicros),
           assets: g.assets.map((a) => ({ assetId: a.id, type: a.type, contentType: a.contentType })),

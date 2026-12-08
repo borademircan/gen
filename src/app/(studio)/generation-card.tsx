@@ -77,14 +77,22 @@ export function AssetPreview({ asset, alt, controls = false, text }: { asset: As
 }
 
 export function StatusText({ g }: { g: GenerationView }) {
+  const warning = g.status === "succeeded" && typeof g.inputs.soundWarning === "string" ? g.inputs.soundWarning : null;
   return (
-    <p
-      data-status={g.status}
-      className={g.status === "failed" ? "text-red-400" : g.status === "succeeded" ? "text-emerald-400" : "text-amber-300"}
-    >
-      {g.status}
-      {g.error ? `: ${g.error}` : ""}
-    </p>
+    <>
+      <p
+        data-status={g.status}
+        className={g.status === "failed" ? "text-red-400" : g.status === "succeeded" ? "text-emerald-400" : "text-amber-300"}
+      >
+        {g.status}
+        {g.error ? `: ${g.error}` : ""}
+      </p>
+      {warning && (
+        <p role="status" className="text-amber-300">
+          {warning}
+        </p>
+      )}
+    </>
   );
 }
 

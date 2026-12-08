@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { getGenerationView, listGenerations, listModels } from "@/lib/generations";
+import { secret } from "@/lib/secrets";
 import { getStudioProject, studioAudio, studioMedia } from "@/lib/studio";
 import type { ModelOption } from "../../create-image";
 import { StudioEditor } from "../studio-editor";
@@ -35,6 +36,7 @@ export default async function StudioProjectPage({ params }: PageProps<"/studio/[
       animateModels={animateModels}
       audio={audio}
       voiceModels={voiceModels.map(option)}
+      musicEngines={{ elevenlabs: Boolean(secret("FAL_KEY")), suno: Boolean(secret("SUNO_API_KEY")) }}
       generating={generating.filter((g): g is NonNullable<typeof g> => Boolean(g))}
     />
   );

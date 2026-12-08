@@ -131,7 +131,8 @@ async function make(i: VideoInputs, signal: AbortSignal): Promise<Made> {
     seconds: i.duration,
     costMicros: vo?.costMicros,
     files: sourceFiles(html, vo?.lines ?? [], vo?.music ?? null),
-    meta: { scenes: parseScenes(html, i.duration) },
+    // Shown on the finished video, so a missing soundtrack part isn't a silent surprise.
+    meta: { scenes: parseScenes(html, i.duration), ...(vo?.musicError ? { soundWarning: `No music was added: ${vo.musicError}.` } : {}) },
   };
 }
 

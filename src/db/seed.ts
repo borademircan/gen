@@ -506,6 +506,21 @@ const FAL_VIDEO_MODELS: NewModel[] = [
     priceSource: "fal: ElevenLabs Music, $0.60 per minute of output, rounded up to whole minutes",
     sortOrder: 54,
   },
+  {
+    // Suno through sunoapi.org (a third-party gateway): songs with vocals or instrumentals for the music lane.
+    id: "studio-suno",
+    provider: "suno",
+    endpoint: "V6",
+    kind: "tts",
+    name: "Suno",
+    description: "Songs with vocals, or instrumentals, made by Suno V6 for a Studio video's music lane. Two takes per request.",
+    tier: "premium",
+    // An estimate per request: sunoapi.org doesn't publish credits per song. The real cost is read from the credit balance.
+    pricing: { unit: "image", usd: 0.06 },
+    capabilities: { hidden: true },
+    priceSource: "sunoapi.org credits ($5 per 1,000). Credits per song aren't published: the $0.06 is an estimate, and each job is charged what your balance actually dropped",
+    sortOrder: 55,
+  },
 ];
 
 // ---------- Video (BytePlus direct): Seedance. USD per million tokens, no input video. ----------

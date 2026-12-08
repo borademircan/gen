@@ -9,6 +9,7 @@ import { createSpeechGeneration, createVideoGeneration, enqueueOrRelease, InputE
 import { publicUrl } from "@/lib/storage";
 import { MICROS } from "@/lib/pricing";
 import { secret } from "@/lib/secrets";
+import { SUNO_SECONDS, type SunoMusic } from "@/lib/providers/suno";
 import { emptyTimeline, IMAGE_EFFECTS, MAX_OVERLAYS, MAX_SCENE_S, MAX_SCENES, MAX_SOUNDS, outputSize, sceneStarts, TRANSITIONS, timelineSchema, totalLength, type Overlay, type Scene, type Sound, type Timeline } from "@/lib/studio-timeline";
 import { changeOverlay, writeOverlay } from "@/lib/studio-overlay";
 
@@ -643,34 +644,47 @@ export async function addLibrarySound(user: User, id: string, raw: unknown): Pro
 const MUSIC_USD_PER_MINUTE = 0.6;
 const musicInput = z.object({
   brief: z.string().trim().min(3, "Describe the music").max(500),
-  lengthS: z.number().min(3).max(300),
+  lengthS: z.number().min(3).max(SUNO_SECONDS.max),
   startS: z.number().min(0).max(3600).default(0),
   volume: z.number().min(0).max(2).default(0.4),
+  /** Who makes it: ElevenLabs Music (instrumental, through fal) or Suno (through sunoapi.org). */
+  engine: z.enum(["elevenlabs", "suno"]).default("elevenlabs"),
+  /** Suno only: a song with vocals, its lyrics (empty: Suno writes them) and title. */
+  vocals: z.boolean().default(false),
+  lyrics: z.string().trim().max(5000).optional(),
+  title: z.string().trim().max(80).optional(),
 });
 
-/** Instrumental music made to a brief (ElevenLabs Music through fal), put on the music lane once made. */
+/** Music made to a brief, put on the music lane once made: ElevenLabs (instrumental) or Suno (instrumental or a song). */
 export async function addMusicSound(user: User, id: string, raw: unknown): Promise<{ project: StudioProject; generation: Generation }> {
   const parsed = musicInput.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
-  const { brief, lengthS, startS, volume } = parsed.data;
+  const { brief, lengthS, startS, volume, engine, vocals, lyrics, title } = parsed.data;
+  const suno = engine === "suno";
   const p = view(await ownProject(user, id));
   if (p.timeline.sounds.length >= MAX_SOUNDS) throw new InputError(`A video can have at most ${MAX_SOUNDS} sounds`);
-  if (!secret("FAL_KEY")) throw new InputError("Making music needs a fal key (Keys page)");
+  if (!suno && vocals) throw new InputError("Songs with vocals need Suno");
+  if (!suno && lengthS > 300) throw new InputError("ElevenLabs music is at most 300 seconds");
+  if (suno && !secret("SUNO_API_KEY")) throw new InputError("Suno needs a sunoapi.org key (Keys page)");
+  if (!suno && !secret("FAL_KEY")) throw new InputError("Making music needs a fal key (Keys page)");
+  const modelId = suno ? "studio-suno" : "studio-music";
   const [model] = await db()
     .select()
     .from(models)
-    .where(and(eq(models.id, "studio-music"), eq(models.enabled, true)));
-  if (!model) throw new InputError("Music isn't set up on this server yet (run the seed)");
-  const seconds = Math.round(lengthS);
+    .where(and(eq(models.id, modelId), eq(models.enabled, true)));
+  if (!model) throw new InputError(`${suno ? "Suno" : "Music"} isn't set up on this server yet (run the seed)`);
+  const seconds = suno ? Math.min(SUNO_SECONDS.max, Math.max(SUNO_SECONDS.min, Math.round(lengthS))) : Math.round(lengthS);
+  const music: SunoMusic = { brief, seconds, instrumental: !vocals, ...(vocals && lyrics ? { lyrics } : {}), ...(title ? { title } : {}) };
   const generation = await reserveAndCreateGeneration({
     userId: user.id,
     model,
     kind: "tts",
-    inputs: { prompt: brief, music: { brief, seconds }, studioVoiceOf: p.id },
-    estCostMicros: Math.round(Math.ceil(seconds / 60) * MUSIC_USD_PER_MINUTE * MICROS),
+    inputs: { prompt: brief, music, studioVoiceOf: p.id },
+    estCostMicros: suno ? Math.round(model.pricing.usd * MICROS) : Math.round(Math.ceil(seconds / 60) * MUSIC_USD_PER_MINUTE * MICROS),
   });
   await enqueueOrRelease(generation);
-  const sound: Sound = { id: sceneId(), kind: "music", name: brief.slice(0, 80), generationId: generation.id, start: startS, inS: 0, d: seconds, volume, fadeIn: 0, fadeOut: 2 };
+  const name = (title || brief).slice(0, 80);
+  const sound: Sound = { id: sceneId(), kind: "music", name, generationId: generation.id, start: startS, inS: 0, d: seconds, volume, fadeIn: 0, fadeOut: 2 };
   return { project: await writeTimeline(p, { ...p.timeline, sounds: [...p.timeline.sounds, sound] }), generation };
 }
 

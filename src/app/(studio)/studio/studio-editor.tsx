@@ -70,6 +70,7 @@ export function StudioEditor({
   animateModels,
   audio,
   voiceModels,
+  musicEngines,
   generating,
 }: {
   project: StudioProject;
@@ -79,6 +80,7 @@ export function StudioEditor({
   animateModels: ModelOption[];
   audio: SoundItem[];
   voiceModels: ModelOption[];
+  musicEngines: MusicEngines;
   generating: GenerationView[];
 }) {
   const router = useRouter();
@@ -460,6 +462,19 @@ export function StudioEditor({
     const res = await fetch(`/api/studio/${project.id}/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, start }) }).catch(() => null);
     const data = (await res?.json().catch(() => ({}))) as { project?: StudioProject; generation?: GenerationView; error?: string } | undefined;
     if (!res?.ok || !data?.project || !data.generation) return data?.error ?? "Couldn't start the voice. Check your connection.";
+    addGen(data.generation);
+    setTl(data.project.timeline);
+    setSel({ k: "a", i: data.project.timeline.sounds.length - 1 });
+    setModal(null);
+    return null;
+  }
+
+  async function makeMusic(body: MusicBody): Promise<string | null> {
+    if (!(await saveNow())) return "Save failed, so nothing was made. Try again.";
+    const startS = snapToFrame(tRef.current >= total - 1 / FPS ? 0 : tRef.current);
+    const res = await fetch(`/api/studio/${project.id}/music`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, startS }) }).catch(() => null);
+    const data = (await res?.json().catch(() => ({}))) as { project?: StudioProject; generation?: GenerationView; error?: string } | undefined;
+    if (!res?.ok || !data?.project || !data.generation) return data?.error ?? "Couldn't start the music. Check your connection.";
     addGen(data.generation);
     setTl(data.project.timeline);
     setSel({ k: "a", i: data.project.timeline.sounds.length - 1 });
@@ -856,7 +871,7 @@ export function StudioEditor({
                       style={{ top: LANE_TOP[x.kind], left: x.start * px, width: Math.max(6, x.d * px - 1), background: x.assetId ? SOUND_COLOR[x.kind] : STRIPES }}
                     >
                       <Icon name={x.kind === "voice" ? "mic" : "music"} className="ml-2 size-3 shrink-0 text-white/80" />
-                      <span className="truncate px-1.5 text-[11px] text-white/90">{x.assetId ? x.name : g?.status === "failed" ? "Voice failed" : "Making the voice…"}</span>
+                      <span className="truncate px-1.5 text-[11px] text-white/90">{x.assetId ? x.name : g?.status === "failed" ? `${SOUND_LABEL[x.kind]} failed` : x.kind === "music" ? "Making the music…" : "Making the voice…"}</span>
                       <span data-shandle="l" title="Drag to trim the start" className={`absolute inset-y-0 left-0 w-1.5 cursor-ew-resize ${on ? "bg-white/70" : "bg-white/25"}`} />
                       <span data-shandle="r" title="Drag to make shorter or longer" className={`absolute inset-y-0 right-0 w-1.5 cursor-ew-resize ${on ? "bg-white/70" : "bg-white/25"}`} />
                     </div>
@@ -1349,7 +1364,7 @@ export function StudioEditor({
           ) : modal.step === "overlay" ? (
             <OverlayForm at={snapToFrame(shownT >= total - 1 / FPS ? 0 : shownT)} onClose={() => setModal(null)} onSubmit={(body) => overlayRequest("POST", body)} />
           ) : modal.step === "sound" ? (
-            <SoundPicker items={allAudio} voiceModels={voiceModels} at={snapToFrame(shownT >= total - 1 / FPS ? 0 : shownT)} onPick={addSound} onUpload={uploadAudio} onVoice={makeVoice} onClose={() => setModal(null)} onRefresh={() => router.refresh()} />
+            <SoundPicker items={allAudio} voiceModels={voiceModels} musicEngines={musicEngines} videoS={total} at={snapToFrame(shownT >= total - 1 / FPS ? 0 : shownT)} onPick={addSound} onUpload={uploadAudio} onVoice={makeVoice} onMusic={makeMusic} onClose={() => setModal(null)} onRefresh={() => router.refresh()} />
           ) : (
             <MediaPicker
               type={modal.type}
@@ -1905,26 +1920,38 @@ function SoundPlayer({ sound, url, t, playing, end, lane }: { sound: Sound; url:
 }
 
 /** Add a sound: speak a script with a voice, or pick (or upload) audio from the library. */
+type MusicEngines = { elevenlabs: boolean; suno: boolean };
+type MusicBody = { engine: "elevenlabs" | "suno"; brief: string; lengthS: number; vocals: boolean; lyrics?: string; title?: string };
+// Suno's V6 length limits and the estimate per request (two takes); ElevenLabs Music is up to 300 s at $0.60 a started minute.
+const SUNO_S = { min: 10, max: 360, usd: 0.06 };
+const ELEVEN_MUSIC = { min: 3, max: 300, usdPerMinute: 0.6 };
+
 function SoundPicker({
   items,
   voiceModels,
+  musicEngines,
+  videoS,
   at,
   onPick,
   onUpload,
   onVoice,
+  onMusic,
   onClose,
   onRefresh,
 }: {
   items: SoundItem[];
   voiceModels: ModelOption[];
+  musicEngines: MusicEngines;
+  videoS: number;
   at: number;
   onPick: (item: SoundItem, kind: Sound["kind"]) => void;
   onUpload: (f: File) => Promise<string | null>;
   onVoice: (body: { text: string; voiceModelId: string; voice: string }) => Promise<string | null>;
+  onMusic: (body: MusicBody) => Promise<string | null>;
   onClose: () => void;
   onRefresh: () => void;
 }) {
-  const [tab, setTab] = useState<"voice" | "library">(voiceModels.length ? "voice" : "library");
+  const [tab, setTab] = useState<"voice" | "music" | "library">(voiceModels.length ? "voice" : "library");
   const [text, setText] = useState("");
   const [voiceModelId, setVoiceModelId] = useState(voiceModels[0]?.id ?? "");
   const model = voiceModels.find((m) => m.id === voiceModelId);
@@ -1961,9 +1988,9 @@ function SoundPicker({
         <IconButton icon="x" label="Close (Esc)" tip="bottom" variant="ghost" onClick={onClose} />
       </div>
       <div role="tablist" className="flex gap-1 text-sm">
-        {(["voice", "library"] as const).map((k) => (
+        {(["voice", "music", "library"] as const).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`rounded-md px-3 py-1 ${tab === k ? "bg-white/15 text-white" : "text-white/60 hover:bg-white/10 hover:text-white"}`}>
-            {k === "voice" ? "Voice from a script" : "Your library"}
+            {k === "voice" ? "Voice from a script" : k === "music" ? "Music to a brief" : "Your library"}
           </button>
         ))}
       </div>
@@ -1972,7 +1999,9 @@ function SoundPicker({
           {error}
         </p>
       )}
-      {tab === "voice" ? (
+      {tab === "music" ? (
+        <MusicForm engines={musicEngines} videoS={Math.max(1, Math.round(videoS - at))} onMusic={onMusic} />
+      ) : tab === "voice" ? (
         voiceModels.length === 0 ? (
           <p className="text-sm text-white/50">No voice models are switched on. Add an ElevenLabs or fal key on the Keys page.</p>
         ) : (
@@ -2038,6 +2067,97 @@ function SoundPicker({
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/** Music made to a brief for the music lane: ElevenLabs (instrumental) or Suno (instrumental or a song). */
+function MusicForm({ engines, videoS, onMusic }: { engines: MusicEngines; videoS: number; onMusic: (body: MusicBody) => Promise<string | null> }) {
+  // Suno is always offered (it's what people ask for); without its key the form says where to add it.
+  const [engine, setEngine] = useState<MusicBody["engine"]>("suno");
+  const [brief, setBrief] = useState("");
+  const [vocals, setVocals] = useState(false);
+  const [lyrics, setLyrics] = useState("");
+  const [title, setTitle] = useState("");
+  const [lengthS, setLengthS] = useState(videoS);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const suno = engine === "suno";
+  const missingKey = suno ? !engines.suno : !engines.elevenlabs;
+  const lim = suno ? SUNO_S : ELEVEN_MUSIC;
+  const seconds = Math.min(lim.max, Math.max(lim.min, Math.round(lengthS || 0)));
+  const micros = Math.round((suno ? SUNO_S.usd : Math.ceil(seconds / 60) * ELEVEN_MUSIC.usdPerMinute) * MICROS);
+  const freeLength = suno && vocals && !lyrics.trim();
+
+  async function make() {
+    setBusy(true);
+    setError(null);
+    setError(await onMusic({ engine, brief: brief.trim(), lengthS: seconds, vocals: suno && vocals, ...(suno && vocals && lyrics.trim() ? { lyrics: lyrics.trim() } : {}), ...(suno && title.trim() ? { title: title.trim() } : {}) }));
+    setBusy(false);
+  }
+
+  return (
+    <div className="space-y-3">
+      {error && (
+        <p role="alert" className="text-sm text-red-400">
+          {error}
+        </p>
+      )}
+      <textarea
+        value={brief}
+        onChange={(e) => setBrief(e.target.value.slice(0, 500))}
+        rows={3}
+        placeholder="Genre, mood, instruments, tempo… e.g. warm lo-fi hip hop, soft piano, 80 bpm"
+        aria-label="Music brief"
+        className="w-full resize-y rounded-md border border-white/15 bg-black/30 px-3 py-2 text-sm"
+      />
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <select value={engine} onChange={(e) => setEngine(e.target.value as MusicBody["engine"])} aria-label="Music engine" className="rounded-md border border-white/15 bg-black/30 px-2 py-1.5">
+          <option value="suno">Suno V6</option>
+          <option value="elevenlabs">ElevenLabs Music (instrumental)</option>
+        </select>
+        <label className="flex items-center gap-1.5 text-white/70">
+          Length
+          <input type="number" min={lim.min} max={lim.max} value={lengthS} onChange={(e) => setLengthS(Number(e.target.value))} disabled={freeLength} aria-label="Length in seconds" className="w-20 rounded-md border border-white/15 bg-black/30 px-2 py-1.5 disabled:opacity-40" />
+          s
+        </label>
+        {suno && (
+          <label className="flex items-center gap-1.5 text-white/70">
+            <input type="checkbox" checked={vocals} onChange={(e) => setVocals(e.target.checked)} />
+            Vocals
+          </label>
+        )}
+      </div>
+      {suno && (
+        <input value={title} onChange={(e) => setTitle(e.target.value.slice(0, 80))} placeholder="Title (optional)" aria-label="Song title" className="w-full rounded-md border border-white/15 bg-black/30 px-3 py-1.5 text-sm" />
+      )}
+      {suno && vocals && (
+        <textarea
+          value={lyrics}
+          onChange={(e) => setLyrics(e.target.value.slice(0, 5000))}
+          rows={5}
+          placeholder="Lyrics (optional: leave empty and Suno writes them from the brief)"
+          aria-label="Lyrics"
+          className="w-full resize-y rounded-md border border-white/15 bg-black/30 px-3 py-2 text-sm"
+        />
+      )}
+      {missingKey && (
+        <p className="text-sm text-amber-200">
+          {suno ? "Suno needs a sunoapi.org API key." : "ElevenLabs Music needs a fal key."}{" "}
+          <a href="/keys" className="underline">
+            Add it on the Keys page
+          </a>
+          .
+        </p>
+      )}
+      <button type="button" onClick={make} disabled={busy || missingKey || brief.trim().length < 3} className="rounded-md bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-40">
+        {busy ? "Starting…" : `Make the music (≈ ${formatUsd(micros)})`}
+      </button>
+      <p className="text-xs text-white/40">
+        {suno
+          ? `Suno makes two takes through sunoapi.org: the first goes on the music lane at the playhead, both go into the library. ${freeLength ? "With vocals and no lyrics, Suno writes the words and picks the length. " : ""}The price is an estimate; you're charged what your sunoapi.org credits actually drop.`
+          : "It goes on the music lane at the playhead, and into the library."}
+      </p>
     </div>
   );
 }
