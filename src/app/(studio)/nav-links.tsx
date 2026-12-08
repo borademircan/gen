@@ -8,6 +8,7 @@ type NavItem = { href: string; label: string; icon: string };
 // 24×24 stroke icons (simple outlines).
 const ICONS = {
   image: "M4 5h16v14H4z M4 15l4-4 4 4 3-3 5 5 M15.5 9.5a1 1 0 1 0 0-.01",
+  edit: "M4 20h4L19 9l-4-4L4 16z M14 6l4 4",
   video: "M3 6h12v12H3z M15 10l6-3v10l-6-3",
   voice: "M9 4a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 11a7 7 0 0 0 14 0 M12 18v3",
   character: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6",
@@ -26,6 +27,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
     title: "Create",
     items: [
       { href: "/", label: "Image", icon: ICONS.image },
+      { href: "/edit", label: "Edit", icon: ICONS.edit },
       { href: "/video", label: "Video", icon: ICONS.video },
       { href: "/voice", label: "Voice", icon: ICONS.voice },
       { href: "/apps", label: "Apps", icon: ICONS.apps },

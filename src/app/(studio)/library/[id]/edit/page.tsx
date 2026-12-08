@@ -22,7 +22,7 @@ export default async function EditPage({ params, searchParams }: PageProps<"/lib
           ← Back
         </Link>
         {parent && (
-          <Link href={`/library/${parent}/edit`} className="hover:text-white">
+          <Link href={parent.startsWith("/") ? parent : `/library/${parent}/edit`} className="hover:text-white">
             Edit the version before this one
           </Link>
         )}
@@ -40,14 +40,15 @@ export default async function EditPage({ params, searchParams }: PageProps<"/lib
       reviseModels(),
       inpaintModels(),
     ]);
-    const parent = typeof g.inputs.revisionOf === "string" ? g.parentId : null;
+    // Made from an uploaded image (no parent result): "the version before" is that upload's editor.
+    const parent = typeof g.inputs.revisionOf === "string" ? (g.parentId ?? `/edit/${g.inputs.revisionOf}`) : null;
     return (
       <div className="mx-auto max-w-5xl space-y-6 p-6">
         {header("Edit image", parent)}
         {g.status === "succeeded" && current ? (
           <ImageEditor
             key={current.id}
-            id={g.id}
+            editUrl={`/api/generations/${g.id}/edit`}
             images={images}
             current={current}
             reviseModels={revise.map((m) => ({ id: m.id, name: m.name, price: formatUsd(estimateImageMicros(m.pricing, null, 1)) }))}

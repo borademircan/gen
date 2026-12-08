@@ -13,14 +13,15 @@ type Stroke = { r: number; points: [number, number][] };
  * there). Strokes are kept in image pixels, so the mask matches the image whatever its shown size.
  */
 export function ImageEditor({
-  id,
+  editUrl,
   images,
   current,
   reviseModels,
   inpaintModels,
   versions,
 }: {
-  id: string;
+  /** Where the change is posted: the result's edit route, or the uploaded image's. */
+  editUrl: string;
   images: AssetView[];
   current: AssetView;
   reviseModels: { id: string; name: string; price: string }[];
@@ -115,7 +116,7 @@ export function ImageEditor({
         maskAssetId = await uploadMask();
         if (!maskAssetId) throw new Error("The painted area couldn't be saved");
       }
-      const res = await postGeneration(`/api/generations/${id}/edit`, { assetId: current.id, mode, instruction, modelId, maskAssetId });
+      const res = await postGeneration(editUrl, { assetId: current.id, mode, instruction, modelId, maskAssetId });
       if (!res.ok) throw new Error(res.error);
       add(res.generation);
     } catch (e) {

@@ -4,10 +4,12 @@ import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { listFolders } from "@/lib/folders";
 import { listGenerations, type LibraryFilters } from "@/lib/generations";
+import { listUploadedImages } from "@/lib/uploads";
 import { RefreshWhenDone } from "../refresh-when-done";
 import { ConfirmDeleteButton } from "../confirm-delete-button";
 import { createFolderAction } from "./actions";
 import { LibraryGrid } from "./library-grid";
+import { UploadsGrid } from "./uploads-grid";
 
 const field = "rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white";
 const RANGES: Record<string, { label: string; days: number | null }> = {
@@ -26,6 +28,8 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
   const sp = await searchParams;
   // Your private library: items you moved out of the shared one. Only you see them.
   const priv = one(sp.private) === "1";
+  // Images people uploaded (they aren't results, so they only show here).
+  const uploadsView = one(sp.uploads) === "1";
   const kind = one(sp.kind);
   const model = one(sp.model);
   const status = one(sp.status);
@@ -47,11 +51,12 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
     filters.from = from;
   }
 
-  const [items, folders, models, [{ failed }]] = await Promise.all([
-    listGenerations(filters),
+  const [items, folders, models, [{ failed }], uploads] = await Promise.all([
+    uploadsView ? Promise.resolve([]) : listGenerations(filters),
     listFolders(),
     db().select({ id: schema.models.id, name: schema.models.name }).from(schema.models).orderBy(asc(schema.models.sortOrder)),
     db().select({ failed: count() }).from(schema.generations).where(eq(schema.generations.status, "failed")),
+    uploadsView ? listUploadedImages(120) : Promise.resolve([]),
   ]);
   const activeFolder = folders.find((f) => f.id === folder);
 
@@ -61,13 +66,18 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
         <h2 className="text-sm font-medium text-white/70">Folders</h2>
         <ul className="space-y-1 text-sm">
           <li>
-            <Link href="/library" className={`block rounded px-2 py-1 ${!folder && !priv ? "bg-white/15" : "hover:bg-white/10"}`}>
+            <Link href="/library" className={`block rounded px-2 py-1 ${!folder && !priv && !uploadsView ? "bg-white/15" : "hover:bg-white/10"}`}>
               Everything
             </Link>
           </li>
           <li>
             <Link href="/library?private=1" className={`block rounded px-2 py-1 ${priv ? "bg-white/15" : "hover:bg-white/10"}`} title="Only you can see these">
               Private
+            </Link>
+          </li>
+          <li>
+            <Link href="/library?uploads=1" className={`block rounded px-2 py-1 ${uploadsView ? "bg-white/15" : "hover:bg-white/10"}`} title="Images you uploaded">
+              Uploads
             </Link>
           </li>
           {folders.map((f) => (
@@ -86,6 +96,16 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
         {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
       </aside>
 
+      {uploadsView ? (
+        <div className="space-y-4">
+          <h2 className="text-sm font-medium text-white/70">
+            Uploads · {uploads.length} {uploads.length === 1 ? "image" : "images"}
+            {uploads.length === 120 ? " (showing the newest 120)" : ""}
+          </h2>
+          {uploads.length === 0 && <p className="text-sm text-white/40">No uploaded images yet.</p>}
+          <UploadsGrid images={uploads} />
+        </div>
+      ) : (
       <div className="space-y-4">
         <form className="flex flex-wrap items-end gap-3" action="/library">
           {folder && <input type="hidden" name="folder" value={folder} />}
@@ -164,6 +184,7 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
         <RefreshWhenDone ids={items.filter((g) => g.status !== "succeeded" && g.status !== "failed").map((g) => g.id)} />
         <LibraryGrid items={items} privateView={priv} />
       </div>
+      )}
     </div>
   );
 }

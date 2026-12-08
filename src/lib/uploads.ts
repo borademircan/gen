@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, notLike, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, like, notLike, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
 import { assetView, InputError, START_IMAGE_TYPES, type AssetView } from "@/lib/generations";
@@ -102,6 +102,24 @@ export async function listRecentImages(limit = 24): Promise<AssetView[]> {
         notLike(schema.assets.storageKey, "masks/%"),
         // Nor images someone moved to their private library.
         sql`not exists (select 1 from ${schema.generations} g where g.id = ${schema.assets.generationId} and g.private_to is not null)`,
+      ),
+    )
+    .orderBy(desc(schema.assets.createdAt))
+    .limit(limit);
+  return rows.map(assetView);
+}
+
+/** Images people uploaded (not results, masks or character photos), newest first: the Library's Uploads view. */
+export async function listUploadedImages(limit = 120): Promise<AssetView[]> {
+  const rows = await db()
+    .select()
+    .from(schema.assets)
+    .where(
+      and(
+        eq(schema.assets.type, "image"),
+        isNull(schema.assets.generationId),
+        inArray(schema.assets.contentType, START_IMAGE_TYPES),
+        like(schema.assets.storageKey, "uploads/%"),
       ),
     )
     .orderBy(desc(schema.assets.createdAt))

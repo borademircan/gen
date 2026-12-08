@@ -303,23 +303,47 @@ export async function reviseModels(): Promise<Model[]> {
 async function createImageEdit(user: User, src: Generation, raw: unknown) {
   const parsed = imageEditInput.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
-  const d = parsed.data;
   if (src.status !== "succeeded") throw new InputError("Wait until the image has finished before editing it.");
-  const [asset] = await db().select().from(assets).where(and(eq(assets.id, d.assetId), eq(assets.generationId, src.id)));
+  const [asset] = await db().select().from(assets).where(and(eq(assets.id, parsed.data.assetId), eq(assets.generationId, src.id)));
   if (!asset || asset.type !== "image") throw new InputError("That image isn't part of this result");
-  const opts = { parentId: src.id, meta: { revisionOf: asset.id } };
+  return startImageEdit(user, asset.id, parsed.data, src.id);
+}
+
+/**
+ * An uploaded image that can be edited: a PNG, JPEG or WebP someone uploaded, not part of a result,
+ * and not a painted mask or a character's reference photo.
+ */
+export async function getEditableUpload(assetId: string) {
+  if (!z.string().uuid().safeParse(assetId).success) return null;
+  const [a] = await db().select().from(assets).where(eq(assets.id, assetId));
+  if (!a || a.generationId || a.type !== "image" || !START_IMAGE_TYPES.includes(a.contentType) || !a.storageKey.startsWith("uploads/")) return null;
+  return a;
+}
+
+/** Edit image page, started from an uploaded image: the versions are ordinary results in the library. */
+export async function createUploadEdit(user: User, assetId: string, raw: unknown) {
+  const parsed = imageEditInput.safeParse({ ...(raw && typeof raw === "object" ? raw : {}), assetId });
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const asset = await getEditableUpload(assetId);
+  if (!asset) throw new InputError("That uploaded image can't be edited");
+  return startImageEdit(user, asset.id, parsed.data);
+}
+
+/** Revise or inpaint one image; the new result records which image it was made from. */
+async function startImageEdit(user: User, assetId: string, d: z.infer<typeof imageEditInput>, parentId?: string) {
+  const opts = { parentId, meta: { revisionOf: assetId } };
   if (d.mode === "inpaint") {
     const models = await inpaintModels();
     const model = models.find((m) => m.id === d.modelId) ?? models[0];
     if (!model) throw new InputError("Inpainting needs a fal or Replicate key. Add one on the Keys page.");
-    return createImageGeneration(user, { modelId: model.id, prompt: d.instruction, numImages: 1, inputImageAssetIds: [asset.id], maskAssetId: d.maskAssetId }, opts);
+    return createImageGeneration(user, { modelId: model.id, prompt: d.instruction, numImages: 1, inputImageAssetIds: [assetId], maskAssetId: d.maskAssetId }, opts);
   }
   const models = await reviseModels();
   const model = models.find((m) => m.id === d.modelId) ?? models[0];
   if (!model) throw new InputError("Revising needs a fal key. Add one on the Keys page.");
   return createImageGeneration(
     user,
-    { modelId: model.id, prompt: d.instruction, ...(model.capabilities.editOnly ? {} : { aspectRatio: "auto" }), numImages: 1, inputImageAssetIds: [asset.id] },
+    { modelId: model.id, prompt: d.instruction, ...(model.capabilities.editOnly ? {} : { aspectRatio: "auto" }), numImages: 1, inputImageAssetIds: [assetId] },
     opts,
   );
 }

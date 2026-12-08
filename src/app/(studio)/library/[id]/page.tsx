@@ -123,6 +123,16 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
             <dd>{new Date(g.completedAt).toLocaleString()}</dd>
           </>
         )}
+        {!g.parentId && typeof g.inputs.revisionOf === "string" && (
+          <>
+            <dt className="text-white/50">Edit of</dt>
+            <dd>
+              <Link href={`/edit/${g.inputs.revisionOf}`} className="underline">
+                an uploaded image
+              </Link>
+            </dd>
+          </>
+        )}
         {g.parentId && (
           <>
             <dt className="text-white/50">{typeof g.inputs.editOf === "string" || typeof g.inputs.revisionOf === "string" ? "Edit of" : "Re-run of"}</dt>
