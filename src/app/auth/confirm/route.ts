@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { consumeLoginToken } from "@/lib/auth";
 import { env } from "@/lib/env";
+import { safeNextPath } from "@/lib/next-path";
 import { getSession } from "@/lib/session";
 
 export async function POST(req: Request) {
@@ -15,8 +16,6 @@ export async function POST(req: Request) {
   session.userId = user.id;
   session.signedInAt = Date.now();
   await session.save();
-  // Only same-site relative paths, so the link can't be used to redirect elsewhere.
-  const next = String(form.get("next") ?? "");
-  const safeNext = /^\/(?!\/)[\w\-/]*$/.test(next) ? next : "/";
-  return NextResponse.redirect(new URL(safeNext, base), 303);
+  // Back to where the sign-in started (e.g. a wizard step); only paths on this site.
+  return NextResponse.redirect(new URL(safeNextPath(form.get("next")), base), 303);
 }

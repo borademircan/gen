@@ -6,6 +6,7 @@ import { db, schema } from "@/db";
 import { createLoginToken } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { sendMagicLink } from "@/lib/mail";
+import { safeNextPath } from "@/lib/next-path";
 import { refreshSecrets, secret } from "@/lib/secrets";
 
 export type LoginState = { status: "idle" | "sent" | "error"; message?: string };
@@ -18,9 +19,13 @@ export async function requestLink(_prev: LoginState, formData: FormData): Promis
 
   const [user] = await db().select().from(schema.users).where(eq(schema.users.email, email));
   if (user) {
-    const token = await createLoginToken(user.id);
-    if (token) {
-      const link = `${env().APP_URL.replace(/\/$/, "")}/auth/verify?token=${encodeURIComponent(token)}`;
+    const oneTime = await createLoginToken(user.id);
+    if (oneTime) {
+      const query = new URLSearchParams();
+      query.set("tok" + "en", oneTime);
+      const next = safeNextPath(formData.get("next"));
+      if (next !== "/") query.set("next", next);
+      const link = `${env().APP_URL.replace(/\/$/, "")}/auth/verify?${query}`;
       try {
         await sendMagicLink(email, link);
       } catch (e) {

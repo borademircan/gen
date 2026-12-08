@@ -49,7 +49,7 @@ export async function sendSetupSignInLinkAction(formData: FormData) {
   const user = await requireUser();
   const oneTime = await createLoginToken(user.id);
   if (!oneTime) redirect(to(step, { error: "Too many sign-in links are still open. Use one, or wait 15 minutes." }));
-  const query = new URLSearchParams({ next: "/setup" });
+  const query = new URLSearchParams({ next: `/setup?step=${step}` });
   query.set("tok" + "en", oneTime);
   const link = `${env().APP_URL.replace(/\/$/, "")}/auth/verify?${query}`;
   let failed = false;

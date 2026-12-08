@@ -95,8 +95,8 @@ export default async function SetupPage({ searchParams }: PageProps<"/setup">) {
     }
   } else {
     // After the account exists, the wizard is the owner's: same sign-in as everywhere else.
-    if (!user) redirect("/login");
     const asked = one(sp.step);
+    if (!user) redirect(`/login?${new URLSearchParams({ next: isWizardStep(asked) ? `/setup?step=${asked}` : "/setup" })}`);
     step = isWizardStep(asked) ? asked : isWizardStep(settings.setupStep) ? settings.setupStep : "claude";
     if (step !== settings.setupStep) await setSetupStep(step);
   }

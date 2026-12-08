@@ -3,7 +3,7 @@
 import { useActionState } from "react";
 import { requestLink, type LoginState } from "./actions";
 
-export function LoginForm() {
+export function LoginForm({ next }: { next?: string }) {
   const [state, action, pending] = useActionState<LoginState, FormData>(requestLink, { status: "idle" });
 
   return (
@@ -13,6 +13,7 @@ export function LoginForm() {
           <h1 className="text-xl font-semibold">Gen</h1>
           <p className="text-sm text-white/60">Sign in with your account email.</p>
         </div>
+        {next && <input type="hidden" name="next" value={next} />}
         <input
           name="email"
           type="email"
