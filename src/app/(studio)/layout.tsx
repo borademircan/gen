@@ -6,6 +6,7 @@ import { spendSummary } from "@/lib/budget";
 import { formatUsd } from "@/lib/pricing";
 import { setupPending } from "@/lib/setup";
 import { AssistantPanel } from "./assistant-panel";
+import { JobAlerts } from "./job-alerts";
 import { NavLinks } from "./nav-links";
 import { StudioSidebar } from "./studio-sidebar";
 
@@ -22,6 +23,7 @@ export default async function StudioLayout({ children }: LayoutProps<"/">) {
       {/* Sidebar on wide screens; a scrollable top bar on narrow ones. */}
       <StudioSidebar initialCollapsed={navCollapsed}>
         <NavLinks />
+        <JobAlerts />
 
         <div className="hidden space-y-4 px-3 md:mt-auto md:block md:group-data-[collapsed=true]:hidden">
           <Link href="/spend" className="block space-y-3 rounded-lg hover:opacity-90" aria-label="Spending">

@@ -2,8 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Scene } from "@/lib/animation/source";
 import { requireUser } from "@/lib/auth";
-import { getGenerationView, inpaintModels, isEditableAnimation, listGenerations, reviseModels } from "@/lib/generations";
-import { estimateImageMicros, formatUsd } from "@/lib/pricing";
+import { getGenerationView, imageEditorOptions, isEditableAnimation, listGenerations } from "@/lib/generations";
+import { listRecentImages } from "@/lib/uploads";
 import { ImageEditor } from "./image-editor";
 import { SceneEditor } from "./scene-editor";
 
@@ -35,10 +35,10 @@ export default async function EditPage({ params, searchParams }: PageProps<"/lib
   if (g.kind === "image") {
     const images = g.assets.filter((a) => a.type === "image");
     const current = images.find((a) => a.id === asset) ?? images[0];
-    const [versions, revise, inpaint] = await Promise.all([
+    const [versions, options, faceChoices] = await Promise.all([
       current ? listGenerations({ revisionOf: current.id, limit: 50 }) : Promise.resolve([]),
-      reviseModels(),
-      inpaintModels(),
+      imageEditorOptions(),
+      listRecentImages(24),
     ]);
     // Made from an uploaded image (no parent result): "the version before" is that upload's editor.
     const parent = typeof g.inputs.revisionOf === "string" ? (g.parentId ?? `/edit/${g.inputs.revisionOf}`) : null;
@@ -51,8 +51,8 @@ export default async function EditPage({ params, searchParams }: PageProps<"/lib
             editUrl={`/api/generations/${g.id}/edit`}
             images={images}
             current={current}
-            reviseModels={revise.map((m) => ({ id: m.id, name: m.name, price: formatUsd(estimateImageMicros(m.pricing, null, 1)) }))}
-            inpaintModels={inpaint.map((m) => ({ id: m.id, name: m.name, usd: m.pricing.usd, perMegapixel: m.pricing.unit === "megapixel" }))}
+            {...options}
+            faceChoices={faceChoices}
             versions={versions}
           />
         ) : (

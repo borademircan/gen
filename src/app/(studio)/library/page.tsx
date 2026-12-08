@@ -3,7 +3,7 @@ import { asc, count, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { listFolders } from "@/lib/folders";
-import { listGenerations, type LibraryFilters } from "@/lib/generations";
+import { listGenerations, type GenerationView, type LibraryFilters } from "@/lib/generations";
 import { listUploadedImages } from "@/lib/uploads";
 import { RefreshWhenDone } from "../refresh-when-done";
 import { ConfirmDeleteButton } from "../confirm-delete-button";
@@ -18,6 +18,9 @@ const RANGES: Record<string, { label: string; days: number | null }> = {
   "7d": { label: "Last 7 days", days: 7 },
   "30d": { label: "Last 30 days", days: 30 },
 };
+
+const PAGE = 120;
+const MAX_PAGES = 10;
 
 function one(v: string | string[] | undefined) {
   return typeof v === "string" && v ? v : undefined;
@@ -36,8 +39,12 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
   const folder = one(sp.folder);
   const range = one(sp.range) ?? "all";
   const error = one(sp.error);
+  const q = one(sp.q)?.trim().slice(0, 200);
+  // "Load more" asks for one more page of PAGE items each time (up to MAX_PAGES).
+  const pages = Math.min(MAX_PAGES, Math.max(1, Math.floor(Number(one(sp.pages)) || 1)));
 
-  const filters: LibraryFilters = { limit: 120 };
+  const filters: LibraryFilters = {};
+  if (q) filters.q = q;
   if (kind === "image" || kind === "video" || kind === "lipsync") filters.kind = kind;
   if (model) filters.modelId = model;
   if (status === "succeeded" || status === "failed") filters.status = status;
@@ -51,14 +58,20 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
     filters.from = from;
   }
 
-  const [items, folders, models, [{ failed }], uploads] = await Promise.all([
-    uploadsView ? Promise.resolve([]) : listGenerations(filters),
+  const [{ items, more }, folders, models, [{ failed }], uploads] = await Promise.all([
+    uploadsView ? Promise.resolve({ items: [], more: false }) : loadPages(filters, pages),
     listFolders(),
     db().select({ id: schema.models.id, name: schema.models.name }).from(schema.models).orderBy(asc(schema.models.sortOrder)),
     db().select({ failed: count() }).from(schema.generations).where(eq(schema.generations.status, "failed")),
     uploadsView ? listUploadedImages(120) : Promise.resolve([]),
   ]);
   const activeFolder = folders.find((f) => f.id === folder);
+  const moreHref = () => {
+    const next = new URLSearchParams();
+    for (const [k, v] of Object.entries(sp)) if (typeof v === "string" && v && k !== "pages") next.set(k, v);
+    next.set("pages", String(pages + 1));
+    return `/library?${next}`;
+  };
 
   return (
     <div className="grid gap-6 md:grid-cols-[13rem_1fr]">
@@ -111,6 +124,10 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
           {folder && <input type="hidden" name="folder" value={folder} />}
           {priv && <input type="hidden" name="private" value="1" />}
           <label className="flex flex-col gap-1 text-xs text-white/60">
+            Search
+            <input name="q" type="search" defaultValue={q ?? ""} maxLength={200} placeholder="Words in the prompt or model" className={`${field} w-56`} />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-white/60">
             Type
             <select name="kind" defaultValue={kind ?? ""} className={field}>
               <option value="">All</option>
@@ -157,8 +174,8 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-medium text-white/70">
             {priv ? "Private (only you see these)" : activeFolder ? `Folder: ${activeFolder.name}` : "Library"} · {items.length}
-            {items.length === 120 ? "+" : ""} {items.length === 1 ? "item" : "items"}
-            {items.length === 120 ? " (showing the newest 120)" : ""}
+            {more ? "+" : ""} {items.length === 1 ? "item" : "items"}
+            {q ? ` matching “${q}”` : ""}
           </h2>
           {failed > 0 && (
             // Every failed item in the Library, not just the ones the filters show.
@@ -183,8 +200,30 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
         {items.length === 0 && <p className="text-sm text-white/40">Nothing matches these filters.</p>}
         <RefreshWhenDone ids={items.filter((g) => g.status !== "succeeded" && g.status !== "failed").map((g) => g.id)} />
         <LibraryGrid items={items} privateView={priv} />
+        {more &&
+          (pages < MAX_PAGES ? (
+            <div className="flex justify-center">
+              <Link href={moreHref()} scroll={false} className="rounded-lg border border-white/15 px-4 py-2 text-sm text-white/80 hover:bg-white/10">
+                Load more
+              </Link>
+            </div>
+          ) : (
+            <p className="text-center text-sm text-white/40">Showing the newest {PAGE * MAX_PAGES}. Use the search or filters to find older items.</p>
+          ))}
       </div>
       )}
     </div>
   );
+}
+
+/** The first `pages` pages of matches, and whether there are more after them. */
+async function loadPages(filters: LibraryFilters, pages: number): Promise<{ items: GenerationView[]; more: boolean }> {
+  const items: GenerationView[] = [];
+  for (let i = 0; i < pages; i++) {
+    // One extra row tells whether another page exists.
+    const batch = await listGenerations({ ...filters, offset: i * PAGE, limit: PAGE + 1 });
+    items.push(...batch.slice(0, PAGE));
+    if (batch.length <= PAGE) return { items, more: false };
+  }
+  return { items, more: true };
 }

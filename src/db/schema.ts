@@ -87,6 +87,8 @@ export type ModelCapabilities = {
   requiresMask?: boolean;
   /** Only edits an existing image (Edit image's Revise); hidden from model pickers. */
   editOnly?: boolean;
+  /** A one-step tool on Edit image (no instruction): upscale or remove the background. Not offered for Revise. */
+  tool?: "upscale" | "remove-background";
   /** Internal models (Studio's render): never offered in model pickers. */
   hidden?: boolean;
   /** Training models: allowed step counts. */

@@ -3,8 +3,8 @@ import { notFound, redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
-import { assetView, getEditableUpload, inpaintModels, listGenerations, reviseModels } from "@/lib/generations";
-import { estimateImageMicros, formatUsd } from "@/lib/pricing";
+import { assetView, getEditableUpload, imageEditorOptions, listGenerations } from "@/lib/generations";
+import { listRecentImages } from "@/lib/uploads";
 import { ImageEditor } from "../../library/[id]/edit/image-editor";
 
 // Edit image, started from any image: a generated one goes to its result's editor, an uploaded one is edited here.
@@ -21,7 +21,7 @@ export default async function EditImagePage({ params }: PageProps<"/edit/[assetI
   }
 
   const current = assetView(upload);
-  const [versions, revise, inpaint] = await Promise.all([listGenerations({ revisionOf: current.id, limit: 50 }), reviseModels(), inpaintModels()]);
+  const [versions, options, faceChoices] = await Promise.all([listGenerations({ revisionOf: current.id, limit: 50 }), imageEditorOptions(), listRecentImages(24)]);
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-6">
       <div className="space-y-1">
@@ -38,8 +38,8 @@ export default async function EditImagePage({ params }: PageProps<"/edit/[assetI
         editUrl={`/api/uploads/${current.id}/edit`}
         images={[current]}
         current={current}
-        reviseModels={revise.map((m) => ({ id: m.id, name: m.name, price: formatUsd(estimateImageMicros(m.pricing, null, 1)) }))}
-        inpaintModels={inpaint.map((m) => ({ id: m.id, name: m.name, usd: m.pricing.usd, perMegapixel: m.pricing.unit === "megapixel" }))}
+        {...options}
+        faceChoices={faceChoices}
         versions={versions}
       />
     </div>

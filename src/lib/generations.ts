@@ -6,13 +6,14 @@ import type { Generation, Model, User } from "@/db/schema";
 import { isDryRun, reserveAndCreateGeneration } from "@/lib/budget";
 import { characterSnapshot, getCharacter } from "@/lib/characters";
 import { refreshSecrets, secret } from "@/lib/secrets";
-import { estimateImageMicros, estimateVideoMicros, IMAGE_SIZES, imageCostMicros, MICROS, SUNO_EST_MICROS, type ImageSize } from "@/lib/pricing";
+import { estimateImageMicros, estimateVideoMicros, formatUsd, IMAGE_SIZES, imageCostMicros, MICROS, SUNO_EST_MICROS, type ImageSize } from "@/lib/pricing";
 import { getProvider } from "@/lib/providers";
 import { checkLoraUrl } from "@/lib/loras";
 import { EXTRA_LORA_SCALE, LORA_SCALE } from "@/lib/providers/types";
 import { withLiveVoices } from "@/lib/providers/elevenlabs";
 import { enqueueSubmit } from "@/lib/queue";
 import { imageDimensions } from "@/lib/image-size";
+import { OUTPAINT_SHAPES, type OutpaintShape } from "@/lib/outpaint-shape";
 import { deleteObject, publicUrl, readObject } from "@/lib/storage";
 import { addWaits, waitersOf, type Wait } from "@/lib/waits";
 
@@ -273,16 +274,23 @@ async function createInpaint(
 
 // ---------- Image edits (Edit image page) ----------
 
-const imageEditInput = z.object({
-  /** Which image of the result to change. */
-  assetId: z.string().uuid(),
-  mode: z.enum(["revise", "inpaint"]),
-  instruction: z.string().trim().min(1, "Describe the change").max(2000, "That's too long (2000 characters max)"),
-  /** The model that redraws the whole image (revise) or the painted area (inpaint). */
-  modelId: z.string().nullish(),
-  /** Inpaint: the painted mask. */
-  maskAssetId: z.string().uuid().nullish(),
-});
+const imageEditInput = z
+  .object({
+    /** Which image of the result to change. */
+    assetId: z.string().uuid(),
+    mode: z.enum(["revise", "inpaint", "upscale", "remove-background", "outpaint", "faceswap"]),
+    /** Required for revise and inpaint; an optional note for outpaint and face swap; unused by the one-step tools. */
+    instruction: z.string().trim().max(2000, "That's too long (2000 characters max)").default(""),
+    /** The model that redraws the whole image (revise), the painted area (inpaint, outpaint) or swaps the face. */
+    modelId: z.string().nullish(),
+    /** Inpaint: the painted mask. */
+    maskAssetId: z.string().uuid().nullish(),
+    /** Outpaint: the shape to extend the image to. */
+    shape: z.enum(Object.keys(OUTPAINT_SHAPES) as [OutpaintShape, ...OutpaintShape[]]).nullish(),
+    /** Face swap: the image whose face goes onto this one. */
+    faceAssetId: z.string().uuid().nullish(),
+  })
+  .refine((d) => !["revise", "inpaint"].includes(d.mode) || d.instruction.length > 0, { message: "Describe the change", path: ["instruction"] });
 
 /** Models that inpaint (FLUX Fill on fal, FLUX Fill on Replicate), those whose key is set. */
 export async function inpaintModels(): Promise<Model[]> {
@@ -292,9 +300,42 @@ export async function inpaintModels(): Promise<Model[]> {
 /** Models that can redraw a whole image from an instruction: Nano Banana's edit endpoints, Kontext, Seedream. */
 export async function reviseModels(): Promise<Model[]> {
   return (await listModels("image", { withInpaint: true })).filter(
-    (m) => m.capabilities.editOnly || (m.capabilities.supportsReferences && m.capabilities.aspectRatios),
+    (m) => !m.capabilities.tool && (m.capabilities.editOnly || (m.capabilities.supportsReferences && m.capabilities.aspectRatios)),
   );
 }
+
+/** The one-step tools on Edit image (upscale, remove background), those whose key is set. */
+export async function toolModels(tool: NonNullable<Model["capabilities"]["tool"]>): Promise<Model[]> {
+  return (await listModels("image", { withInpaint: true })).filter((m) => m.capabilities.tool === tool);
+}
+
+/** Face swap: models that take two images and an instruction (Nano Banana's edit endpoints). */
+export async function faceSwapModels(): Promise<Model[]> {
+  return (await reviseModels()).filter((m) => m.capabilities.supportsReferences && m.capabilities.aspectRatios && (m.capabilities.maxReferences ?? 1) >= 2);
+}
+
+/** Everything the Edit image page offers, priced for display (both the result's and the upload's editor). */
+export async function imageEditorOptions() {
+  const [revise, inpaint, face, upscale, cutout] = await Promise.all([
+    reviseModels(),
+    inpaintModels(),
+    faceSwapModels(),
+    toolModels("upscale"),
+    toolModels("remove-background"),
+  ]);
+  const priced = (list: Model[]) => list.map((m) => ({ id: m.id, name: m.name, price: formatUsd(estimateImageMicros(m.pricing, null, 1)) }));
+  return {
+    reviseModels: priced(revise),
+    inpaintModels: inpaint.map((m) => ({ id: m.id, name: m.name, usd: m.pricing.usd, perMegapixel: m.pricing.unit === "megapixel" })),
+    faceSwapModels: priced(face),
+    upscaleModels: priced(upscale),
+    removeBackgroundModels: priced(cutout),
+  };
+}
+
+const FACE_SWAP_PROMPT =
+  "Put the face from the second image onto the person in the first image. Keep everything else from the first image exactly as it is: " +
+  "pose, head angle, expression, hair, skin tone matching the body, clothing, lighting and background. Only the face's identity changes.";
 
 /**
  * A new version of one image of a finished image result: either redrawn as a whole to an
@@ -329,9 +370,41 @@ export async function createUploadEdit(user: User, assetId: string, raw: unknown
   return startImageEdit(user, asset.id, parsed.data);
 }
 
-/** Revise or inpaint one image; the new result records which image it was made from. */
+/** Revise, inpaint, extend, swap a face, upscale or cut out one image; the new result records which image it was made from. */
 async function startImageEdit(user: User, assetId: string, d: z.infer<typeof imageEditInput>, parentId?: string) {
   const opts = { parentId, meta: { revisionOf: assetId } };
+  if (d.mode === "upscale" || d.mode === "remove-background") {
+    const models = await toolModels(d.mode);
+    const model = models.find((m) => m.id === d.modelId) ?? models[0];
+    if (!model) throw new InputError(`${d.mode === "upscale" ? "Upscaling" : "Removing the background"} needs a fal key. Add one on the Keys page.`);
+    const prompt = d.mode === "upscale" ? "Upscaled" : "Background removed";
+    return createImageGeneration(user, { modelId: model.id, prompt, numImages: 1, inputImageAssetIds: [assetId] }, opts);
+  }
+  if (d.mode === "outpaint") {
+    if (!d.shape) throw new InputError("Pick a shape to extend the image to");
+    const models = await inpaintModels();
+    const model = models.find((m) => m.id === d.modelId) ?? models[0];
+    if (!model) throw new InputError("Extending an image needs a fal or Replicate key. Add one on the Keys page.");
+    const [image] = await db().select().from(assets).where(eq(assets.id, assetId));
+    if (!image || image.type !== "image") throw new InputError("That image can't be found");
+    const { prepareOutpaint } = await import("@/lib/outpaint");
+    const prepared = await prepareOutpaint(user, image, d.shape);
+    const prompt = d.instruction || "Continue the picture naturally beyond its edges, matching its style, lighting and perspective.";
+    return createImageGeneration(
+      user,
+      { modelId: model.id, prompt, numImages: 1, inputImageAssetIds: [prepared.imageAssetId], maskAssetId: prepared.maskAssetId },
+      { parentId, meta: { revisionOf: assetId, outpaint: d.shape } },
+    );
+  }
+  if (d.mode === "faceswap") {
+    if (!d.faceAssetId) throw new InputError("Pick the face to use");
+    if (d.faceAssetId === assetId) throw new InputError("Pick a different image for the face");
+    const models = await faceSwapModels();
+    const model = models.find((m) => m.id === d.modelId) ?? models[0];
+    if (!model) throw new InputError("Face swap needs a fal key (Nano Banana). Add one on the Keys page.");
+    const prompt = d.instruction ? `${FACE_SWAP_PROMPT} ${d.instruction}` : FACE_SWAP_PROMPT;
+    return createImageGeneration(user, { modelId: model.id, prompt, aspectRatio: "auto", numImages: 1, inputImageAssetIds: [assetId, d.faceAssetId] }, opts);
+  }
   if (d.mode === "inpaint") {
     const models = await inpaintModels();
     const model = models.find((m) => m.id === d.modelId) ?? models[0];
@@ -1109,8 +1182,20 @@ export type LibraryFilters = {
   privateTo?: string;
   /** Voice page: speech only, without the voice pickers' samples or music made by hidden models (Studio's music lane). */
   speechOnly?: boolean;
+  /** Words in the prompt or the model's name (Library search). */
+  q?: string;
+  /** Skip this many of the newest matches (Library "Load more"). */
+  offset?: number;
   limit?: number;
 };
+
+/**
+ * A Postgres regex matching a search word at the start of a word, taken literally: "cat" finds
+ * "cat" and "cats" but not "location".
+ */
+export function wordStartPattern(text: string): string {
+  return `\\m${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`;
+}
 
 /**
  * The team library is shared: any signed-in member can see every generation, except the ones
@@ -1129,6 +1214,14 @@ export async function listGenerations(f: LibraryFilters = {}): Promise<Generatio
   if (f.status) where.push(eq(generations.status, f.status));
   if (f.from) where.push(gte(generations.createdAt, f.from));
   if (f.to) where.push(lt(generations.createdAt, f.to));
+  const q = f.q?.trim();
+  if (q) {
+    // Every word must start a word in the prompt or the model's name, in any order.
+    for (const word of q.split(/\s+/).slice(0, 8)) {
+      const p = wordStartPattern(word);
+      where.push(sql`(${generations.inputs}->>'prompt' ~* ${p} or ${models.name} ~* ${p})`);
+    }
+  }
   if (f.ids) where.push(inArray(generations.id, f.ids));
   if (f.editOf) where.push(sql`${generations.inputs}->>'editOf' = ${f.editOf}`);
   if (f.revisionOf) where.push(sql`${generations.inputs}->>'revisionOf' = ${f.revisionOf}`);
@@ -1153,8 +1246,10 @@ export async function listGenerations(f: LibraryFilters = {}): Promise<Generatio
     .innerJoin(models, eq(models.id, generations.modelId))
     .innerJoin(users, eq(users.id, generations.userId))
     .where(where.length ? and(...where) : undefined)
-    .orderBy(desc(generations.createdAt))
-    .limit(Math.min(f.limit ?? 60, 200));
+    // id as a tie-break, so pages (offset) never repeat or skip items made at the same moment.
+    .orderBy(desc(generations.createdAt), desc(generations.id))
+    .limit(Math.min(f.limit ?? 60, 200))
+    .offset(Math.max(0, f.offset ?? 0));
   if (rows.length === 0) return [];
 
   const assetRows = await db()
@@ -1180,6 +1275,37 @@ export async function listGenerations(f: LibraryFilters = {}): Promise<Generatio
     userEmail,
     privateTo: gen.privateTo,
     assets: assetRows.filter((a) => a.generationId === gen.id).map(assetView),
+  }));
+}
+
+export type JobActivity = { id: string; kind: Generation["kind"]; status: Generation["status"]; prompt: string; modelName: string; completedAt: string | null };
+
+/**
+ * For the "job finished" alerts: this person's jobs that are still going, and the ones that finished
+ * in the last 10 minutes. Voice-picker samples are left out.
+ */
+export async function jobActivity(userId: string): Promise<JobActivity[]> {
+  const since = new Date(Date.now() - 10 * 60 * 1000);
+  const rows = await db()
+    .select({ gen: generations, modelName: models.name })
+    .from(generations)
+    .innerJoin(models, eq(models.id, generations.modelId))
+    .where(
+      and(
+        eq(generations.userId, userId),
+        or(inArray(generations.status, ["queued", "running", "finalizing"]), gte(generations.completedAt, since)),
+        sql`coalesce(${generations.inputs}->>'preview', 'false') <> 'true'`,
+      ),
+    )
+    .orderBy(desc(generations.createdAt))
+    .limit(50);
+  return rows.map(({ gen, modelName }) => ({
+    id: gen.id,
+    kind: gen.kind,
+    status: gen.status,
+    prompt: String(gen.inputs.prompt ?? gen.inputs.text ?? "").slice(0, 140),
+    modelName,
+    completedAt: gen.completedAt?.toISOString() ?? null,
   }));
 }
 

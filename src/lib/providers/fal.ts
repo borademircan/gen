@@ -54,6 +54,8 @@ type Family =
   | "flux-fill"
   | "kontext"
   | "seedream-edit"
+  | "recraft-upscale"
+  | "bria-remove-background"
   | "nano-banana"
   | "kling"
   | "veo"
@@ -76,6 +78,8 @@ function family(model: Model): Family {
   if (e === "fal-ai/flux-pro/v1/fill") return "flux-fill";
   if (e.startsWith("fal-ai/flux-pro/kontext")) return "kontext";
   if (e.startsWith("fal-ai/bytedance/seedream/") && e.endsWith("/edit")) return "seedream-edit";
+  if (e === "fal-ai/recraft/upscale/crisp") return "recraft-upscale";
+  if (e === "fal-ai/bria/background/remove") return "bria-remove-background";
   if (e.startsWith("fal-ai/flux")) return "flux";
   if (e.startsWith("fal-ai/nano-banana")) return "nano-banana";
   if (e.startsWith("fal-ai/kling-video")) return "kling";
@@ -144,6 +148,11 @@ export function toFalInput(
     if (!referenceUrls?.[0] || !maskUrl) throw new Error("Inpainting needs the image and the painted mask");
     // Most permissive tolerance, in line with the safety checker being off elsewhere (owner's request).
     return { prompt: i.prompt, image_url: referenceUrls[0], mask_url: maskUrl, num_images: 1, output_format: "png", safety_tolerance: "6" };
+  }
+  if (f === "recraft-upscale" || f === "bria-remove-background") {
+    // One-step tools: just the image. No prompt (Bria charges more with one).
+    if (!referenceUrls?.[0]) throw new Error("This tool works on one image: send it");
+    return f === "recraft-upscale" ? { image_url: referenceUrls[0], enable_safety_checker: false } : { image_url: referenceUrls[0] };
   }
   if (f === "kontext" || f === "seedream-edit") {
     const i = inputs as ImageInputs;
@@ -307,7 +316,9 @@ export const falProvider: ModelProvider = {
       };
     }
 
-    const images = data?.images ?? [];
+    // One-step tools (upscale, background removal) answer with a single "image".
+    const single = (res.data as { image?: FalImage }).image;
+    const images = data?.images ?? (single?.url ? [single] : []);
     if (images.length === 0) throw new Error("fal returned no images");
     // fal's safety checker returns a black image (and still bills it) for anything it flags.
     const flags = (res.data as { has_nsfw_concepts?: boolean[] }).has_nsfw_concepts ?? [];
