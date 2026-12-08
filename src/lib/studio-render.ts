@@ -3,13 +3,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { renderTransparentFrames, snapshotHtml } from "@/lib/animation/render";
-import { FPS, outputSize, overlap, titleCardHtml, totalLength, xfadeName, type Scene, type Timeline } from "@/lib/studio-timeline";
+import { effectCorners, FPS, outputSize, overlap, titleCardHtml, totalLength, xfadeName, type Scene, type Timeline } from "@/lib/studio-timeline";
 
 // Renders a Studio timeline to MP4 with ffmpeg: every scene is scaled to the output size (fitted,
 // with black bars where the shape differs), given a sound track (its own, or silence), then joined
 // pairwise with an xfade/acrossfade (or a plain concat for a cut). Title cards are drawn to a PNG
-// in the headless browser first, so they look the same as in the editor. Voice-overs and music are
-// then mixed over the joined sound, each at its place, volume and fades. Overlays (animated HTML
+// in the headless browser first, so they look the same as in the editor. An image's camera move
+// (Ken Burns, zoom, pan) is a perspective warp per frame, sampled below a pixel. Voice-overs and
+// music are then mixed over the joined sound, each at its place, volume and fades. Overlays (animated HTML
 // with a see-through background) are recorded to PNG frames and laid over the picture. Runs in the worker.
 
 export type StudioMedia = Map<string, { data: Buffer; contentType: string }>;
@@ -42,6 +43,14 @@ async function hasAudio(file: string): Promise<boolean> {
 const n = (v: number) => v.toFixed(3);
 const fitTo = (W: number, H: number) => `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1`;
 
+/** An image's camera move (after it's fitted to W×H), at progress `p`: a number, or an expression per frame. */
+function effectFilter(s: Scene, W: number, H: number, p: string): string {
+  if (s.type !== "image" || !s.effect) return "";
+  const c = effectCorners(s.effect, p, W, H);
+  const corners = Object.entries(c).map(([k, v]) => `${k}='${v}'`).join(":");
+  return `,perspective=${corners}:sense=source:interpolation=cubic${p.includes("in") ? ":eval=frame" : ""}`;
+}
+
 /** One frame of a scene as it renders (W×H PNG): its first, or its last (a short clip holds its last frame). */
 async function sceneStill(s: Scene, which: "first" | "last", W: number, H: number, media: StudioMedia, work: string, tag: string, signal?: AbortSignal): Promise<Buffer> {
   if (s.type === "gen") throw new Error("That scene is still being generated");
@@ -57,7 +66,7 @@ async function sceneStill(s: Scene, which: "first" | "last", W: number, H: numbe
   await writeFile(file, m.data);
   if (s.type === "image" || which === "first") {
     const seek = s.type === "video" ? ["-ss", n(s.inS)] : [];
-    await run("ffmpeg", ["-y", "-v", "error", ...seek, "-i", file, "-vf", fitTo(W, H), "-frames:v", "1", out], signal);
+    await run("ffmpeg", ["-y", "-v", "error", ...seek, "-i", file, "-vf", fitTo(W, H) + effectFilter(s, W, H, which === "first" ? "0" : "1"), "-frames:v", "1", out], signal);
   } else {
     // Play the scene's part of the clip (holding its last frame if it's short) and keep the final frame.
     const d = n(s.d);
@@ -132,7 +141,9 @@ export async function renderStudio(
         }
         args.push("-loop", "1", "-framerate", String(FPS), "-t", d, "-i", file);
         const v = input++;
-        filters.push(`[${v}:v]${fit},trim=duration=${d},setpts=PTS-STARTPTS[v${i}]`);
+        // `in` counts frames from 0, so the move ends on the scene's last frame.
+        const move = effectFilter(s, W, H, `in/${Math.max(1, Math.round(s.d * FPS) - 1)}`);
+        filters.push(`[${v}:v]${fit}${move},trim=duration=${d},setpts=PTS-STARTPTS[v${i}]`);
       } else {
         args.push("-f", "lavfi", "-t", d, "-i", `color=c=0x${s.color.slice(1)}:s=${W}x${H}:r=${FPS}`);
         const v = input++;

@@ -18,6 +18,8 @@ import {
   TITLE_FONT,
   TITLE_SIZE,
   TRANSITIONS,
+  IMAGE_EFFECTS,
+  effectView,
   outputSize,
   overlap,
   overlayDoc,
@@ -26,6 +28,7 @@ import {
   snapToFrame,
   timecode,
   totalLength,
+  type ImageEffect,
   type Overlay,
   type Scene,
   type Sound,
@@ -1135,6 +1138,21 @@ export function StudioEditor({
                   {sMedia?.durationS != null && s.inS + s.d > sMedia.durationS && <span className="text-amber-200">The clip is {sMedia.durationS} s long; its last frame holds after that.</span>}
                 </label>
               )}
+              {s.type === "image" && (
+                <label className="flex flex-col gap-1 text-xs text-white/60">
+                  Camera move
+                  <select
+                    value={s.effect ?? ""}
+                    onChange={(e) => update(sel.i, { effect: (e.target.value || undefined) as ImageEffect | undefined })}
+                    className="rounded-md border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white"
+                  >
+                    <option value="">None (still)</option>
+                    {IMAGE_EFFECTS.map((e) => (
+                      <option key={e}>{e}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {s.type === "text" && (
                 <label className="flex flex-col gap-1 text-xs text-white/60">
                   Title
@@ -1511,9 +1529,13 @@ function SceneLayer({ scene, gen, item, local, playing, volume }: { scene: Scene
       </div>
     );
   if (!item) return <div className="absolute inset-0 flex items-center justify-center text-sm text-white/50">This {scene.type} is no longer in the library</div>;
-  if (scene.type === "image")
+  if (scene.type === "image") {
+    // The same view the render shows at this moment: a zoom from the view's top-left corner.
+    const v = scene.effect ? effectView(scene.effect, Math.max(0, local) / scene.d) : null;
+    const move = v ? { transformOrigin: "0 0", transform: `scale(${v.zoom}) translate(${-v.left * 100}%, ${-v.top * 100}%)` } : undefined;
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={item.url} alt="" className="absolute inset-0 h-full w-full object-contain" />;
+    return <img src={item.url} alt="" className="absolute inset-0 h-full w-full object-contain" style={move} />;
+  }
   return <video ref={video} src={item.url} playsInline preload="auto" className="absolute inset-0 h-full w-full object-contain" />;
 }
 

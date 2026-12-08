@@ -9,7 +9,7 @@ import { createSpeechGeneration, createVideoGeneration, enqueueOrRelease, InputE
 import { publicUrl } from "@/lib/storage";
 import { MICROS } from "@/lib/pricing";
 import { secret } from "@/lib/secrets";
-import { emptyTimeline, MAX_OVERLAYS, MAX_SCENE_S, MAX_SCENES, MAX_SOUNDS, outputSize, sceneStarts, TRANSITIONS, timelineSchema, totalLength, type Overlay, type Scene, type Sound, type Timeline } from "@/lib/studio-timeline";
+import { emptyTimeline, IMAGE_EFFECTS, MAX_OVERLAYS, MAX_SCENE_S, MAX_SCENES, MAX_SOUNDS, outputSize, sceneStarts, TRANSITIONS, timelineSchema, totalLength, type Overlay, type Scene, type Sound, type Timeline } from "@/lib/studio-timeline";
 import { changeOverlay, writeOverlay } from "@/lib/studio-overlay";
 
 // Studio projects: a timeline of library clips, images, color screens and title cards, saved as
@@ -436,6 +436,7 @@ export async function studioProjectSummary(user: User, id: string) {
       ...(s.prompt ? { description: s.prompt } : {}),
       ...(s.type === "video" || s.type === "image" ? { assetId: s.assetId } : {}),
       ...(s.type === "text" ? { text: s.text } : {}),
+      ...(s.type === "image" && s.effect ? { cameraMove: s.effect } : {}),
       ...(s.type === "gen" ? { status: "being generated" } : {}),
     })),
     transitions: t.transitions.map((x, i) => `${i}→${i + 1}: ${x.name}${x.name === "Cut" ? "" : ` ${x.d}s`}`),
@@ -537,12 +538,14 @@ const updateSceneInput = z.object({
   lengthS: z.number().min(0.5).max(MAX_SCENE_S).optional(),
   description: z.string().trim().max(2000).optional(),
   text: z.string().max(200).optional(),
+  /** An image's camera move; "None" keeps it still. */
+  cameraMove: z.enum(["None", ...IMAGE_EFFECTS]).optional(),
   /** The transition from this scene into the next. */
   transitionAfter: z.object({ name: z.enum(TRANSITIONS.map((x) => x.name) as [string, ...string[]]), lengthS: z.number().min(0).max(2).optional() }).optional(),
   remove: z.boolean().optional(),
 });
 
-/** Renames, retimes, describes or removes scene `index`, or sets the transition after it. Free. */
+/** Renames, retimes, describes or removes scene `index`, sets an image's camera move, or the transition after it. Free. */
 export async function updateProjectScene(user: User, id: string, raw: unknown): Promise<StudioProject> {
   const parsed = updateSceneInput.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
@@ -560,6 +563,10 @@ export async function updateProjectScene(user: User, id: string, raw: unknown): 
   if (a.lengthS) s.d = a.lengthS;
   if (a.description != null) s.prompt = a.description || undefined;
   if (a.text != null && s.type === "text") s.text = a.text;
+  if (a.cameraMove) {
+    if (s.type !== "image") throw new InputError("Only an image scene has a camera move");
+    s.effect = a.cameraMove === "None" ? undefined : a.cameraMove;
+  }
   if (a.transitionAfter) {
     if (a.index >= t.transitions.length) throw new InputError("The last scene has no transition after it");
     const name = a.transitionAfter.name as Timeline["transitions"][number]["name"];

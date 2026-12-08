@@ -22,6 +22,7 @@ import {
 } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
 import { importStock, searchStock } from "@/lib/stock";
+import { IMAGE_EFFECTS } from "@/lib/studio-timeline";
 import {
   addLibrarySound,
   addOverlay,
@@ -98,7 +99,7 @@ Studio (video projects: scenes on a timeline): see them with list_studio_project
 
 Making a whole video from a script (in a Studio project: the open one, or create_studio_project with the right shape):
 1. Plan first: split the script into scenes, and for each give its picture (stock, a library item, a title card, or a generated clip), its length, and its voice-over line. Show the plan as a short table and agree it with the person.
-2. Lay out the free parts: add_studio_scene for title cards, library items and placeholders (a dark color screen with the scene's description, to be replaced), stock via search_stock choices + add_stock_to_studio. Set lengths and transitions with update_studio_scene.
+2. Lay out the free parts: add_studio_scene for title cards, library items and placeholders (a dark color screen with the scene's description, to be replaced), stock via search_stock choices + add_stock_to_studio. Set lengths, transitions and image camera moves (Ken Burns keeps stills alive) with update_studio_scene.
 3. Paid parts go one at a time, each quoted and approved on its own: quote_studio_clip for a generated clip (mode "animate" on an image scene, or "new"; to replace a placeholder, make it "new" after it, then remove the placeholder), then wait for approval, run_quote, and only then quote the next. Never bundle several paid parts into one approval.
 4. Voice-over: one quote_studio_voice per line, placed at its scene's startS (get_studio_project), each approved on its own. Use one voice for the whole video. Keep each line shorter than its scene; lengthen the scene if needed.
 5. Music: library audio with add_studio_sound (free), or quote_studio_music for the whole length (volume ~0.35 under a voice-over).
@@ -251,7 +252,7 @@ const TOOLS = {
     },
   },
   update_studio_scene: {
-    description: "Changes scene index: name, length, description, title text, the transition into the next scene, or remove it. Free. Returns the project.",
+    description: "Changes scene index: name, length, description, title text, an image's camera move (Ken Burns, zoom or pan across the scene), the transition into the next scene, or remove it. Free. Returns the project.",
     shape: {
       projectId: id,
       index: z.number().int().min(0),
@@ -259,6 +260,7 @@ const TOOLS = {
       lengthS: z.number().min(0.5).max(60).optional(),
       description: z.string().max(2000).optional(),
       text: z.string().max(200).optional(),
+      cameraMove: z.enum(["None", ...IMAGE_EFFECTS]).optional().describe("Image scenes only: a slow move over the still"),
       transitionAfter: z.object({ name: z.string().describe("Cut, Crossfade, Fade to black, Fade to white, Slide left, Push up, Wipe left, Circle open, Zoom in, Dissolve, Pixelize or Clock wipe"), lengthS: z.number().min(0).max(2).optional() }).optional(),
       remove: z.boolean().optional(),
     },

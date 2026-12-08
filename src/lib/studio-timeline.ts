@@ -37,13 +37,59 @@ const SIZES: Record<(typeof RESOLUTIONS)[number], Record<(typeof RATIOS)[number]
 const level = z.number().min(0).max(2);
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Colors are #rrggbb");
 const length = z.number().min(MIN_SCENE_S).max(MAX_SCENE_S);
+/**
+ * Camera moves over a still image. Each goes from one view to another at an even speed across the
+ * scene: `z` is the zoom (1 = the whole frame), `x`/`y` where the view sits in the room the zoom
+ * leaves (0 = left/top edge, 0.5 = centre, 1 = right/bottom edge).
+ */
+export const IMAGE_EFFECTS = ["Ken Burns", "Zoom in", "Zoom out", "Pan left", "Pan right", "Pan up", "Pan down"] as const;
+export type ImageEffect = (typeof IMAGE_EFFECTS)[number];
+type View = { z: number; x: number; y: number };
+const EFFECT_PATHS: Record<ImageEffect, [View, View]> = {
+  "Ken Burns": [{ z: 1.05, x: 0.2, y: 0.75 }, { z: 1.3, x: 0.7, y: 0.3 }],
+  "Zoom in": [{ z: 1, x: 0.5, y: 0.5 }, { z: 1.25, x: 0.5, y: 0.5 }],
+  "Zoom out": [{ z: 1.25, x: 0.5, y: 0.5 }, { z: 1, x: 0.5, y: 0.5 }],
+  "Pan left": [{ z: 1.2, x: 1, y: 0.5 }, { z: 1.2, x: 0, y: 0.5 }],
+  "Pan right": [{ z: 1.2, x: 0, y: 0.5 }, { z: 1.2, x: 1, y: 0.5 }],
+  "Pan up": [{ z: 1.2, x: 0.5, y: 1 }, { z: 1.2, x: 0.5, y: 0 }],
+  "Pan down": [{ z: 1.2, x: 0.5, y: 0 }, { z: 1.2, x: 0.5, y: 1 }],
+};
+
+/**
+ * The part of the frame shown at progress p (0 to 1) through the scene, as shares of the frame:
+ * its left and top edges and its zoom (it is 1/zoom of the frame wide and high).
+ */
+export function effectView(effect: ImageEffect, p: number): { left: number; top: number; zoom: number } {
+  const [a, b] = EFFECT_PATHS[effect];
+  const k = Math.max(0, Math.min(1, p));
+  const mix = (u: number, v: number) => u + (v - u) * k;
+  const zoom = mix(a.z, b.z);
+  return { zoom, left: (1 - 1 / zoom) * mix(a.x, b.x), top: (1 - 1 / zoom) * mix(a.y, b.y) };
+}
+
+/**
+ * The same view as ffmpeg expressions in `p` (an expression for the progress): the corners for its
+ * perspective filter, so the move is sampled below a pixel and doesn't judder.
+ */
+export function effectCorners(effect: ImageEffect, p: string, W: number, H: number): Record<"x0" | "y0" | "x1" | "y1" | "x2" | "y2" | "x3" | "y3", string> {
+  const [a, b] = EFFECT_PATHS[effect];
+  const mix = (u: number, v: number) => `(${u}+${v - u}*(${p}))`;
+  const z = mix(a.z, b.z);
+  const w = `(${W}/${z})`;
+  const h = `(${H}/${z})`;
+  const l = `((${W}-${w})*${mix(a.x, b.x)})`;
+  const t = `((${H}-${h})*${mix(a.y, b.y)})`;
+  return { x0: l, y0: t, x1: `(${l}+${w})`, y1: t, x2: l, y2: `(${t}+${h})`, x3: `(${l}+${w})`, y3: `(${t}+${h})` };
+}
+
 /** `prompt`: the storyboard's note for the shot (what happens in it), used when it's animated. */
 const base = { id: z.string().min(1).max(64), name: z.string().max(80), d: length, prompt: z.string().max(2000).optional() };
 
 export const sceneSchema = z.discriminatedUnion("type", [
   /** A library video, from `inS` seconds in. If it's shorter than the scene, its last frame holds. `volume`: its own sound. */
   z.object({ ...base, type: z.literal("video"), assetId: z.string().uuid(), inS: z.number().min(0).max(3600), volume: level.optional() }),
-  z.object({ ...base, type: z.literal("image"), assetId: z.string().uuid() }),
+  /** `effect`: a slow camera move over the still (Ken Burns, zooms, pans) across the scene's length. */
+  z.object({ ...base, type: z.literal("image"), assetId: z.string().uuid(), effect: z.enum(IMAGE_EFFECTS).optional() }),
   z.object({ ...base, type: z.literal("color"), color: hex }),
   z.object({ ...base, type: z.literal("text"), color: hex, textColor: hex, text: z.string().max(200) }),
   /** A clip still being generated (e.g. between two scenes); it becomes a video scene once the job succeeds. */
