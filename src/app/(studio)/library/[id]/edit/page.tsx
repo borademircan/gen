@@ -4,6 +4,7 @@ import type { Scene } from "@/lib/animation/source";
 import { requireUser } from "@/lib/auth";
 import { getGenerationView, imageEditorOptions, isEditableAnimation, listGenerations } from "@/lib/generations";
 import { listRecentImages } from "@/lib/uploads";
+import { Icon, IconLink, Notice, PageHeader } from "@/components/ui";
 import { ImageEditor } from "./image-editor";
 import { SceneEditor } from "./scene-editor";
 
@@ -16,19 +17,20 @@ export default async function EditPage({ params, searchParams }: PageProps<"/lib
   if (!g || (g.privateTo && g.privateTo !== user.id) || (g.kind !== "image" && g.modelId !== "html-animation")) notFound();
 
   const header = (title: string, parent: string | null) => (
-    <div className="space-y-1">
-      <div className="flex flex-wrap items-center gap-3 text-sm text-white/50">
-        <Link href={`/library/${g.id}`} className="hover:text-white">
-          ← Back
-        </Link>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <IconLink href={`/library/${g.id}`} icon="back" label="Back" size="sm" tip="right" />
         {parent && (
-          <Link href={parent.startsWith("/") ? parent : `/library/${parent}/edit`} className="hover:text-white">
+          <Link
+            href={parent.startsWith("/") ? parent : `/library/${parent}/edit`}
+            className="inline-flex items-center gap-1.5 text-caption text-ink-muted transition-colors hover:text-ink"
+          >
+            <Icon name="left" className="size-3.5" />
             Edit the version before this one
           </Link>
         )}
       </div>
-      <h1 className="text-xl font-semibold">{title}</h1>
-      <p className="line-clamp-2 text-sm text-white/60">{g.prompt}</p>
+      <PageHeader title={title} description={<span className="line-clamp-2">{g.prompt}</span>} className="mb-0!" />
     </div>
   );
 
@@ -43,7 +45,7 @@ export default async function EditPage({ params, searchParams }: PageProps<"/lib
     // Made from an uploaded image (no parent result): "the version before" is that upload's editor.
     const parent = typeof g.inputs.revisionOf === "string" ? (g.parentId ?? `/edit/${g.inputs.revisionOf}`) : null;
     return (
-      <div className="mx-auto max-w-5xl space-y-6 p-6">
+      <div className="mx-auto max-w-5xl space-y-(--space-section)">
         {header("Edit image", parent)}
         {g.status === "succeeded" && current ? (
           <ImageEditor
@@ -56,7 +58,7 @@ export default async function EditPage({ params, searchParams }: PageProps<"/lib
             versions={versions}
           />
         ) : (
-          <p className="rounded-lg border border-white/10 p-4 text-sm text-white/60">This image isn&apos;t finished yet. Come back when it is.</p>
+          <Notice tone="info">This image isn&apos;t finished yet. Come back when it is.</Notice>
         )}
       </div>
     );
@@ -68,16 +70,16 @@ export default async function EditPage({ params, searchParams }: PageProps<"/lib
   const parent = typeof g.inputs.editOf === "string" ? g.inputs.editOf : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-(--space-section)">
       {header("Edit video", parent)}
       {isEditableAnimation(g) && video ? (
         <SceneEditor id={g.id} videoUrl={video.url} scenes={scenes} versions={versions} />
       ) : (
-        <p className="rounded-lg border border-white/10 p-4 text-sm text-white/60">
+        <Notice tone="info">
           {g.status !== "succeeded"
             ? "This video isn't finished yet. Come back when it is."
             : "This video can't be edited: it was made before editing existed. Make it again to edit it."}
-        </p>
+        </Notice>
       )}
     </div>
   );

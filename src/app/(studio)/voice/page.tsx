@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/ui";
 import { listGenerations, listModels } from "@/lib/generations";
 import { VoiceForm, type VoiceModel } from "./voice-form";
 
@@ -21,12 +22,9 @@ export default async function VoicePage() {
     };
   });
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
-      <div>
-        <h1 className="text-xl font-semibold">Voice</h1>
-        <p className="text-sm text-white/50">Turn a script into speech. Results are saved to the library.</p>
-      </div>
+    <>
+      <PageHeader icon="voice" title="Voice" description="Turn a script into speech. Results are saved to the library." />
       <VoiceForm models={voiceModels} initial={recent} />
-    </div>
+    </>
   );
 }

@@ -3,14 +3,15 @@ import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { spendSummary, startOfUtcMonth } from "@/lib/budget";
 import { formatUsd } from "@/lib/pricing";
+import { Badge, EmptyState, PageHeader, Panel, StatTile } from "@/components/ui";
 
 const { spendLedger, generations, models } = schema;
 
 function Bar({ value, max }: { value: number; max: number }) {
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
   return (
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-      <div className="h-full bg-emerald-400" style={{ width: `${pct}%` }} />
+    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+      <div className="bg-flare h-full rounded-full" style={{ width: `${pct}%` }} />
     </div>
   );
 }
@@ -49,77 +50,80 @@ export default async function SpendPage() {
   const modelMax = Math.max(1, ...byModel.map((r) => Number(r.total)));
 
   return (
-    <div className="space-y-8">
-      <section className="grid gap-4 sm:grid-cols-3">
-        {[
-          { label: "Today", value: formatUsd(summary.todayMicros) },
-          { label: "This month", value: formatUsd(summary.monthMicros) },
-          { label: "Running now (estimated)", value: formatUsd(summary.runningMicros) },
-        ].map((c) => (
-          <div key={c.label} className="rounded-xl border border-white/10 bg-white/5 p-4">
-            <p className="text-xs text-white/50">{c.label}</p>
-            <p className="text-xl font-semibold">{c.value}</p>
-          </div>
-        ))}
-      </section>
-      <p className="text-xs text-white/50">
-        There are no spending limits; this page is how you keep an eye on cost. Months and days are in UTC. Costs come from providers&apos; published prices
-        (BytePlus: their billed token count × price), not from your invoices. Claude (the assistant and scripts) runs on your Claude plan and isn\u2019t counted here. &ldquo;Simulated&rdquo; rows are the free mock models.
-      </p>
+    <div>
+      <PageHeader icon="spend"
+        eyebrow="Manage"
+        title="Spend"
+        description={
+          <>
+            There are no spending limits; this page is how you keep an eye on cost. Months and days are in UTC. Costs come from providers&apos; published prices
+            (BytePlus: their billed token count × price), not from your invoices. Claude (the assistant and scripts) runs on your Claude plan and isn&rsquo;t counted
+            here. &ldquo;Simulated&rdquo; rows are the free mock models.
+          </>
+        }
+      />
 
-      <div className="max-w-xl">
-        <section className="space-y-3">
-          <h2 className="text-sm font-medium text-white/70">This month by model</h2>
-          {byModel.length === 0 && <p className="text-sm text-white/40">No spending yet this month.</p>}
-          <ul className="space-y-2 text-sm">
-            {byModel.map((r) => (
-              <li key={r.name} className="space-y-1">
-                <div className="flex justify-between gap-3">
-                  <span className="truncate">
-                    {r.name} <span className="text-white/40">× {r.count}</span>
-                  </span>
-                  <span>{formatUsd(Number(r.total))}</span>
-                </div>
-                <Bar value={Number(r.total)} max={modelMax} />
-              </li>
-            ))}
-          </ul>
+      <div className="space-y-(--space-section)">
+        <section className="grid gap-4 sm:grid-cols-3">
+          <StatTile label="Today" value={formatUsd(summary.todayMicros)} icon="clock" />
+          <StatTile label="This month" value={formatUsd(summary.monthMicros)} icon="spend" />
+          <StatTile label="Running now (estimated)" value={formatUsd(summary.runningMicros)} icon="refresh" />
         </section>
-      </div>
 
-      <section className="space-y-3">
-        <h2 className="text-sm font-medium text-white/70">Latest charges</h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="text-xs text-white/50">
-              <tr>
-                <th className="py-1 pr-4 font-normal">When</th>
-                <th className="py-1 pr-4 font-normal">Model</th>
-                <th className="py-1 pr-4 text-right font-normal">Amount</th>
-                <th className="py-1 font-normal">Basis</th>
-              </tr>
-            </thead>
-            <tbody>
-              {recent.map((r, i) => (
-                <tr key={i} className="border-t border-white/5">
-                  <td className="py-1 pr-4 whitespace-nowrap">{r.at.toLocaleString()}</td>
-                  <td className="py-1 pr-4">
-                    {r.generationId ? (
-                      <a href={`/library/${r.generationId}`} className="hover:underline">
-                        {r.model ?? "—"}
-                      </a>
-                    ) : (
-                      (r.model ?? "—")
-                    )}
-                  </td>
-                  <td className="py-1 pr-4 text-right tabular-nums">{formatUsd(r.amount)}</td>
-                  <td className="py-1 text-white/50">{r.basis === "simulated" ? "simulated" : "list price"}</td>
-                </tr>
+        <div className="grid items-start gap-(--space-section) lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <Panel title="This month by model">
+            {byModel.length === 0 && <EmptyState icon="spend" title="No spending yet this month." className="py-8" />}
+            <ul className="space-y-4">
+              {byModel.map((r) => (
+                <li key={r.name} className="space-y-1.5">
+                  <div className="flex items-baseline justify-between gap-3 text-body">
+                    <span className="min-w-0 truncate text-ink">
+                      {r.name} <span className="font-mono text-caption tabular-nums text-ink-faint">× {r.count}</span>
+                    </span>
+                    <span className="font-mono tabular-nums text-ink">{formatUsd(Number(r.total))}</span>
+                  </div>
+                  <Bar value={Number(r.total)} max={modelMax} />
+                </li>
               ))}
-            </tbody>
-          </table>
+            </ul>
+          </Panel>
+
+          <Panel title="Latest charges" bodyClassName="px-0 pt-2">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-body">
+                <thead className="text-caption text-ink-muted">
+                  <tr>
+                    <th className="py-2 pr-4 pl-(--space-card) font-normal">When</th>
+                    <th className="py-2 pr-4 font-normal">Model</th>
+                    <th className="py-2 pr-4 text-right font-normal">Amount</th>
+                    <th className="py-2 pr-(--space-card) font-normal">Basis</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recent.map((r, i) => (
+                    <tr key={i} className="border-t border-line transition-colors hover:bg-white/[0.03]">
+                      <td className="py-2 pr-4 pl-(--space-card) whitespace-nowrap text-ink-muted">{r.at.toLocaleString()}</td>
+                      <td className="py-2 pr-4 text-ink">
+                        {r.generationId ? (
+                          <a href={`/library/${r.generationId}`} className="hover:text-accent-strong hover:underline">
+                            {r.model ?? "—"}
+                          </a>
+                        ) : (
+                          (r.model ?? "—")
+                        )}
+                      </td>
+                      <td className="py-2 pr-4 text-right font-mono tabular-nums text-ink">{formatUsd(r.amount)}</td>
+                      <td className="py-2 pr-(--space-card)">
+                        <Badge tone={r.basis === "simulated" ? "neutral" : "info"}>{r.basis === "simulated" ? "simulated" : "list price"}</Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Panel>
         </div>
-      </section>
+      </div>
     </div>
   );
 }

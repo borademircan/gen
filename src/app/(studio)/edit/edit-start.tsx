@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import type { AssetView } from "@/lib/generations";
-import { IconButton } from "../studio/studio-icons";
+import { EmptyState, IconButton, Notice, Section } from "@/components/ui";
 
 /** Upload a PNG, JPEG or WebP (it opens in the editor), or pick a recent library image. */
 export function EditStart({ images }: { images: AssetView[] }) {
@@ -29,37 +29,38 @@ export function EditStart({ images }: { images: AssetView[] }) {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <input
-          ref={input}
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = "";
-            if (f) void upload(f);
-          }}
-        />
-        <IconButton icon="upload" label={busy ? "Uploading…" : "Upload an image"} variant="primary" tip="bottom" disabled={busy} onClick={() => input.current?.click()} />
-        <span className="text-sm text-white/60">{busy ? "Uploading…" : "PNG, JPEG or WebP, up to 20 MB"}</span>
-        {error && (
-          <p role="alert" className="text-sm text-red-400">
-            {error}
-          </p>
-        )}
+    <div className="flex flex-col gap-(--space-section)">
+      <div className="space-y-3">
+        <div className="glass-2 flex flex-wrap items-center gap-4 rounded-card border-dashed p-(--space-card)">
+          <input
+            ref={input}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) void upload(f);
+            }}
+          />
+          <IconButton icon="upload" label={busy ? "Uploading…" : "Upload an image"} variant="flare" size="lg" tip="bottom" busy={busy} disabled={busy} onClick={() => input.current?.click()} />
+          <span className="text-body text-ink-muted">{busy ? "Uploading…" : "PNG, JPEG or WebP, up to 20 MB"}</span>
+        </div>
+        {error && <Notice tone="danger">{error}</Notice>}
       </div>
 
-      <div className="space-y-2">
-        <p className="text-sm text-white/60">Or pick one from the library</p>
+      <Section title="Or pick one from the library">
         {images.length === 0 ? (
-          <p className="text-sm text-white/40">No images yet.</p>
+          <EmptyState icon="image" title="No images yet." />
         ) : (
           <ul className="grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-6">
             {images.map((a) => (
               <li key={a.id}>
-                <Link href={`/edit/${a.id}`} aria-label="Edit this image" className="block overflow-hidden rounded-md border border-white/10 hover:border-white/50">
+                <Link
+                  href={`/edit/${a.id}`}
+                  aria-label="Edit this image"
+                  className="block overflow-hidden rounded-control border border-line transition-[border-color,box-shadow] duration-(--dur-fast) hover:border-accent hover:shadow-glow"
+                >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={a.url.startsWith("/media/") ? `${a.url}?w=800` : a.url} alt="" loading="lazy" className="aspect-square w-full object-cover" />
                 </Link>
@@ -67,7 +68,7 @@ export function EditStart({ images }: { images: AssetView[] }) {
             ))}
           </ul>
         )}
-      </div>
+      </Section>
     </div>
   );
 }

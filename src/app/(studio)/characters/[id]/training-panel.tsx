@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatUsd } from "@/lib/pricing";
+import { IconButton, Notice, Panel, Select, Spinner, StatusDot } from "@/components/ui";
 
 type Props = {
   id: string;
@@ -58,86 +59,73 @@ export function TrainingPanel({ id, name, photoCount, minPhotos, options, traine
   }
 
   return (
-    <section className="space-y-3 rounded-xl border border-white/10 bg-white/5 p-4">
-      <div className="space-y-1">
-        <h3 className="font-medium">Trained likeness (LoRA)</h3>
-        <p className="text-xs text-white/50">
+    <Panel title="Trained likeness (LoRA)" bodyClassName="space-y-4">
+      <div className="max-w-3xl space-y-1.5 text-caption text-ink-muted">
+        <p>
           Training teaches the image model {name}&apos;s face from all their photos, which usually keeps identity better than
           reference photos. It needs at least {minPhotos} photos and takes a few minutes.
         </p>
-        <p className="text-xs text-white/50">
+        <p>
           For the best likeness, most photos should be head-and-shoulders close-ups from different angles, with different
           expressions and light. Full-length shots where the face is small teach the hair and clothes more than the face.
         </p>
       </div>
 
       {running ? (
-        <p role="status" className="flex items-center gap-2 text-sm text-amber-300">
-          <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-amber-300 border-t-transparent" />
+        <p role="status" className="flex items-center gap-2 text-body text-warning">
+          <Spinner className="size-4" />
           Training… ({latest!.status}). This page updates when it&apos;s done.
         </p>
       ) : trained ? (
-        <p className="text-sm text-emerald-400">
+        <p className="flex items-center gap-2 text-body text-success">
+          <StatusDot tone="success" glow />
           Trained {new Date(trained.at).toLocaleString()}. Images of {name} now use it (model &ldquo;FLUX + character LoRA&rdquo;).
         </p>
       ) : (
-        <p className="text-sm text-white/60">Not trained yet.</p>
+        <p className="text-body text-ink-muted">Not trained yet.</p>
       )}
-      <label className="flex flex-wrap items-center gap-2 text-sm text-white/70">
+      <label className="flex flex-wrap items-center gap-2 text-body text-ink-soft">
         {name} is a
-        <select
-          value={subject}
-          onChange={(e) => saveSubject(e.target.value)}
-          aria-label="What the person is"
-          className="rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm"
-        >
+        <Select value={subject} onChange={(e) => saveSubject(e.target.value)} aria-label="What the person is" className="w-40">
           <option value="">(not set)</option>
           {SUBJECT_OPTIONS.map((s) => (
             <option key={s} value={s}>
               {s}
             </option>
           ))}
-        </select>
-        <span className="text-xs text-white/40">{subjectSaved ? "Saved." : "Prompts start “photo of <trigger word> <this>”, which helps keep the face."}</span>
+        </Select>
+        <span className="text-caption text-ink-faint">{subjectSaved ? "Saved." : "Prompts start “photo of <trigger word> <this>”, which helps keep the face."}</span>
       </label>
 
-      {latest?.status === "failed" && !running && <p className="text-sm text-red-400">Last training failed: {latest.error}</p>}
+      {latest?.status === "failed" && !running && <p className="text-body text-danger">Last training failed: {latest.error}</p>}
 
       {!running && options.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={steps}
-            onChange={(e) => setSteps(Number(e.target.value))}
-            aria-label="Training steps"
-            className="rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm"
-          >
+          <Select value={steps} onChange={(e) => setSteps(Number(e.target.value))} aria-label="Training steps" className="w-auto min-w-64 font-mono tabular-nums">
             {options.map((o) => (
               <option key={o.steps} value={o.steps}>
                 {o.steps} steps · ≈ {formatUsd(o.costMicros)}
                 {o.steps === 1000 ? " (recommended)" : o.steps >= 2000 ? " (stronger likeness)" : ""}
               </option>
             ))}
-          </select>
-          <button
+          </Select>
+          <IconButton
+            icon="sparkles"
+            variant="flare"
+            label={busy ? "Starting…" : trained ? "Train again" : "Train"}
+            busy={busy}
             onClick={train}
             disabled={busy || photoCount < minPhotos}
-            className="rounded-md bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50"
-          >
-            {busy ? "Starting…" : trained ? "Train again" : "Train"}
-          </button>
+          />
           {photoCount < minPhotos && (
-            <span className="text-xs text-amber-300">
+            <span className="text-caption text-warning">
               Add {minPhotos - photoCount} more photo{minPhotos - photoCount === 1 ? "" : "s"} first.
             </span>
           )}
         </div>
       )}
-      {options.length === 0 && <p className="text-xs text-white/40">No training model is set up. Add a fal key on the Keys page.</p>}
-      {error && (
-        <p role="alert" className="text-sm text-red-400">
-          {error}
-        </p>
-      )}
-    </section>
+      {options.length === 0 && <p className="text-caption text-ink-faint">No training model is set up. Add a fal key on the Keys page.</p>}
+      {error && <Notice tone="danger">{error}</Notice>}
+    </Panel>
   );
 }

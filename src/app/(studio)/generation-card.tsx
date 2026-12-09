@@ -1,17 +1,13 @@
 import Link from "next/link";
 import type { AssetView, GenerationView } from "@/lib/generations";
+import { Badge, Spinner as KitSpinner } from "@/components/ui";
 import { formatUsd } from "@/lib/pricing";
 import { CancelJobButton } from "./cancel-job-button";
 
 // Plain component (no hooks), used by both server pages and client screens.
 
 export function Spinner({ className = "h-6 w-6" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className={`animate-spin ${className}`} fill="none">
-      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.2" strokeWidth="3" />
-      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
-    </svg>
-  );
+  return <KitSpinner className={`text-accent-strong ${className}`} />;
 }
 
 /** What to show while there's no output yet. */
@@ -22,7 +18,7 @@ export function PendingState({ status, kind }: { status: GenerationView["status"
   const label =
     status === "queued" ? (kind === "lipsync" ? "Making the voice…" : "Queued…") : status === "finalizing" ? "Saving…" : `Generating ${what}…`;
   return (
-    <span role="status" className="flex flex-col items-center gap-3">
+    <span role="status" className="flex flex-col items-center gap-3 text-caption text-ink-muted">
       <Spinner />
       {label}
     </span>
@@ -41,7 +37,7 @@ export function AssetPreview({ asset, alt, controls = false, text }: { asset: As
   if (asset.type === "text") {
     // What a Read image node wrote (kept on the job as outputText).
     return (
-      <p className={`whitespace-pre-wrap p-3 text-sm text-white/85 ${controls ? "" : "line-clamp-[12]"}`}>{typeof text === "string" ? text : "Text"}</p>
+      <p className={`whitespace-pre-wrap p-4 text-body text-ink-soft ${controls ? "" : "line-clamp-[12]"}`}>{typeof text === "string" ? text : "Text"}</p>
     );
   }
   if (asset.type === "audio") {
@@ -80,15 +76,14 @@ export function StatusText({ g }: { g: GenerationView }) {
   const warning = g.status === "succeeded" && typeof g.inputs.soundWarning === "string" ? g.inputs.soundWarning : null;
   return (
     <>
-      <p
-        data-status={g.status}
-        className={g.status === "failed" ? "text-red-400" : g.status === "succeeded" ? "text-emerald-400" : "text-amber-300"}
-      >
-        {g.status}
-        {g.error ? `: ${g.error}` : ""}
+      <p data-status={g.status} className="flex min-w-0 items-center gap-2">
+        <Badge dot tone={g.status === "failed" ? "danger" : g.status === "succeeded" ? "success" : "warning"}>
+          {g.status}
+        </Badge>
+        {g.error && <span className="min-w-0 text-danger">{g.error}</span>}
       </p>
       {warning && (
-        <p role="status" className="text-amber-300">
+        <p role="status" className="text-warning">
           {warning}
         </p>
       )}
@@ -99,7 +94,7 @@ export function StatusText({ g }: { g: GenerationView }) {
 /** `overlay` sits on top of the card (the Library's select mode puts its checkbox there). */
 export function GenerationCard({ g, overlay }: { g: GenerationView; overlay?: React.ReactNode }) {
   return (
-    <li className="relative overflow-hidden rounded-xl border border-white/10 bg-white/5">
+    <li className="group relative overflow-hidden rounded-card border border-line bg-surface-2/80 shadow-card transition-colors duration-(--dur-base) hover:border-line-strong">
       {overlay}
       <Link href={`/library/${g.id}`} className="block">
         {g.assets.length > 0 ? (
@@ -109,14 +104,14 @@ export function GenerationCard({ g, overlay }: { g: GenerationView; overlay?: Re
             ))}
           </div>
         ) : (
-          <div className={`flex items-center justify-center text-sm text-white/50 ${g.kind === "video" ? "aspect-video" : "aspect-square"}`}>
+          <div className={`flex items-center justify-center bg-surface-1 bg-dots ${g.kind === "video" ? "aspect-video" : "aspect-square"}`}>
             <PendingState status={g.status} kind={g.kind} />
           </div>
         )}
       </Link>
-      <div className="space-y-1 p-3 text-xs">
-        <p className="line-clamp-2 text-sm text-white/90">{g.prompt}</p>
-        <p className="text-white/50">
+      <div className="space-y-2 p-3.5 text-caption">
+        <p className="line-clamp-2 text-body text-ink">{g.prompt}</p>
+        <p className="font-mono text-micro text-ink-muted">
           {g.modelName} · {g.costMicros != null ? formatUsd(g.costMicros) : `≈ ${formatUsd(g.estCostMicros)}`}
         </p>
         <div className="flex items-center justify-between gap-2">

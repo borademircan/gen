@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import type { GenerationView } from "@/lib/generations";
-import { IconButton } from "./studio/studio-icons";
+import { IconButton } from "@/components/ui";
 
 /** Plays a short sample of a voice. The sample is made once per voice and reused. */
 export function VoicePreview({ voiceModelId, voice, compact = false }: { voiceModelId: string; voice: string; /** An icon button (lists of voices). */ compact?: boolean }) {
@@ -57,27 +57,30 @@ export function VoicePreview({ voiceModelId, voice, compact = false }: { voiceMo
         label={state === "loading" ? "Loading sample…" : state === "error" ? (error ?? "The preview failed") : "Play a sample"}
         tip="end"
         variant="ghost"
+        size="sm"
         onClick={(e) => {
           e.stopPropagation();
           void preview();
         }}
+        busy={state === "loading"}
         disabled={state === "loading" || !voice}
-        className={state === "loading" ? "animate-pulse" : state === "error" ? "text-red-300" : ""}
+        className={state === "error" ? "text-danger" : undefined}
       />
     );
   }
 
   return (
     <span className="inline-flex items-center gap-2">
-      <button
-        type="button"
+      <IconButton
+        icon="play"
+        label={state === "loading" ? "Loading…" : "Preview"}
+        variant="glass"
+        size="sm"
         onClick={preview}
+        busy={state === "loading"}
         disabled={state === "loading" || !voice}
-        className="rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10 disabled:opacity-50"
-      >
-        {state === "loading" ? "Loading…" : "▶ Preview"}
-      </button>
-      {error && <span className="text-xs text-red-400">{error}</span>}
+      />
+      {error && <span className="text-caption text-danger">{error}</span>}
     </span>
   );
 }

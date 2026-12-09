@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/ui";
 import { listCharacters } from "@/lib/characters";
 import { getImageAsset, keyframeModel, listGenerations, listModels } from "@/lib/generations";
 import { listRecentImages } from "@/lib/uploads";
@@ -37,15 +38,18 @@ export default async function VideoPage({ searchParams }: PageProps<"/video">) {
   const initialCharacter =
     !startAsset && typeof character === "string" && characters.some((c) => c.id === character) ? character : null;
   return (
-    <CreateVideo
-      models={options}
-      initial={recent}
-      libraryImages={images}
-      initialStart={startAsset}
-      characters={usable}
-      initialCharacterId={usable.some((c) => c.id === initialCharacter) ? initialCharacter : null}
-      keyframe={kf ? { name: kf.name, pricing: kf.pricing } : null}
-      voiceModels={tts.map(option)}
-    />
+    <>
+      <PageHeader icon="video" title="Video" description="Describe a clip, or start it from a frame or a character, and generate it." />
+      <CreateVideo
+        models={options}
+        initial={recent}
+        libraryImages={images}
+        initialStart={startAsset}
+        characters={usable}
+        initialCharacterId={usable.some((c) => c.id === initialCharacter) ? initialCharacter : null}
+        keyframe={kf ? { name: kf.name, pricing: kf.pricing } : null}
+        voiceModels={tts.map(option)}
+      />
+    </>
   );
 }

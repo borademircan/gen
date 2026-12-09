@@ -128,34 +128,40 @@ export function JobAlerts() {
           disabled={permission !== "default"}
           title={bellTitle}
           aria-label={bellTitle}
-          className={`flex items-center justify-center rounded-md px-3 py-1.5 md:justify-start md:group-data-[collapsed=true]:justify-center md:group-data-[collapsed=true]:px-0 ${
-            permission === "granted" ? "text-white/70" : "text-white/40 hover:bg-white/10 hover:text-white"
+          className={`flex items-center justify-center rounded-control px-3 py-2 transition-colors md:justify-start md:group-data-[collapsed=true]:justify-center md:group-data-[collapsed=true]:px-0 ${
+            permission === "granted" ? "text-success" : "text-ink-faint hover:bg-white/[0.05] hover:text-ink"
           } disabled:cursor-default`}
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+          <svg viewBox="0 0 24 24" aria-hidden="true" className="size-[18px] shrink-0" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
             <path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z M10 20.5a2 2 0 0 0 4 0" />
             {permission !== "granted" && <path d="M4 4l16 16" />}
           </svg>
         </button>
       )}
-      <div aria-live="polite" className="pointer-events-none fixed bottom-4 left-4 z-50 flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-2">
+      <div aria-live="polite" className="pointer-events-none fixed bottom-4 left-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2">
         {toasts.map((t) => (
-          <div key={t.id} className="pointer-events-auto rounded-lg border border-white/15 bg-neutral-900/95 p-3 text-sm shadow-lg">
+          <div key={t.id} className="glass-3 pointer-events-auto animate-rise rounded-card p-3.5 text-body">
             <div className="flex items-start justify-between gap-2">
-              <p className={t.failed ? "font-medium text-red-300" : "font-medium text-emerald-300"}>{t.text}</p>
+              <p className={`flex items-center gap-2 font-medium ${t.failed ? "text-danger" : "text-success"}`}>
+                <span aria-hidden="true" className={`size-2 rounded-full ${t.failed ? "bg-danger" : "bg-success shadow-glow-success"}`} />
+                {t.text}
+              </p>
               <button
                 type="button"
                 onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
-                title="Dismiss"
                 aria-label="Dismiss"
-                className="text-white/40 hover:text-white"
+                data-tip="Dismiss"
+                data-tip-pos="end"
+                className="flex size-6 items-center justify-center rounded-full text-ink-faint hover:bg-white/8 hover:text-ink"
               >
-                ×
+                <svg viewBox="0 0 24 24" aria-hidden="true" className="size-3.5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round">
+                  <path d="M6 6l12 12 M18 6 6 18" />
+                </svg>
               </button>
             </div>
-            <p className="mt-1 line-clamp-2 text-xs text-white/60">{t.detail}</p>
+            <p className="mt-1 line-clamp-2 text-caption text-ink-muted">{t.detail}</p>
             {t.href && (
-              <Link href={t.href} className="mt-2 inline-block text-xs text-white/80 underline hover:text-white">
+              <Link href={t.href} className="mt-2.5 inline-flex h-7 items-center rounded-full bg-white/8 px-3 text-caption font-medium text-ink hover:bg-white/14">
                 Open
               </Link>
             )}

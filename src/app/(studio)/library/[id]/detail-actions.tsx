@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { Icon, IconButton, Spinner, iconButtonClass } from "@/components/ui";
 import { postGeneration } from "../../use-generation-streams";
 
 /** Re-run with the same settings; charged like a new request. */
@@ -21,11 +22,12 @@ export function RerunButton({ id, estimate }: { id: string; estimate: string }) 
 
   return (
     <div className="space-y-1">
-      <button onClick={rerun} disabled={busy} className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50">
-        {busy ? "Starting…" : `Re-run (≈ ${estimate})`}
-      </button>
+      <span className="flex items-center gap-2">
+        <IconButton icon="refresh" label={busy ? "Starting…" : `Re-run (≈ ${estimate})`} variant="flare" onClick={rerun} disabled={busy} busy={busy} />
+        <span className="font-mono text-caption tabular-nums text-ink-muted">≈ {estimate}</span>
+      </span>
       {error && (
-        <p role="alert" className="text-xs text-red-400">
+        <p role="alert" className="text-caption text-danger">
           {error}
         </p>
       )}
@@ -52,16 +54,26 @@ export function PrivateButton({ id, isPrivate }: { id: string; isPrivate: boolea
     else setError((await res?.json().catch(() => null))?.error ?? "Couldn't move it. Try again.");
   }
 
+  const label = busy ? "Moving…" : isPrivate ? "Move back to Library" : "Move to private";
   return (
     <div className="space-y-1">
-      <button onClick={toggle} disabled={busy} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm hover:bg-white/10 disabled:opacity-50">
-        {busy ? "Moving…" : isPrivate ? "Move back to Library" : "Move to private"}
+      <button
+        type="button"
+        onClick={toggle}
+        disabled={busy}
+        aria-label={label}
+        data-tip={label}
+        aria-busy={busy || undefined}
+        className={iconButtonClass()}
+      >
+        {busy ? <Spinner className="size-[18px]" /> : isPrivate ? <Icon name="library" className="size-[18px]" /> : <Icon name="lock" className="size-[18px] shrink-0" />}
       </button>
       {error && (
-        <p role="alert" className="text-xs text-red-400">
+        <p role="alert" className="text-caption text-danger">
           {error}
         </p>
       )}
     </div>
   );
 }
+

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type ComponentProps } from "react";
+import { IconButton } from "@/components/ui";
 import { NewAvatarForm, type EditableAvatar } from "../new-avatar-form";
 
 /** "Edit avatar" button; opens the avatar form, filled in, below the header. */
@@ -8,12 +9,13 @@ export function EditAvatar({ avatar, ...lists }: { avatar: EditableAvatar } & Pi
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="rounded-md border border-white/20 px-3 py-1.5 text-sm hover:bg-white/10">
-        {open ? "Close editor" : "Edit avatar"}
-      </button>
+      <IconButton icon="edit" label={open ? "Close editor" : "Edit avatar"} onClick={() => setOpen((o) => !o)} aria-expanded={open} />
       {open && (
-        <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/70 p-4 pt-[8vh]" onClick={(e) => e.target === e.currentTarget && setOpen(false)}>
-          <div className="w-full max-w-xl rounded-xl bg-neutral-950">
+        <div
+          className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-canvas/70 p-4 pt-[8vh] backdrop-blur-sm"
+          onClick={(e) => e.target === e.currentTarget && setOpen(false)}
+        >
+          <div className="w-full max-w-xl rounded-card shadow-float">
             <NewAvatarForm {...lists} avatar={avatar} onDone={() => setOpen(false)} />
           </div>
         </div>

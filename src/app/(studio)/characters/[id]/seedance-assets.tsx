@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { IconButton, Panel, Textarea } from "@/components/ui";
 
 const GUIDE = "https://docs.byteplus.com/en/docs/modelark/seedance-portrait-asset-guide";
 
@@ -32,33 +33,30 @@ export function SeedanceAssets({ id, name, initial, max }: { id: string; name: s
   }
 
   return (
-    <section className="space-y-2 rounded-xl border border-white/10 p-4">
-      <h3 className="text-sm font-medium text-white/70">Seedance (BytePlus portrait assets)</h3>
-      <p className="text-xs text-white/50">
+    <Panel title="Seedance (BytePlus portrait assets)" surface="sunken" bodyClassName="space-y-3">
+      <p className="max-w-3xl text-caption text-ink-muted">
         Seedance won&apos;t take uploaded photos of real people. Verify and authorize {name}&apos;s likeness in the BytePlus ModelArk
         console (real-human asset library), add their photos there, and paste the asset ids here, one per line (up to {max}). Seedance
         character videos then use them as references instead of a keyframe.{" "}
-        <a href={GUIDE} target="_blank" rel="noreferrer" className="underline hover:text-white">
+        <a href={GUIDE} target="_blank" rel="noreferrer" className="text-accent-strong underline underline-offset-2 hover:text-ink">
           BytePlus guide
         </a>
       </p>
-      <textarea
+      <Textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={3}
         placeholder="asset-20261201120000-abcde"
-        className="w-full max-w-md resize-y rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 font-mono text-xs"
+        className="max-w-md font-mono text-caption"
       />
       <div className="flex items-center gap-3">
-        <button onClick={save} disabled={busy} className="rounded-md bg-white px-3 py-1 text-xs font-medium text-black disabled:opacity-50">
-          {busy ? "Saving…" : "Save asset ids"}
-        </button>
+        <IconButton icon="check" variant="primary" label={busy ? "Saving…" : "Save asset ids"} busy={busy} onClick={save} disabled={busy} />
         {message && (
-          <p role={message.ok ? "status" : "alert"} className={`text-xs ${message.ok ? "text-emerald-400" : "text-red-400"}`}>
+          <p role={message.ok ? "status" : "alert"} className={`text-caption ${message.ok ? "text-success" : "text-danger"}`}>
             {message.text}
           </p>
         )}
       </div>
-    </section>
+    </Panel>
   );
 }

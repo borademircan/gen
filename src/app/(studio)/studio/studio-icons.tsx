@@ -3,81 +3,31 @@
 import { useId, type ButtonHTMLAttributes, type ReactNode } from "react";
 import type { TransitionName } from "@/lib/studio-timeline";
 
-// Studio's icons (24×24 outlines), icon buttons with a tooltip, and the transition pictures.
+// Studio's icon buttons with a tooltip, and the transition pictures. Icons come from the UI kit.
 
-const PATHS = {
-  play: "M7 4v16l13-8z",
-  pause: "M7 4h3v16H7z M14 4h3v16h-3z",
-  cut: "M6 4a3 3 0 1 1 0 6a3 3 0 1 1 0-6z M6 14a3 3 0 1 1 0 6a3 3 0 1 1 0-6z M8.6 8.6 20 18 M8.6 15.4 20 6",
-  grid: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
-  timeline: "M3 12h18 M6 8v8 M12 6v12 M18 9v6",
-  board: "M3 4h8v6H3z M13 4h8v6h-8z M3 13h8 M3 16h6 M13 13h8 M13 16h6 M3 20h8 M13 20h8",
-  zoomIn: "M10 3a7 7 0 1 1 0 14a7 7 0 1 1 0-14z M21 21l-6-6 M10 7v6 M7 10h6",
-  zoomOut: "M10 3a7 7 0 1 1 0 14a7 7 0 1 1 0-14z M21 21l-6-6 M7 10h6",
-  fit: "M3 12h18 M7 8l-4 4 4 4 M17 8l4 4-4 4",
-  plus: "M12 5v14 M5 12h14",
-  minus: "M5 12h14",
-  left: "M19 12H5 M11 6l-6 6 6 6",
-  right: "M5 12h14 M13 6l6 6-6 6",
-  copy: "M8 8h12v12H8z M16 8V4H4v12h4",
-  trash: "M4 7h16 M10 11v6 M14 11v6 M6 7l1 13h10l1-13 M9 7V4h6v3",
-  replace: "M4 8h13l-3-3 M20 16H7l3 3",
-  render: "M4 5h16v14H4z M10 9v6l5-3z",
-  x: "M6 6l12 12 M18 6 6 18",
-  video: "M3 6h12v12H3z M15 10l6-3v10l-6-3",
-  image: "M4 5h16v14H4z M4 15l4-4 4 4 3-3 5 5",
-  color: "M5 5h14v14H5z",
-  text: "M5 7V5h14v2 M12 5v14 M9 19h6",
-  sparkles: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M19 15l.8 2.2 2.2.8-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z",
-  upload: "M12 16V4 M7 9l5-5 5 5 M4 17v3h16v-3",
-  refresh: "M20 12a8 8 0 1 1-2.3-5.7 M20 4v5h-5",
-  back: "M15 6l-6 6 6 6",
-  music: "M9 18V5l11-2v13 M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0z M20 16a3 3 0 1 1-6 0a3 3 0 1 1 6 0z",
-  mic: "M9 4a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 11a7 7 0 0 0 14 0 M12 18v3",
-  playhead: "M12 3v18 M8 3h8l-4 4z",
-  layers: "M12 3 2 8l10 5 10-5z M2 13l10 5 10-5 M2 17.5l10 5 10-5",
-  edit: "M4 20h4L19 9l-4-4L4 16z M14 6l4 4",
-};
-export type IconName = keyof typeof PATHS;
+import { IconButton as KitIconButton } from "@/components/ui/button";
+import { Icon, type IconName } from "@/components/ui/icon";
 
-export function Icon({ name, className = "size-4" }: { name: IconName; className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-      <path d={PATHS[name]} />
-    </svg>
-  );
-}
+export { Icon, type IconName };
 
+// The tooltip itself is drawn by the global [data-tip] rule in globals.css (top by default).
+// Callers of tipAt set data-tip themselves but not data-tip-pos, so these classes move it.
 const TIP_POS = {
-  top: "after:bottom-[calc(100%+6px)] after:left-1/2 after:-translate-x-1/2",
-  bottom: "after:top-[calc(100%+6px)] after:left-1/2 after:-translate-x-1/2",
-  end: "after:bottom-[calc(100%+6px)] after:right-0",
+  top: "",
+  bottom: "after:bottom-auto after:top-[calc(100%+8px)]",
+  end: "after:left-auto after:right-0 after:translate-x-0",
 };
-/** A tooltip from the element's data-tip, shown on hover and keyboard focus. */
-export const TIP =
-  "relative after:pointer-events-none after:absolute after:z-40 after:whitespace-nowrap after:rounded after:bg-white after:px-1.5 after:py-0.5 after:text-[11px] after:font-normal after:text-black after:opacity-0 after:content-[attr(data-tip)] hover:after:opacity-100 focus-visible:after:opacity-100";
-export const tipAt = (pos: keyof typeof TIP_POS) => `${TIP} ${TIP_POS[pos]}`;
+/** Kept for older callers: data-tip alone now draws the tooltip, shown on hover and keyboard focus. */
+export const TIP = "relative";
+export const tipAt = (pos: keyof typeof TIP_POS) => `${TIP} ${TIP_POS[pos]}`.trim();
 
-/** An icon-only button; `label` is its tooltip and accessible name. */
+/** An icon-only button; `label` is its tooltip and accessible name. A thin wrapper over the kit's IconButton. */
 export function IconButton({
-  icon,
-  label,
-  tip = "top",
   variant = "outline",
-  className = "",
+  size = "sm",
   ...rest
-}: { icon: IconName; label: string; tip?: keyof typeof TIP_POS; variant?: "outline" | "primary" | "danger" | "ghost" } & ButtonHTMLAttributes<HTMLButtonElement>) {
-  const look = {
-    outline: "border border-white/15 text-white/80 hover:bg-white/10 hover:text-white",
-    ghost: "text-white/70 hover:bg-white/10 hover:text-white",
-    primary: "bg-white text-black hover:bg-white/85",
-    danger: "border border-white/15 text-red-300 hover:bg-red-500/15",
-  }[variant];
-  return (
-    <button type="button" aria-label={label} data-tip={label} className={`${tipAt(tip)} inline-flex size-8 shrink-0 items-center justify-center rounded-md disabled:opacity-40 ${look} ${className}`} {...rest}>
-      <Icon name={icon} />
-    </button>
-  );
+}: { icon: IconName; label: string; tip?: keyof typeof TIP_POS; variant?: "outline" | "primary" | "danger" | "ghost"; shape?: "circle" | "square"; size?: "sm" | "md" | "lg" } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <KitIconButton variant={variant} size={size} {...rest} />;
 }
 
 const A = "#7F77DD";

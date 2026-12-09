@@ -1,48 +1,56 @@
-import Link from "next/link";
 import { requireUser } from "@/lib/auth";
+import { EmptyState, MediaCard, PageHeader } from "@/components/ui";
 import { listStudioProjects } from "@/lib/studio";
 import { timecode, totalLength } from "@/lib/studio-timeline";
 import { NewProjectButton } from "./new-project-button";
+
+// Clip colours on a project tile's strip, by kind (colour screens and title cards use their own colour).
+const KIND_COLOR = { video: "var(--color-port-video)", gen: "var(--color-accent)", image: "var(--color-port-image)" } as const;
 
 // Studio: videos edited from library clips, images, color screens and title cards.
 export default async function StudioListPage() {
   const user = await requireUser();
   const projects = await listStudioProjects(user);
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">Studio</h2>
-          <p className="text-sm text-white/60">
-            Put library clips, images, color screens and title cards in order, add transitions between them, trim to the frame, and render one video.
-          </p>
-        </div>
-        <NewProjectButton />
-      </div>
+    <div>
+      <PageHeader icon="studio"
+        eyebrow="Studio"
+        title="Studio"
+        description="Put library clips, images, color screens and title cards in order, add transitions between them, trim to the frame, and render one video."
+        actions={<NewProjectButton />}
+      />
       {projects.length === 0 ? (
-        <p className="text-sm text-white/40">No Studio videos yet.</p>
+        <EmptyState icon="studio" title="No Studio videos yet." />
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {projects.map((p) => (
             <li key={p.id}>
-              <Link href={`/studio/${p.id}`} className="block space-y-2 rounded-xl border border-white/10 bg-white/5 p-4 hover:border-white/30">
-                <p className="font-medium">{p.name}</p>
-                <p className="text-xs text-white/40">
-                  {p.timeline.scenes.length} scene{p.timeline.scenes.length === 1 ? "" : "s"} · {timecode(totalLength(p.timeline))} · {p.timeline.ratio} · edited{" "}
-                  {new Date(p.updatedAt).toLocaleString()}
-                </p>
+              <MediaCard
+                href={`/studio/${p.id}`}
+                aspect="video"
+                corner="studio"
+                overlayText={false}
+                title={p.name}
+                subtitle={
+                  <>
+                    {p.timeline.scenes.length} scene{p.timeline.scenes.length === 1 ? "" : "s"} · <span className="font-mono tabular-nums">{timecode(totalLength(p.timeline))}</span> · {p.timeline.ratio} · edited{" "}
+                    {new Date(p.updatedAt).toLocaleString()}
+                  </>
+                }
+              >
+                <div className="absolute inset-0 bg-dots opacity-60" />
                 {p.timeline.scenes.length > 0 && (
-                  <div className="flex h-2 overflow-hidden rounded-full bg-white/10">
+                  <div className="absolute inset-x-4 bottom-4 flex h-2.5 gap-0.5 overflow-hidden rounded-full">
                     {p.timeline.scenes.map((s) => (
                       <span
                         key={s.id}
-                        style={{ flex: s.d, background: s.type === "color" || s.type === "text" ? s.color : s.type === "video" ? "#3C3489" : s.type === "gen" ? "#7F77DD" : "#993556" }}
-                        className="border-r border-black/40"
+                        style={{ flex: s.d, background: s.type === "color" || s.type === "text" ? s.color : KIND_COLOR[s.type] }}
+                        className="rounded-full"
                       />
                     ))}
                   </div>
                 )}
-              </Link>
+              </MediaCard>
             </li>
           ))}
         </ul>

@@ -1,6 +1,6 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
+import { IconLink, PageHeader } from "@/components/ui";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { assetView, getEditableUpload, imageEditorOptions, listGenerations } from "@/lib/generations";
@@ -23,16 +23,9 @@ export default async function EditImagePage({ params }: PageProps<"/edit/[assetI
   const current = assetView(upload);
   const [versions, options, faceChoices] = await Promise.all([listGenerations({ revisionOf: current.id, limit: 50 }), imageEditorOptions(), listRecentImages(24)]);
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-6">
-      <div className="space-y-1">
-        <div className="flex flex-wrap items-center gap-3 text-sm text-white/50">
-          <Link href="/edit" className="hover:text-white">
-            ← Pick another image
-          </Link>
-        </div>
-        <h1 className="text-xl font-semibold">Edit image</h1>
-        <p className="text-sm text-white/60">An image you uploaded. Each change is saved as a new image in the library.</p>
-      </div>
+    <div className="mx-auto max-w-5xl">
+      <IconLink href="/edit" icon="back" label="Pick another image" variant="glass" size="sm" tip="end" className="mb-4" />
+      <PageHeader icon="edit" title="Edit image" description="An image you uploaded. Each change is saved as a new image in the library." />
       <ImageEditor
         key={current.id}
         editUrl={`/api/uploads/${current.id}/edit`}

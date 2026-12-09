@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { AgentEvent, AgentMessageView, AgentQuoteView, AgentSessionView } from "@/lib/agent";
 import { formatUsd } from "@/lib/pricing";
+import { Badge, Button, Icon, IconButton, IconTile, Notice, Select, Spinner, cn } from "@/components/ui";
 import { ChatMarkdown } from "./chat-markdown";
 import { ConfirmDeleteButton } from "./confirm-delete-button";
 import { STUDIO_CHANGED } from "./studio/studio-events";
@@ -91,41 +92,44 @@ function parse(text: string): Record<string, unknown> | null {
 }
 
 function QuoteCard({ q, onApprove, busy }: { q: AgentQuoteView; onApprove: (q: AgentQuoteView) => void; busy: boolean }) {
+  const del = q.kind === "delete";
   return (
-    <div className={`space-y-2 rounded-lg border p-3 text-sm ${q.kind === "delete" ? "border-red-400/30 bg-red-400/5" : "border-amber-300/30 bg-amber-300/5"}`}>
-      <p className="text-white/90">{q.summary}</p>
-      {q.kind === "job" && <p className="text-xs text-white/60">Estimated {formatUsd(q.estMicros)}</p>}
-      {q.usedAt && q.kind === "delete" ? (
-        <p className="text-xs text-white/60">Deleted</p>
-      ) : q.expired && q.kind === "delete" ? (
-        <p className="text-xs text-white/50">Expired. Ask again to delete it.</p>
-      ) : q.kind === "delete" ? (
-        <button
-          onClick={() => onApprove(q)}
-          disabled={busy}
-          className="rounded-md bg-red-500 px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
-        >
+    <div className={cn("space-y-3 rounded-card border p-4 text-body shadow-card", del ? "border-danger/25 bg-danger-soft" : "border-warning/25 bg-warning-soft")}>
+      <div className="flex gap-3">
+        <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-full", del ? "bg-danger/15 text-danger" : "bg-warning/15 text-warning")}>
+          <Icon name={del ? "trash" : "spend"} className="size-4" />
+        </span>
+        <div className="min-w-0 space-y-1">
+          <p className="text-ink">{q.summary}</p>
+          {q.kind === "job" && <p className="font-mono text-caption tabular-nums text-ink-muted">Estimated {formatUsd(q.estMicros)}</p>}
+        </div>
+      </div>
+      {q.usedAt && del ? (
+        <Badge tone="neutral">Deleted</Badge>
+      ) : q.expired && del ? (
+        <p className="text-caption text-ink-faint">Expired. Ask again to delete it.</p>
+      ) : del ? (
+        <Button variant="danger" size="sm" icon="trash" onClick={() => onApprove(q)} disabled={busy} className="bg-danger! text-canvas!">
           Delete for good
-        </button>
+        </Button>
       ) : q.usedAt ? (
-        <div className="space-y-1 text-xs text-emerald-300">
-          <p>Started</p>
+        <div className="space-y-1.5 text-caption text-success">
+          <Badge tone="success" dot>
+            Started
+          </Badge>
           {q.generationIds?.map((id) => (
-            <Link key={id} href={`/library/${id}`} className="block underline hover:text-emerald-200">
+            <Link key={id} href={`/library/${id}`} className="flex w-fit items-center gap-1 font-medium underline-offset-2 hover:underline">
               Open in library
+              <Icon name="right" className="size-3.5" />
             </Link>
           ))}
         </div>
       ) : q.expired ? (
-        <p className="text-xs text-white/50">Expired. Ask for a new quote.</p>
+        <p className="text-caption text-ink-faint">Expired. Ask for a new quote.</p>
       ) : (
-        <button
-          onClick={() => onApprove(q)}
-          disabled={busy}
-          className="rounded-md bg-white px-3 py-1 text-xs font-medium text-black disabled:opacity-50"
-        >
+        <Button variant="flare" size="sm" icon="play" onClick={() => onApprove(q)} disabled={busy}>
           Approve and run ({formatUsd(q.estMicros)})
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -143,7 +147,7 @@ function Message({ blocks, role, quotes, onApprove, busy }: {
     if (b.type === "text" && b.text) {
       out.push(
         role === "user" ? (
-          <p key={i} className="ml-8 whitespace-pre-wrap rounded-lg bg-white/10 px-3 py-2 text-sm">
+          <p key={i} className="ml-10 w-fit max-w-full self-end whitespace-pre-wrap rounded-card rounded-br-chip border border-accent/20 bg-accent-soft px-3.5 py-2.5 text-body text-ink">
             {b.text}
           </p>
         ) : (
@@ -152,7 +156,8 @@ function Message({ blocks, role, quotes, onApprove, busy }: {
       );
     } else if (b.type === "tool_use" && b.name) {
       out.push(
-        <p key={i} className="text-xs text-white/40">
+        <p key={i} className="flex items-center gap-1.5 text-caption text-ink-faint">
+          <Icon name="check" className="size-3.5 text-ink-muted" />
           {TOOL_LABELS[b.name] ?? b.name}
         </p>,
       );
@@ -160,8 +165,9 @@ function Message({ blocks, role, quotes, onApprove, busy }: {
       const text = resultText(b);
       if (b.is_error) {
         out.push(
-          <p key={i} className="text-xs text-red-300/80">
-            {text}
+          <p key={i} className="flex gap-1.5 text-caption text-danger">
+            <Icon name="warning" className="mt-0.5 size-3.5" />
+            <span className="min-w-0">{text}</span>
           </p>,
         );
         return;
@@ -348,18 +354,21 @@ export function AssistantPanel() {
   return (
     <>
       {!open && (
-        <button
+        <IconButton
+          icon="sparkles"
+          label="Assistant"
+          tip="end"
+          variant="flare"
+          size="lg"
           onClick={() => setOpen(true)}
-          className="fixed right-5 bottom-5 z-40 rounded-full bg-white px-4 py-2 text-sm font-medium text-black shadow-lg hover:bg-white/90"
+          className="fixed right-5 bottom-5 z-40"
           aria-expanded={false}
-        >
-          Assistant
-        </button>
+        />
       )}
 
       {open && (
         <aside
-          className="fixed top-0 right-0 bottom-0 z-30 flex w-full max-w-md flex-col border-l border-white/10 bg-neutral-950 shadow-2xl md:sticky md:z-auto md:h-screen md:w-[var(--chat-w)] md:max-w-none md:shrink-0 md:shadow-none"
+          className="fixed top-0 right-0 bottom-0 z-30 flex w-full max-w-md flex-col border-l border-line-strong bg-surface-1/95 shadow-float backdrop-blur-xl md:sticky md:z-auto md:h-screen md:w-[var(--chat-w)] md:max-w-none md:shrink-0 md:bg-surface-1/70 md:shadow-none"
           style={{ "--chat-w": `${width}px` } as React.CSSProperties}
           aria-label="Assistant"
         >
@@ -380,13 +389,14 @@ export function AssistantPanel() {
                 resizeTo(width + (e.key === "ArrowLeft" ? 32 : -32));
               }
             }}
-            className="absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize hover:bg-sky-400/40 focus-visible:bg-sky-400/60 focus-visible:outline-none md:block"
+            className="absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize transition-colors hover:bg-accent/40 focus-visible:bg-accent/60 focus-visible:outline-none md:block"
           />
-          <header className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
-            <select
+          <header className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-3">
+            <IconTile icon="generate" size="sm" />
+            <Select
               value={session?.id ?? ""}
               onChange={(e) => (e.target.value ? openSession(e.target.value) : setSession(null))}
-              className="h-8 min-w-0 flex-1 truncate rounded-md border border-white/15 bg-black px-2 text-sm"
+              className="min-w-0 flex-1 [&>select]:h-9 [&>select]:truncate [&>select]:rounded-full [&>select]:pl-3.5"
               aria-label="Chat"
             >
               <option value="">New chat</option>
@@ -395,16 +405,17 @@ export function AssistantPanel() {
                   {s.title}
                 </option>
               ))}
-            </select>
-            <button
+            </Select>
+            <IconButton
+              icon="plus"
+              label="New chat"
+              tip="bottom"
+              variant="ghost"
               onClick={() => {
                 setSession(null);
                 setError(null);
               }}
-              className="h-8 shrink-0 rounded-md border border-white/15 px-3 text-sm text-white/70 hover:bg-white/10"
-            >
-              New
-            </button>
+            />
             {session && !busy && (
               <ConfirmDeleteButton
                 key={session.id}
@@ -416,24 +427,19 @@ export function AssistantPanel() {
                   setSession(null);
                   setError(null);
                 }}
-                className="!h-8 !px-2 !py-0"
               />
             )}
-            <button
-              onClick={() => setOpen(false)}
-              className="flex size-8 shrink-0 items-center justify-center rounded-md text-lg leading-none text-white/60 hover:bg-white/10 hover:text-white"
-              aria-label="Close assistant"
-              aria-expanded={true}
-            >
-              ×
-            </button>
+            <IconButton icon="x" label="Close assistant" tip="end" variant="ghost" onClick={() => setOpen(false)} aria-expanded={true} />
           </header>
 
-          <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+          <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">
             {!session?.messages.length && (
-              <div className="space-y-2 text-sm text-white/60">
-                <p>Ask for an image, a video or a talking clip, or ask about past work.</p>
-                <p className="text-xs text-white/40">
+              <div className="flex flex-col items-center gap-3 px-4 py-10 text-center text-body text-ink-muted">
+                <span className="flex size-12 items-center justify-center rounded-full bg-accent-soft text-accent-strong">
+                  <Icon name="sparkles" className="size-5" />
+                </span>
+                <p className="text-ink-soft">Ask for an image, a video or a talking clip, or ask about past work.</p>
+                <p className="max-w-xs text-caption text-ink-faint">
                   Anything that costs money is priced first and only runs when you approve it.
                 </p>
               </div>
@@ -449,12 +455,13 @@ export function AssistantPanel() {
               />
             ))}
             {live && <ChatMarkdown text={live} />}
-            {busy && !live && <p className="animate-pulse text-xs text-white/50">{activity ? `${activity}…` : "Thinking…"}</p>}
-            {error && (
-              <p role="alert" className="text-xs text-red-400">
-                {error}
+            {busy && !live && (
+              <p className="flex items-center gap-2 text-caption text-ink-muted">
+                <Spinner className="size-3.5 text-accent-strong" />
+                <span className="animate-pulse">{activity ? `${activity}…` : "Thinking…"}</span>
               </p>
             )}
+            {error && <Notice tone="danger">{error}</Notice>}
             <div ref={bottom} />
           </div>
 
@@ -463,7 +470,7 @@ export function AssistantPanel() {
               e.preventDefault();
               send(text);
             }}
-            className="flex items-end gap-2 border-t border-white/10 p-3"
+            className="glass-3 m-3 mt-0 flex items-end gap-2 rounded-panel py-2 pr-2 pl-4"
           >
             <textarea
               value={text}
@@ -477,11 +484,10 @@ export function AssistantPanel() {
               rows={2}
               maxLength={4000}
               placeholder="Message the assistant"
-              className="max-h-40 min-w-0 flex-1 resize-none rounded-md border border-white/15 bg-black px-3 py-2 text-sm placeholder:text-white/40 focus:border-white/30 focus:outline-none"
+              className="max-h-40 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-body leading-relaxed text-ink outline-none placeholder:text-ink-faint"
             />
-            <button disabled={busy || !text.trim()} className="h-9 shrink-0 rounded-md bg-white px-4 text-sm font-medium text-black hover:bg-white/90 disabled:opacity-40">
-              Send
-            </button>
+            <IconButton type="submit" icon="right" label="Send" tip="end" variant="flare" disabled={busy || !text.trim()} busy={busy} />
+
           </form>
         </aside>
       )}

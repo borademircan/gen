@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { listRecentImages } from "@/lib/uploads";
 import { EditStart } from "./edit-start";
@@ -7,11 +8,8 @@ export default async function EditStartPage() {
   await requireUser();
   const images = await listRecentImages(60);
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-6">
-      <div className="space-y-1">
-        <h1 className="text-xl font-semibold">Edit an image</h1>
-        <p className="text-sm text-white/60">Upload a picture or pick one from the library, then change it with an instruction or by painting over a part.</p>
-      </div>
+    <div className="mx-auto max-w-5xl">
+      <PageHeader icon="edit" title="Edit an image" description="Upload a picture or pick one from the library, then change it with an instruction or by painting over a part." />
       <EditStart images={images} />
     </div>
   );

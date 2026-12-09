@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/auth";
 import { foldersForGeneration, listFolders } from "@/lib/folders";
 import { getGenerationView, getImageAsset, isEditableAnimation, START_IMAGE_TYPES, TERMINAL_STATUSES } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
+import { Card, IconButton, IconLink, Select } from "@/components/ui";
 import { ConfirmDeleteButton } from "../../confirm-delete-button";
 import { CancelJobButton } from "../../cancel-job-button";
 import { PendingState, StatusText } from "../../generation-card";
@@ -22,6 +23,10 @@ const LABELS: Record<string, string> = {
   generateAudio: "Sound",
 };
 
+const DT = "text-ink-muted";
+const LINK = "text-accent-strong underline decoration-accent/40 underline-offset-2 hover:decoration-accent-strong";
+const HEADING = "text-micro font-medium tracking-wider text-ink-faint uppercase";
+
 /** A setting's value on one line: long ones end in "…" (full text on hover), web addresses open in a new tab. */
 function Value({ v }: { v: unknown }) {
   if (v === null || v === undefined) return <>—</>;
@@ -29,7 +34,7 @@ function Value({ v }: { v: unknown }) {
   const text = typeof v === "object" ? JSON.stringify(v) : String(v);
   if (/^https?:\/\//.test(text)) {
     return (
-      <a href={text} target="_blank" rel="noreferrer" title={text} className="block truncate underline decoration-white/30 hover:decoration-white">
+      <a href={text} target="_blank" rel="noreferrer" title={text} className="block truncate text-accent-strong underline decoration-accent/40 underline-offset-2 hover:decoration-accent-strong">
         {text}
       </a>
     );
@@ -74,134 +79,132 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
 
   return (
     <DetailModal stage={stage}>
-      <div className="space-y-1">
-        <p className="text-base text-white/90">{g.prompt}</p>
-        <StatusText g={g} />
-        {(g.status === "queued" || g.status === "running") && <CancelJobButton id={g.id} refresh />}
-      </div>
-
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
-        <dt className="text-white/50">Model</dt>
-        <dd>{g.modelName}</dd>
-        <dt className="text-white/50">Type</dt>
-        <dd>{g.kind}</dd>
-        {characterId && (
-          <>
-            <dt className="text-white/50">Character</dt>
-            <dd>
-              <Link href={`/characters/${characterId}`} className="underline">
-                {String(g.inputs.characterName ?? "character")}
-              </Link>
-            </dd>
-          </>
-        )}
-        {keyframeId && (
-          <>
-            <dt className="text-white/50">Keyframe</dt>
-            <dd>
-              <Link href={`/library/${keyframeId}`} className="underline">
-                keyframe image
-              </Link>
-            </dd>
-          </>
-        )}
-        {settings.map(([k, v]) => (
-          <div key={k} className="contents">
-            <dt className="text-white/50">{LABELS[k] ?? k}</dt>
-            <dd className="min-w-0">{k === "ratio" && v === null && startAsset ? "From start image" : <Value v={v} />}</dd>
-          </div>
-        ))}
-        <dt className="text-white/50">Estimated</dt>
-        <dd>{formatUsd(g.estCostMicros)}</dd>
-        <dt className="text-white/50">Actual</dt>
-        <dd>{g.costMicros != null ? formatUsd(g.costMicros) : g.status === "failed" ? "Not charged" : "—"}</dd>
-        <dt className="text-white/50">Started</dt>
-        <dd>{new Date(g.createdAt).toLocaleString()}</dd>
-        {g.completedAt && (
-          <>
-            <dt className="text-white/50">Finished</dt>
-            <dd>{new Date(g.completedAt).toLocaleString()}</dd>
-          </>
-        )}
-        {!g.parentId && typeof g.inputs.revisionOf === "string" && (
-          <>
-            <dt className="text-white/50">Edit of</dt>
-            <dd>
-              <Link href={`/edit/${g.inputs.revisionOf}`} className="underline">
-                an uploaded image
-              </Link>
-            </dd>
-          </>
-        )}
-        {g.parentId && (
-          <>
-            <dt className="text-white/50">{typeof g.inputs.editOf === "string" || typeof g.inputs.revisionOf === "string" ? "Edit of" : "Re-run of"}</dt>
-            <dd>
-              <Link href={`/library/${g.parentId}`} className="underline">
-                earlier generation
-              </Link>
-            </dd>
-          </>
-        )}
-      </dl>
-
-      {startAsset && (
-        <div className="space-y-1">
-          <p className="text-white/50">Start frame</p>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={startAsset.url} alt="Start frame" className="h-24 rounded object-cover" />
+      <div className="space-y-3">
+        <p className="text-lead leading-relaxed text-ink">{g.prompt}</p>
+        <div className="flex flex-wrap items-center gap-2 text-caption">
+          <StatusText g={g} />
+          {(g.status === "queued" || g.status === "running") && <CancelJobButton id={g.id} refresh />}
         </div>
-      )}
+      </div>
 
       <div className="flex flex-wrap items-start gap-2">
         <RerunButton id={g.id} estimate={formatUsd(g.estCostMicros)} />
         <PrivateButton id={g.id} isPrivate={Boolean(g.privateTo)} />
         {g.kind === "image" && g.status === "succeeded" && g.assets.some((a) => a.type === "image") && (
-          <Link href={`/library/${g.id}/edit`} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm hover:bg-white/10">
-            Edit image
-          </Link>
+          <IconLink href={`/library/${g.id}/edit`} icon="edit" label="Edit image" />
         )}
-        {isEditableAnimation(g) && (
-          <Link href={`/library/${g.id}/edit`} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm hover:bg-white/10">
-            Edit scenes
-          </Link>
-        )}
+        {isEditableAnimation(g) && <IconLink href={`/library/${g.id}/edit`} icon="edit" label="Edit scenes" />}
         {TERMINAL_STATUSES.includes(g.status as (typeof TERMINAL_STATUSES)[number]) && (
           <ConfirmDeleteButton url={`/api/generations/${g.id}`} name="this result" question="Delete it and its files for good?" leaveTo="/library" />
         )}
       </div>
 
-      <div className="space-y-2">
-        <p className="text-white/50">Folders</p>
-        {inFolders.length === 0 && <p className="text-white/40">Not in any folder.</p>}
+      <Card surface="sunken" className="p-4">
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-body">
+          <dt className={DT}>Model</dt>
+          <dd className="text-ink">{g.modelName}</dd>
+          <dt className={DT}>Type</dt>
+          <dd className="text-ink">{g.kind}</dd>
+          {characterId && (
+            <>
+              <dt className={DT}>Character</dt>
+              <dd>
+                <Link href={`/characters/${characterId}`} className={LINK}>
+                  {String(g.inputs.characterName ?? "character")}
+                </Link>
+              </dd>
+            </>
+          )}
+          {keyframeId && (
+            <>
+              <dt className={DT}>Keyframe</dt>
+              <dd>
+                <Link href={`/library/${keyframeId}`} className={LINK}>
+                  keyframe image
+                </Link>
+              </dd>
+            </>
+          )}
+          {settings.map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt className={DT}>{LABELS[k] ?? k}</dt>
+              <dd className="min-w-0 text-ink">{k === "ratio" && v === null && startAsset ? "From start image" : <Value v={v} />}</dd>
+            </div>
+          ))}
+          <dt className={DT}>Estimated</dt>
+          <dd className="font-mono tabular-nums text-ink">{formatUsd(g.estCostMicros)}</dd>
+          <dt className={DT}>Actual</dt>
+          <dd className="font-mono tabular-nums text-ink">{g.costMicros != null ? formatUsd(g.costMicros) : g.status === "failed" ? "Not charged" : "—"}</dd>
+          <dt className={DT}>Started</dt>
+          <dd className="text-ink">{new Date(g.createdAt).toLocaleString()}</dd>
+          {g.completedAt && (
+            <>
+              <dt className={DT}>Finished</dt>
+              <dd className="text-ink">{new Date(g.completedAt).toLocaleString()}</dd>
+            </>
+          )}
+          {!g.parentId && typeof g.inputs.revisionOf === "string" && (
+            <>
+              <dt className={DT}>Edit of</dt>
+              <dd>
+                <Link href={`/edit/${g.inputs.revisionOf}`} className={LINK}>
+                  an uploaded image
+                </Link>
+              </dd>
+            </>
+          )}
+          {g.parentId && (
+            <>
+              <dt className={DT}>{typeof g.inputs.editOf === "string" || typeof g.inputs.revisionOf === "string" ? "Edit of" : "Re-run of"}</dt>
+              <dd>
+                <Link href={`/library/${g.parentId}`} className={LINK}>
+                  earlier generation
+                </Link>
+              </dd>
+            </>
+          )}
+        </dl>
+      </Card>
+
+      {startAsset && (
+        <div className="space-y-2">
+          <p className={HEADING}>Start frame</p>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={startAsset.url} alt="Start frame" className="h-24 rounded-control border border-line object-cover" />
+        </div>
+      )}
+
+      <div className="space-y-2.5">
+        <p className={HEADING}>Folders</p>
+        {inFolders.length === 0 && <p className="text-caption text-ink-faint">Not in any folder.</p>}
         <ul className="space-y-1">
           {inFolders.map((f) => (
-            <li key={f.id} className="flex items-center justify-between gap-2">
-              <Link href={`/library?folder=${f.id}`} className="truncate hover:underline">
+            <li key={f.id} className="flex items-center justify-between gap-2 rounded-control border border-line bg-surface-2/70 py-1 pr-1 pl-3">
+              <Link href={`/library?folder=${f.id}`} className="truncate text-ink hover:text-accent-strong">
                 {f.name}
               </Link>
               <form action={removeFromFolderAction}>
                 <input type="hidden" name="folderId" value={f.id} />
                 <input type="hidden" name="generationId" value={g.id} />
-                <button className="text-xs text-white/50 hover:text-white">Remove</button>
+                <IconButton type="submit" icon="x" label="Remove" variant="ghost" size="sm" tip="end" />
               </form>
             </li>
           ))}
         </ul>
         {otherFolders.length > 0 ? (
-          <form action={addToFolderAction} className="flex gap-2">
+          <form action={addToFolderAction} className="flex items-center gap-2">
             <input type="hidden" name="generationId" value={g.id} />
-            <select name="folderId" aria-label="Folder" className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2 py-1.5">
+            <Select name="folderId" aria-label="Folder" className="min-w-0 flex-1">
               {otherFolders.map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.name}
                 </option>
               ))}
-            </select>
-            <button className="rounded-md border border-white/15 px-2 hover:bg-white/10">Add</button>
+            </Select>
+            <IconButton type="submit" icon="plus" label="Add" variant="primary" tip="end" />
           </form>
         ) : (
-          allFolders.length === 0 && <p className="text-xs text-white/40">Create folders on the Library page.</p>
+          allFolders.length === 0 && <p className="text-caption text-ink-faint">Create folders on the Library page.</p>
         )}
       </div>
     </DetailModal>

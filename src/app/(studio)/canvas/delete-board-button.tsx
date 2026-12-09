@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { Button, cn, IconButton } from "@/components/ui";
 
 /**
  * "Delete" for a board, asking once before it goes. The board's results stay in the Library.
@@ -29,26 +30,25 @@ export function DeleteBoardButton({ id, name, leave = false, className = "" }: {
 
   if (!confirming) {
     return (
-      <button
-        type="button"
+      <IconButton
+        icon="trash"
+        label={`Delete “${name}”`}
+        tip="end"
         onClick={() => setConfirming(true)}
-        title={`Delete “${name}”`}
-        className={`rounded-lg border border-white/15 px-3 py-1.5 text-sm text-white/70 hover:border-red-400 hover:text-red-300 ${className}`}
-      >
-        Delete
-      </button>
+        className={cn("hover:bg-danger-soft hover:text-danger", className)}
+      />
     );
   }
   return (
-    <span role="group" aria-label={`Delete “${name}”?`} className={`flex flex-wrap items-center gap-2 text-sm ${className}`}>
-      <span className="text-white/70">Delete board? Results stay in the Library.</span>
-      <button type="button" onClick={() => void remove()} disabled={busy} className="rounded-lg bg-red-500 px-3 py-1.5 font-medium text-white hover:bg-red-400 disabled:opacity-50">
+    <span role="group" aria-label={`Delete “${name}”?`} className={cn("glass-3 flex max-w-xs flex-wrap items-center gap-2 rounded-card p-2.5 text-caption", className)}>
+      <span className="basis-full px-1 text-ink-soft">Delete board? Results stay in the Library.</span>
+      <Button variant="danger" size="sm" onClick={() => void remove()} disabled={busy} busy={busy}>
         {busy ? "Deleting…" : "Delete"}
-      </button>
-      <button type="button" onClick={() => setConfirming(false)} disabled={busy} className="rounded-lg border border-white/15 px-3 py-1.5 text-white/80 hover:bg-white/10">
+      </Button>
+      <Button variant="ghost" size="sm" onClick={() => setConfirming(false)} disabled={busy}>
         Cancel
-      </button>
-      {error && <span className="text-xs text-red-400">{error}</span>}
+      </Button>
+      {error && <span className="basis-full px-1 text-danger">{error}</span>}
     </span>
   );
 }

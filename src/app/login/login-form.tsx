@@ -1,17 +1,21 @@
 "use client";
 
 import { useActionState } from "react";
+import { Button, cn, fieldClass, AppIcon } from "@/components/ui";
 import { requestLink, type LoginState } from "./actions";
 
 export function LoginForm({ next }: { next?: string }) {
   const [state, action, pending] = useActionState<LoginState, FormData>(requestLink, { status: "idle" });
 
   return (
-    <main className="flex flex-1 items-center justify-center p-6">
-      <form action={action} className="w-full max-w-sm space-y-4 rounded-xl border border-white/10 bg-white/5 p-6">
-        <div>
-          <h1 className="text-xl font-semibold">Gen</h1>
-          <p className="text-sm text-white/60">Sign in with your account email.</p>
+    <main className="bg-aurora flex flex-1 items-center justify-center p-6">
+      <form action={action} className="glass-3 w-full max-w-sm space-y-5 rounded-panel p-7">
+        <div className="space-y-4">
+          <AppIcon className="size-12" />
+          <div className="space-y-1">
+            <h1 className="text-headline font-semibold text-ink">Gen</h1>
+            <p className="text-body text-ink-muted">Sign in with your account email.</p>
+          </div>
         </div>
         {next && <input type="hidden" name="next" value={next} />}
         <input
@@ -20,16 +24,13 @@ export function LoginForm({ next }: { next?: string }) {
           required
           autoComplete="email"
           placeholder="you@example.com"
-          className="w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 outline-none focus:border-white/40"
+          className={cn(fieldClass, "h-11")}
         />
-        <button
-          disabled={pending}
-          className="w-full rounded-lg bg-white px-3 py-2 font-medium text-black disabled:opacity-50"
-        >
+        <Button type="submit" variant="flare" size="lg" icon="right" busy={pending} disabled={pending} className="w-full">
           {pending ? "Sending…" : "Email me a sign-in link"}
-        </button>
+        </Button>
         {state.message && (
-          <p role="status" className={state.status === "error" ? "text-sm text-red-400" : "text-sm text-emerald-400"}>
+          <p role="status" className={state.status === "error" ? "text-body text-danger" : "text-body text-success"}>
             {state.message}
           </p>
         )}

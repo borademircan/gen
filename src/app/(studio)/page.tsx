@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/ui";
 import { listCharacters } from "@/lib/characters";
 import { listGenerations, listModels } from "@/lib/generations";
 import { CreateImage, type CharacterOption, type ModelOption } from "./create-image";
@@ -25,5 +26,10 @@ export default async function ImagePage({ searchParams }: PageProps<"/">) {
     hasLora: c.hasLora,
   }));
   const initialCharacter = typeof character === "string" && characters.some((c) => c.id === character) ? character : null;
-  return <CreateImage models={options} initial={recent} characters={characters} initialCharacterId={initialCharacter} />;
+  return (
+    <>
+      <PageHeader icon="image" title="Image" description="Describe a picture and generate it. Results are saved to the library." />
+      <CreateImage models={options} initial={recent} characters={characters} initialCharacterId={initialCharacter} />
+    </>
+  );
 }

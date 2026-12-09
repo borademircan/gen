@@ -19,6 +19,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button, fieldClass, IconButton, IconLink, Notice } from "@/components/ui";
 import type { QuotePart } from "@/lib/budget";
 import { fieldPutsOutText, INPUTS, OUTPUT, outputOf, SETTINGS, settingOf, type NodeType } from "@/lib/graph-ports";
 import type { AssetView, GenerationView } from "@/lib/generations";
@@ -238,35 +239,31 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
   return (
     <CanvasContext.Provider value={ctx}>
       <div className="-m-6 flex h-[calc(100vh-0px)] flex-col md:h-screen">
-        <header className="flex flex-wrap items-center gap-3 border-b border-white/10 px-4 py-2">
-          <Link href="/canvas" className="text-sm text-white/60 hover:text-white">
-            ← Boards
-          </Link>
+        <header className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-1/80 px-3 py-2 backdrop-blur-xl">
+          <IconLink href="/canvas" icon="back" label="Boards" variant="ghost" tip="bottom" />
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
             onBlur={(e) => void rename(e.target.value)}
-            className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-medium hover:border-white/15 focus:border-white/30"
+            className="min-w-0 flex-1 rounded-control border border-transparent bg-transparent px-2.5 py-1.5 text-body font-medium text-ink outline-none transition-colors duration-(--dur-fast) hover:border-line-strong focus:border-line-focus"
             aria-label="Board name"
           />
-          <span className="text-xs text-white/40" role="status">
+          <span className={`text-caption ${saveState === "error" ? "text-danger" : "text-ink-faint"}`} role="status">
             {saveState === "saving" ? "Saving…" : saveState === "error" ? "Not saved" : "Saved"}
             {running ? ` · ${running} running` : ""}
           </span>
           <DeleteBoardButton id={id} name={name} leave />
-          <button
+          <IconButton
+            icon="apps"
+            label="Save as app"
+            tip="bottom"
             onClick={() => setAppDialog({ name, description: "", busy: false, error: null, slug: null })}
             disabled={nodes.length === 0}
-            className="rounded-lg border border-white/15 px-3 py-1.5 text-sm text-white/80 hover:bg-white/10 disabled:opacity-50"
-          >
-            Save as app
-          </button>
-          <button onClick={() => void askToRun({ mode: "all" })} disabled={busy || nodes.length === 0} className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50">
-            Run board
-          </button>
+          />
+          <IconButton icon="play" label="Run board" variant="flare" tip="end" onClick={() => void askToRun({ mode: "all" })} disabled={busy || nodes.length === 0} />
         </header>
 
-        <div ref={wrapper} className="relative min-h-0 flex-1" onDragOver={(e) => (e.preventDefault(), (e.dataTransfer.dropEffect = "move"))} onDrop={onDrop}>
+        <div ref={wrapper} className="relative min-h-0 flex-1 bg-surface-1" onDragOver={(e) => (e.preventDefault(), (e.dataTransfer.dropEffect = "move"))} onDrop={onDrop}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -282,26 +279,33 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
             forceColorMode="dark"
             deleteKeyCode={["Backspace", "Delete"]}
             proOptions={{ hideAttribution: true }}
+            style={{ background: "transparent" }}
           >
-            <Background gap={24} />
-            <Controls />
-            <MiniMap pannable zoomable className="!bg-neutral-900" />
+            {/* The node-graph dot grid (the same look as the kit's bg-dots). */}
+            <Background gap={22} size={1} color="rgb(255 255 255 / 0.09)" bgColor="var(--color-surface-1)" />
+            {/* Zoom controls as a glass capsule. */}
+            <Controls
+              orientation="horizontal"
+              showInteractive
+              className="glass-2 !m-4 !flex items-center gap-1 overflow-hidden rounded-full p-1 !shadow-none [&_.react-flow\_\_controls-button]:size-8 [&_.react-flow\_\_controls-button]:rounded-full [&_.react-flow\_\_controls-button]:border-0 [&_.react-flow\_\_controls-button]:bg-transparent [&_.react-flow\_\_controls-button]:text-ink-soft [&_.react-flow\_\_controls-button:hover]:bg-surface-3 [&_.react-flow\_\_controls-button:hover]:text-ink [&_.react-flow\_\_controls-button_svg]:fill-current"
+            />
+            <MiniMap pannable zoomable bgColor="var(--color-surface-2)" maskColor="rgb(10 10 14 / 0.6)" nodeColor="rgb(255 255 255 / 0.18)" nodeBorderRadius={8} className="glass-2 overflow-hidden rounded-card" />
             <Panel position="top-left">
-              <div className="w-44 space-y-1 rounded-xl border border-white/15 bg-neutral-900/95 p-2 shadow-xl">
-                <p className="px-1 pb-1 text-[10px] font-medium uppercase tracking-wider text-white/40">Add (drag or click)</p>
+              <div className="glass-3 w-48 space-y-0.5 rounded-card p-2">
+                <p className="px-2 pt-0.5 pb-1.5 text-micro font-medium tracking-wider text-ink-faint uppercase">Add (drag or click)</p>
                 {PALETTE.map((t) => (
                   <button
                     key={t}
                     draggable
                     onDragStart={(e) => (e.dataTransfer.setData(DRAG_TYPE, t), (e.dataTransfer.effectAllowed = "move"))}
                     onClick={() => addAtCenter(t)}
-                    className="flex w-full cursor-grab items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-white/80 hover:bg-white/10"
+                    className="flex w-full cursor-grab items-center gap-2.5 rounded-control px-2 py-1.5 text-left text-caption text-ink-soft transition-colors duration-(--dur-fast) hover:bg-surface-3 hover:text-ink active:cursor-grabbing"
                   >
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: PORT_COLORS[OUTPUT[t]] }} />
+                    <span className="size-2 shrink-0 rounded-full" style={{ background: PORT_COLORS[OUTPUT[t]], boxShadow: `0 0 8px ${PORT_COLORS[OUTPUT[t]]}` }} />
                     {NODE_LABELS[t]}
                   </button>
                 ))}
-                <p className="px-1 pt-1 text-[10px] leading-snug text-white/30">Connect matching colours. Click × on a node or a hovered connection to remove it.</p>
+                <p className="px-2 pt-1.5 pb-0.5 text-micro leading-snug text-ink-faint">Connect matching colours. Click × on a node or a hovered connection to remove it.</p>
               </div>
             </Panel>
           </ReactFlow>
@@ -309,69 +313,69 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
       </div>
 
       {dialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Confirm run">
-          <div className="w-full max-w-md space-y-3 rounded-xl border border-white/15 bg-neutral-900 p-5">
-            <h3 className="font-semibold">{dialog.scope.mode === "all" ? "Run the board" : dialog.scope.mode === "node" ? "Run this node" : "Run from this node"}</h3>
-            {!dialog.quote && !dialog.error && <p className="animate-pulse text-sm text-white/60">Pricing…</p>}
-            {dialog.error && <p className="text-sm text-red-400">{dialog.error}</p>}
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/70 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Confirm run">
+          <div className="glass-3 w-full max-w-md animate-rise space-y-4 rounded-panel p-6 text-ink">
+            <h3 className="text-title font-semibold">{dialog.scope.mode === "all" ? "Run the board" : dialog.scope.mode === "node" ? "Run this node" : "Run from this node"}</h3>
+            {!dialog.quote && !dialog.error && <p className="animate-pulse text-body text-ink-muted">Pricing…</p>}
+            {dialog.error && <Notice tone="danger">{dialog.error}</Notice>}
             {dialog.quote && (
               <>
                 {dialog.quote.parts.length === 0 ? (
-                  <p className="text-sm text-white/70">Nothing has changed, so nothing new needs to run. It&apos;s free.</p>
+                  <p className="text-body text-ink-soft">Nothing has changed, so nothing new needs to run. It&apos;s free.</p>
                 ) : (
-                  <ul className="max-h-60 space-y-1 overflow-y-auto text-sm">
+                  <ul className="max-h-60 space-y-1.5 overflow-y-auto rounded-card border border-line bg-surface-1/70 p-3 text-body">
                     {dialog.quote.parts.map((p, i) => (
                       <li key={i} className="flex justify-between gap-3">
-                        <span className="text-white/80">
+                        <span className="text-ink-soft">
                           {p.kind === "llm" ? "text" : p.kind} · {p.modelName}
                         </span>
-                        <span className="tabular-nums text-white/60">≈ {formatUsd(p.estCostMicros)}</span>
+                        <span className="tabular-nums text-ink-muted">≈ {formatUsd(p.estCostMicros)}</span>
                       </li>
                     ))}
                   </ul>
                 )}
                 {(dialog.quote.waiting ?? []).map((w) => (
-                  <p key={w.nodeId} className="text-xs text-amber-300">
+                  <p key={w.nodeId} className="text-caption text-warning">
                     Not run this time: node “{w.nodeId}” {w.reason}.
                   </p>
                 ))}
                 {dialog.quote.reusedNodeIds.length > 0 && (
-                  <p className="text-xs text-white/40">
+                  <p className="text-caption text-ink-faint">
                     {dialog.quote.reusedNodeIds.length} unchanged node{dialog.quote.reusedNodeIds.length === 1 ? "" : "s"} reused, at no cost.
                   </p>
                 )}
-                <p className="flex justify-between border-t border-white/10 pt-2 text-sm font-medium">
+                <p className="flex justify-between border-t border-line pt-3 text-body font-medium">
                   <span>Estimated total</span>
                   <span className="tabular-nums">{formatUsd(dialog.quote.totalMicros)}</span>
                 </p>
               </>
             )}
             <div className="flex justify-end gap-2 pt-1">
-              <button onClick={() => setDialog(null)} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm text-white/80 hover:bg-white/10">
+              <Button variant="ghost" onClick={() => setDialog(null)}>
                 Cancel
-              </button>
-              <button onClick={() => void confirmRun()} disabled={!dialog.quote || busy} className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50">
+              </Button>
+              <Button variant="primary" onClick={() => void confirmRun()} disabled={!dialog.quote || busy} busy={busy}>
                 {busy ? "Starting…" : dialog.quote && dialog.quote.parts.length === 0 ? "Show results" : "Confirm and run"}
-              </button>
+              </Button>
             </div>
           </div>
         </div>
       )}
       {appDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Save as app">
-          <div className="w-full max-w-md space-y-3 rounded-xl border border-white/15 bg-neutral-900 p-5">
-            <h3 className="font-semibold">Save as a one-click app</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/70 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Save as app">
+          <div className="glass-3 w-full max-w-md animate-rise space-y-4 rounded-panel p-6 text-ink">
+            <h3 className="text-title font-semibold">Save as a one-click app</h3>
             {appDialog.slug ? (
-              <p className="text-sm text-white/80">
+              <p className="text-body text-ink-soft">
                 Saved.{" "}
-                <Link href={`/apps/${appDialog.slug}`} className="underline hover:text-white">
+                <Link href={`/apps/${appDialog.slug}`} className="text-accent-strong underline hover:text-ink">
                   Open the app
                 </Link>
                 . Saving this board again updates the same app.
               </p>
             ) : (
               <>
-                <p className="text-xs text-white/50">
+                <p className="text-caption text-ink-muted">
                   {askCount
                     ? `The app will ask for ${askCount} thing${askCount === 1 ? "" : "s"}: the Form fields and the nodes marked “Ask when run”. Everything else stays as it is on the board.`
                     : "Nothing on the board asks for input, so the app will run it exactly as it is. Add a Form field for a choice (model, ratio, duration…), or tick “Ask when run” on a Text, Image or Character node."}
@@ -381,7 +385,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
                   onChange={(e) => setAppDialog({ ...appDialog, name: e.target.value })}
                   maxLength={40}
                   placeholder="App name"
-                  className="w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm"
+                  className={`${fieldClass} h-10`}
                   aria-label="App name"
                 />
                 <textarea
@@ -390,20 +394,20 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
                   maxLength={200}
                   rows={2}
                   placeholder="What it does (optional)"
-                  className="w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm"
+                  className={`${fieldClass} resize-none py-2.5`}
                   aria-label="App description"
                 />
               </>
             )}
-            {appDialog.error && <p className="text-sm text-red-400">{appDialog.error}</p>}
+            {appDialog.error && <Notice tone="danger">{appDialog.error}</Notice>}
             <div className="flex justify-end gap-2">
-              <button onClick={() => setAppDialog(null)} className="rounded-lg border border-white/15 px-3 py-1.5 text-sm text-white/80 hover:bg-white/10">
+              <Button variant="ghost" onClick={() => setAppDialog(null)}>
                 {appDialog.slug ? "Close" : "Cancel"}
-              </button>
+              </Button>
               {!appDialog.slug && (
-                <button onClick={() => void saveAsApp()} disabled={appDialog.busy || !appDialog.name.trim()} className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50">
+                <Button variant="primary" onClick={() => void saveAsApp()} disabled={appDialog.busy || !appDialog.name.trim()} busy={appDialog.busy}>
                   {appDialog.busy ? "Saving…" : "Save app"}
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -422,5 +426,5 @@ function stripEdge(e: Edge) {
 }
 function edgeStyle(handle: string | null | undefined) {
   const type = (handle?.split(".")[0] ?? "image") as keyof typeof PORT_COLORS;
-  return { stroke: PORT_COLORS[type] ?? "#999", strokeWidth: 2 };
+  return { stroke: PORT_COLORS[type] ?? "var(--color-ink-faint)", strokeWidth: 2 };
 }

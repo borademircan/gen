@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
+import { LogoMark } from "@/components/ui";
 import { CollapseButton } from "./collapse-button";
 
 /** Remembers a collapsed menu, so the layout renders it collapsed with no flicker (read in layout.tsx). */
@@ -23,13 +24,14 @@ export function StudioSidebar({ initialCollapsed, children }: { initialCollapsed
   return (
     <aside
       data-collapsed={collapsed}
-      className={`group flex shrink-0 items-center gap-4 overflow-x-auto border-b border-white/10 bg-black/40 px-4 py-3 md:sticky md:top-0 md:h-screen md:flex-col md:items-stretch md:gap-6 md:overflow-y-auto md:border-r md:border-b-0 md:py-5 ${
-        collapsed ? "md:w-16 md:px-2" : "md:w-60 md:px-3"
+      className={`group flex shrink-0 items-center gap-4 overflow-x-auto border-b border-line bg-surface-1/85 px-4 py-3 backdrop-blur-xl md:sticky md:top-0 md:h-screen md:flex-col md:items-stretch md:gap-6 md:overflow-y-auto md:border-r md:border-b-0 md:py-5 ${
+        collapsed ? "md:w-[72px] md:px-2.5" : "md:w-64 md:px-4"
       }`}
     >
       <div className={`flex items-center gap-2 ${collapsed ? "md:flex-col" : "md:justify-between"}`}>
-        <Link href="/" className="px-3 text-lg font-semibold tracking-tight md:group-data-[collapsed=true]:px-0">
-          Gen
+        <Link href="/" aria-label="Gen home" className="flex items-center gap-2.5 px-1 md:group-data-[collapsed=true]:px-0">
+          <LogoMark className="size-8" />
+          <span className="text-title leading-none font-semibold tracking-tight text-ink md:group-data-[collapsed=true]:hidden">Gen</span>
         </Link>
         <span className="hidden md:block">
           <CollapseButton open={!collapsed} side="left" label="menu" onClick={toggle} />

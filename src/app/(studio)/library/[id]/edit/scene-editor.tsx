@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import type { Scene } from "@/lib/animation/source";
 import type { GenerationView } from "@/lib/generations";
+import { EmptyState, Field, IconButton, Section, Textarea } from "@/components/ui";
 import { CollapseButton } from "../../../collapse-button";
 import { GenerationCard } from "../../../generation-card";
 import { postGeneration, useGenerationStreams } from "../../../use-generation-streams";
@@ -47,7 +48,7 @@ export function SceneEditor({ id, videoUrl, scenes, versions }: { id: string; vi
           ref={video}
           src={videoUrl}
           controls
-          className="max-h-[70vh] w-full rounded-xl bg-black"
+          className="max-h-[70vh] w-full rounded-card border border-line bg-black shadow-card"
           onTimeUpdate={(e) => {
             const t = e.currentTarget.currentTime;
             const i = scenes.findIndex((s) => t >= s.start && t < s.end);
@@ -55,10 +56,9 @@ export function SceneEditor({ id, videoUrl, scenes, versions }: { id: string; vi
           }}
         />
 
-        <div className="space-y-2">
-          <p className="text-sm text-white/60">Versions made from this video</p>
+        <Section title="Versions made from this video">
           {items.length === 0 ? (
-            <p className="text-sm text-white/40">None yet.</p>
+            <EmptyState icon="video" title="None yet." className="py-8" />
           ) : (
             <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {items.map((g) => (
@@ -66,12 +66,12 @@ export function SceneEditor({ id, videoUrl, scenes, versions }: { id: string; vi
               ))}
             </ul>
           )}
-        </div>
+        </Section>
       </div>
 
-      <aside aria-label="Scenes" className="rounded-xl border border-white/10 bg-white/[0.03] md:sticky md:top-6 md:max-h-[calc(100vh-3rem)] md:overflow-y-auto">
-        <div className={`flex items-center gap-2 p-2 ${open ? "justify-between border-b border-white/10" : "justify-center"}`}>
-          {open && <p className="px-1 text-sm font-medium">Scenes</p>}
+      <aside aria-label="Scenes" className="glass-2 rounded-card md:sticky md:top-6 md:max-h-[calc(100vh-3rem)] md:overflow-y-auto">
+        <div className={`flex items-center gap-2 p-2 ${open ? "justify-between border-b border-line" : "justify-center"}`}>
+          {open && <p className="px-2 text-lead font-medium text-ink">Scenes</p>}
           <CollapseButton open={open} side="right" label="scenes panel" onClick={() => setOpen((o) => !o)} />
         </div>
         {open && (
@@ -82,14 +82,14 @@ export function SceneEditor({ id, videoUrl, scenes, versions }: { id: string; vi
                   key={i}
                   type="button"
                   onClick={() => pick(i)}
-                  className={`rounded-lg border px-3 py-2 text-left text-sm ${
-                    selected === i ? "border-white bg-white text-black" : "border-white/15 text-white/80 hover:bg-white/10"
-                  } ${playing === i && selected !== i ? "ring-1 ring-amber-300/60" : ""}`}
+                  className={`rounded-control border px-3 py-2 text-left text-body transition-colors duration-(--dur-fast) ${
+                    selected === i ? "border-transparent bg-ink text-canvas shadow-card" : "border-line text-ink-soft hover:bg-white/[0.06] hover:text-ink"
+                  } ${playing === i && selected !== i ? "ring-1 ring-accent/70" : ""}`}
                 >
                   <span className="block font-medium">
                     {i + 1}. {s.title}
                   </span>
-                  <span className={`text-xs ${selected === i ? "text-black/60" : "text-white/40"}`}>
+                  <span className={`font-mono text-micro tabular-nums ${selected === i ? "text-canvas/60" : "text-ink-faint"}`}>
                     {fmt(s.start)}–{fmt(s.end)}
                   </span>
                 </button>
@@ -97,35 +97,37 @@ export function SceneEditor({ id, videoUrl, scenes, versions }: { id: string; vi
               <button
                 type="button"
                 onClick={() => pick(null)}
-                className={`rounded-lg border px-3 py-2 text-left text-sm ${selected === null ? "border-white bg-white text-black" : "border-white/15 text-white/80 hover:bg-white/10"}`}
+                className={`rounded-control border px-3 py-2 text-left text-body transition-colors duration-(--dur-fast) ${selected === null ? "border-transparent bg-ink text-canvas shadow-card" : "border-line text-ink-soft hover:bg-white/[0.06] hover:text-ink"}`}
               >
                 Whole video
               </button>
             </div>
 
-            <div className="space-y-2 border-t border-white/10 pt-4">
-              <label className="flex flex-col gap-1 text-sm text-white/60">
-                {target ? `What should change in “${target.title}”?` : "What should change in the video?"}
-                <textarea
+            <div className="space-y-3 border-t border-line pt-4">
+              <Field label={target ? `What should change in “${target.title}”?` : "What should change in the video?"}>
+                <Textarea
                   value={instruction}
                   onChange={(e) => setInstruction(e.target.value)}
                   rows={5}
                   maxLength={2000}
                   placeholder="Make the headline bigger and gold, and slow the logo reveal down."
-                  className="w-full resize-y rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-white/40"
                 />
-              </label>
-              <button
-                type="button"
-                onClick={apply}
-                disabled={busy || !instruction.trim()}
-                className="w-full rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50"
-              >
-                {busy ? "Starting…" : "Make this change"}
-              </button>
-              <p className="text-xs text-white/40">Claude changes the page and the video is recorded again with the same voice and music. The voice and music are kept, so they aren’t paid for again. It takes a few minutes.</p>
+              </Field>
+              <div className="flex justify-end">
+                <IconButton
+                  icon="sparkles"
+                  label={busy ? "Starting…" : "Make this change"}
+                  variant="flare"
+                  size="lg"
+                  tip="end"
+                  onClick={apply}
+                  disabled={busy || !instruction.trim()}
+                  busy={busy}
+                />
+              </div>
+              <p className="text-caption text-ink-faint">Claude changes the page and the video is recorded again with the same voice and music. The voice and music are kept, so they aren’t paid for again. It takes a few minutes.</p>
               {error && (
-                <p role="alert" className="text-sm text-red-400">
+                <p role="alert" className="text-caption text-danger">
                   {error}
                 </p>
               )}

@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/auth";
 import { getAvatar } from "@/lib/avatars";
 import { listGenerations, listModels } from "@/lib/generations";
 import { listRecentImages } from "@/lib/uploads";
+import { Icon, PageHeader, Section } from "@/components/ui";
 import type { ModelOption } from "../../create-image";
 import { TalkForm } from "../../talk/talk-form";
 import { thumb } from "../thumb";
@@ -31,38 +32,49 @@ export default async function AvatarPage({ params }: PageProps<"/avatars/[id]">)
   });
 
   return (
-    <div className="space-y-6">
-      <Link href="/avatars" className="text-sm text-white/60 hover:text-white">
-        ← Avatars
-      </Link>
-      <div className="flex flex-wrap items-start gap-4">
+    <div className="space-y-(--space-section)">
+      <div className="flex flex-wrap items-end gap-5">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={thumb(a.portrait)} alt={a.name} className="h-24 w-24 rounded-xl object-cover" />
-        <div className="min-w-0 flex-1 space-y-1">
-          <h2 className="text-xl font-semibold">{a.name}</h2>
-          {a.bio && <p className="text-sm text-white/70">{a.bio}</p>}
-          <p className="text-xs text-white/40">
-            Voice: {a.voiceLabel} ({a.voiceModelName}){a.tone ? ` · Tone: ${a.tone}` : ""}
-            {a.style ? ` · Style: ${a.style}` : ""}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <EditAvatar
-            avatar={a}
-            portraits={portraits}
-            voiceModels={voiceModels.map((m) => ({ id: m.id, name: m.name, voices: m.capabilities.voices ?? [] }))}
-          />
-          <DeleteAvatar id={a.id} name={a.name} />
-        </div>
+        <img src={thumb(a.portrait)} alt={a.name} className="size-24 rounded-card border border-line object-cover shadow-card" />
+        <PageHeader
+          className="mb-0 min-w-0 flex-1"
+          eyebrow={
+            <Link href="/avatars" className="inline-flex items-center gap-1 hover:text-ink">
+              <Icon name="back" className="size-3.5" />
+              Avatars
+            </Link>
+          }
+          title={a.name}
+          description={
+            <>
+              {a.bio && <span className="block text-ink-soft">{a.bio}</span>}
+              <span className="block text-caption text-ink-faint">
+                Voice: {a.voiceLabel} ({a.voiceModelName}){a.tone ? ` · Tone: ${a.tone}` : ""}
+                {a.style ? ` · Style: ${a.style}` : ""}
+              </span>
+            </>
+          }
+          actions={
+            <>
+              <EditAvatar
+                avatar={a}
+                portraits={portraits}
+                voiceModels={voiceModels.map((m) => ({ id: m.id, name: m.name, voices: m.capabilities.voices ?? [] }))}
+              />
+              <DeleteAvatar id={a.id} name={a.name} />
+            </>
+          }
+        />
       </div>
-      <h3 className="font-medium">New post</h3>
-      <TalkForm
-        voiceModels={[]}
-        talkModels={talkModels.map(option)}
-        faces={[]}
-        initial={clips}
-        avatar={{ id: a.id, name: a.name, portrait: a.portrait, images: a.images, voiceModelId: a.voiceModelId, voice: a.voice, voiceLabel: a.voiceLabel }}
-      />
+      <Section title="New post">
+        <TalkForm
+          voiceModels={[]}
+          talkModels={talkModels.map(option)}
+          faces={[]}
+          initial={clips}
+          avatar={{ id: a.id, name: a.name, portrait: a.portrait, images: a.images, voiceModelId: a.voiceModelId, voice: a.voice, voiceLabel: a.voiceLabel }}
+        />
+      </Section>
     </div>
   );
 }

@@ -12,6 +12,7 @@ import { checkKey } from "@/lib/key-checks";
 import { sendMagicLink, sendTestEmail } from "@/lib/mail";
 import { refreshSecrets, secret, SECRET_DEFS, SECRET_NAMES, SecretsError, setSecret, type SecretName } from "@/lib/secrets";
 import { getSession } from "@/lib/session";
+import { buildSmtpUrl, joinFrom } from "@/lib/smtp-fields";
 import {
   canChangeSettings,
   checkSetupCode,
@@ -166,10 +167,21 @@ export async function saveSetupKeyAction(formData: FormData) {
 export async function saveEmailAction(formData: FormData) {
   const user = await guard("email");
   await refreshSecrets();
-  const typed = String(formData.get("smtp") ?? "").trim();
-  const smtp = typed || secret("SMTP_URL") || "";
-  const from = String(formData.get("from") ?? "").trim() || (await mailFrom());
-  if (!smtp) redirect(to("email", { error: "Paste the SMTP URL from your email provider." }));
+  const field = (k: string) => String(formData.get(k) ?? "");
+  const current = secret("SMTP_URL") || null;
+  const parts = { host: field("host"), port: field("port"), user: field("user"), pass: field("pass") };
+  let built = "";
+  let fieldError: string | null = null;
+  try {
+    built = buildSmtpUrl(parts, current);
+  } catch (e) {
+    fieldError = e instanceof Error ? e.message : String(e);
+  }
+  if (fieldError) redirect(to("email", { error: fieldError }));
+  // Saved only when it changed, so a mail server set in .env stays there.
+  const typed = built !== current ? built : "";
+  const smtp = built;
+  const from = joinFrom(field("fromName"), field("fromEmail")) || (await mailFrom());
   if (from.length > 200 || !from.includes("@")) redirect(to("email", { error: "Enter a From address, e.g. Gen <gen@your-domain.com>." }));
 
   const r = await checkKey("SMTP_URL", smtp);

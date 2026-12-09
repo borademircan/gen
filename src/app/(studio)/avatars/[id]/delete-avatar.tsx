@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { IconButton } from "@/components/ui";
 
 export function DeleteAvatar({ id, name }: { id: string; name: string }) {
   const router = useRouter();
@@ -18,9 +19,5 @@ export function DeleteAvatar({ id, name }: { id: string; name: string }) {
       window.alert((await res.json().catch(() => ({}))).error ?? "Couldn't delete");
     }
   }
-  return (
-    <button onClick={remove} disabled={busy} className="rounded-md border border-red-400/40 px-3 py-1.5 text-sm text-red-300 hover:bg-red-400/10 disabled:opacity-50">
-      {busy ? "Deleting…" : "Delete avatar"}
-    </button>
-  );
+  return <IconButton icon="trash" variant="danger" label={busy ? "Deleting…" : "Delete avatar"} busy={busy} onClick={remove} disabled={busy} />;
 }

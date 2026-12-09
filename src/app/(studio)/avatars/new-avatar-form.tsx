@@ -3,14 +3,13 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { AssetView } from "@/lib/generations";
-import { Icon, IconButton, tipAt } from "../studio/studio-icons";
+import { Button, Field, Icon, IconButton, Input, Notice, Panel, Select, Spinner, Textarea } from "@/components/ui";
 import { VoicePreview } from "../voice-preview";
 import { thumb } from "./thumb";
 
 /** Most images an avatar can hold (the server checks the same limit). */
 const MAX_IMAGES = 12;
 
-const field = "w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm outline-none focus:border-white/40";
 type VoiceModel = { id: string; name: string; voices: { id: string; label: string }[] };
 
 /** An avatar's current values, when the form edits one instead of creating one. */
@@ -92,118 +91,140 @@ export function NewAvatarForm({
   }
 
   return (
-    <form onSubmit={submit} className="h-fit space-y-4 rounded-xl border border-white/10 bg-white/5 p-5">
-      <h2 className="font-medium">{avatar ? `Edit ${avatar.name}` : "New avatar"}</h2>
-      <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={60} placeholder="Name, e.g. Maya" aria-label="Name" className={field} />
+    <form onSubmit={submit} className="h-fit">
+      <Panel title={avatar ? `Edit ${avatar.name}` : "New avatar"} bodyClassName="space-y-5">
+        <Field label="Name">
+          <Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={60} placeholder="Name, e.g. Maya" aria-label="Name" />
+        </Field>
 
-      <div className="space-y-2">
-        <p className="text-xs text-white/60">
-          Images (the faces that talk) · {images.length}/{MAX_IMAGES}
-        </p>
-        <ul className="flex flex-wrap gap-1.5">
-          {images.map((a, i) => (
-            <li key={a.id} className="group relative">
-              <button
-                type="button"
-                onClick={() => makeDefault(a.id)}
-                disabled={i === 0}
-                aria-label={i === 0 ? "Default image" : "Make this the default image"}
-                data-tip={i === 0 ? "Default image" : "Make default"}
-                className={`${tipAt("top")} block rounded ${i === 0 ? "ring-2 ring-white" : "ring-1 ring-white/20"}`}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={thumb(a)} alt="" className="h-14 w-14 rounded object-cover" />
-              </button>
-              <IconButton
-                icon="x"
-                label="Remove image"
-                variant="ghost"
-                onClick={() => removeImage(a.id)}
-                className="absolute -right-1.5 -top-1.5 !size-5 rounded-full bg-black/80 [&_svg]:size-3"
-              />
-            </li>
-          ))}
-          {images.length < MAX_IMAGES && (
-            <li>
-              <label aria-label="Upload images" data-tip={uploading ? "Uploading…" : "Upload images"} className={`${tipAt("top")} flex h-14 w-14 cursor-pointer items-center justify-center rounded border border-dashed border-white/20 text-white/60 hover:bg-white/5`}>
-                <Icon name={uploading ? "refresh" : "upload"} className={`size-5 ${uploading ? "animate-spin" : ""}`} />
-                <input
-                  type="file"
-                  multiple
-                  accept="image/png,image/jpeg,image/webp"
-                  className="sr-only"
-                  disabled={uploading}
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files ?? []);
-                    e.target.value = "";
-                    if (files.length) uploadImages(files);
-                  }}
+        <div className="space-y-2">
+          <p className="text-caption font-medium text-ink-muted">
+            Images (the faces that talk) · <span className="font-mono tabular-nums">{images.length}/{MAX_IMAGES}</span>
+          </p>
+          <ul className="flex flex-wrap gap-2">
+            {images.map((a, i) => (
+              <li key={a.id} className="group relative">
+                <button
+                  type="button"
+                  onClick={() => makeDefault(a.id)}
+                  disabled={i === 0}
+                  aria-label={i === 0 ? "Default image" : "Make this the default image"}
+                  data-tip={i === 0 ? "Default image" : "Make default"}
+                  className={`block rounded-control ${i === 0 ? "ring-2 ring-accent ring-offset-2 ring-offset-surface-2" : "ring-1 ring-line-strong hover:ring-accent/60"}`}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={thumb(a)} alt="" className="size-14 rounded-control object-cover" />
+                </button>
+                <IconButton
+                  icon="x"
+                  label="Remove image"
+                  variant="glass"
+                  size="sm"
+                  onClick={() => removeImage(a.id)}
+                  className="absolute -top-1.5 -right-1.5 size-5! [&_svg]:size-3!"
                 />
-              </label>
-            </li>
-          )}
-        </ul>
-        <p className="text-xs text-white/40">The first image is the default; pick another when you make a clip. Add from your recent images:</p>
-        <ul className="flex flex-wrap gap-1">
-          {portraits.slice(0, 12).map((a) => (
-            <li key={a.id}>
-              <button
-                type="button"
-                onClick={() => (has(a) ? removeImage(a.id) : addImage(a))}
-                disabled={!has(a) && images.length >= MAX_IMAGES}
-                aria-pressed={has(a)}
-                aria-label={has(a) ? "Remove from the avatar" : "Add to the avatar"}
-                className={`block overflow-hidden rounded disabled:opacity-30 ${has(a) ? "ring-2 ring-white" : "opacity-70 hover:opacity-100"}`}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={thumb(a)} alt="" className="h-10 w-10 object-cover" />
-              </button>
-            </li>
-          ))}
-        </ul>
-        <p className="text-xs text-white/40">Tip: make portraits of a character on the Image page first, then pick them here.</p>
-      </div>
-
-      <div className="space-y-2">
-        <p className="text-xs text-white/60">Voice</p>
-        <div className="flex flex-wrap items-center gap-2">
-          <select value={voiceModelId} onChange={(e) => { setVoiceModelId(e.target.value); setVoice(voiceModels.find((m) => m.id === e.target.value)?.voices[0]?.id ?? ""); }} aria-label="Voice model" className="rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm">
-            {voiceModels.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
+              </li>
             ))}
-          </select>
-          <select value={voice} onChange={(e) => setVoice(e.target.value)} aria-label="Voice" className="rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm">
-            {voiceOptions.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.label}
-              </option>
+            {images.length < MAX_IMAGES && (
+              <li>
+                <label
+                  aria-label="Upload images"
+                  data-tip={uploading ? "Uploading…" : "Upload images"}
+                  className="flex size-14 cursor-pointer items-center justify-center rounded-control border border-dashed border-line-strong text-ink-muted transition-colors duration-(--dur-fast) hover:border-accent/50 hover:bg-accent-soft hover:text-ink"
+                >
+                  {uploading ? <Spinner className="size-5" /> : <Icon name="upload" className="size-5" />}
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/png,image/jpeg,image/webp"
+                    className="sr-only"
+                    disabled={uploading}
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? []);
+                      e.target.value = "";
+                      if (files.length) uploadImages(files);
+                    }}
+                  />
+                </label>
+              </li>
+            )}
+          </ul>
+          <p className="text-caption text-ink-faint">The first image is the default; pick another when you make a clip. Add from your recent images:</p>
+          <ul className="flex flex-wrap gap-1.5">
+            {portraits.slice(0, 12).map((a) => (
+              <li key={a.id}>
+                <button
+                  type="button"
+                  onClick={() => (has(a) ? removeImage(a.id) : addImage(a))}
+                  disabled={!has(a) && images.length >= MAX_IMAGES}
+                  aria-pressed={has(a)}
+                  aria-label={has(a) ? "Remove from the avatar" : "Add to the avatar"}
+                  className={`block overflow-hidden rounded-chip transition-opacity duration-(--dur-fast) disabled:opacity-30 ${has(a) ? "ring-2 ring-accent" : "opacity-60 hover:opacity-100"}`}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={thumb(a)} alt="" className="size-10 object-cover" />
+                </button>
+              </li>
             ))}
-          </select>
-          <VoicePreview voiceModelId={voiceModelId} voice={voice} />
+          </ul>
+          <p className="text-caption text-ink-faint">Tip: make portraits of a character on the Image page first, then pick them here.</p>
         </div>
-      </div>
 
-      <textarea value={bio} onChange={(e) => setBio(e.target.value)} maxLength={600} rows={2} placeholder="Who they are (optional), e.g. a sleep coach who keeps things simple" aria-label="Bio" className={field} />
-      <input value={tone} onChange={(e) => setTone(e.target.value)} maxLength={200} placeholder="Tone (optional), e.g. warm, upbeat" aria-label="Tone" className={field} />
-      <input value={style} onChange={(e) => setStyle(e.target.value)} maxLength={300} placeholder="Style notes (optional), e.g. short sentences, ends with a question" aria-label="Style" className={field} />
+        <div className="space-y-2">
+          <p className="text-caption font-medium text-ink-muted">Voice</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={voiceModelId} onChange={(e) => { setVoiceModelId(e.target.value); setVoice(voiceModels.find((m) => m.id === e.target.value)?.voices[0]?.id ?? ""); }} aria-label="Voice model" className="min-w-40 flex-1">
+              {voiceModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </Select>
+            <Select value={voice} onChange={(e) => setVoice(e.target.value)} aria-label="Voice" className="min-w-40 flex-1">
+              {voiceOptions.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label}
+                </option>
+              ))}
+            </Select>
+            <VoicePreview voiceModelId={voiceModelId} voice={voice} />
+          </div>
+        </div>
 
-      <div className="flex gap-2">
-        <button disabled={busy || !name.trim() || !images.length || !voice || uploading} className="flex-1 rounded-lg bg-white px-3 py-2 font-medium text-black disabled:opacity-50">
-          {avatar ? (busy ? "Saving…" : "Save changes") : busy ? "Creating…" : "Create avatar"}
-        </button>
-        {avatar && (
-          <button type="button" onClick={onDone} disabled={busy} className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
-            Cancel
-          </button>
+        <Field label="Bio">
+          <Textarea value={bio} onChange={(e) => setBio(e.target.value)} maxLength={600} rows={2} placeholder="Who they are (optional), e.g. a sleep coach who keeps things simple" aria-label="Bio" />
+        </Field>
+        <Field label="Tone">
+          <Input value={tone} onChange={(e) => setTone(e.target.value)} maxLength={200} placeholder="Tone (optional), e.g. warm, upbeat" aria-label="Tone" />
+        </Field>
+        <Field label="Style">
+          <Input value={style} onChange={(e) => setStyle(e.target.value)} maxLength={300} placeholder="Style notes (optional), e.g. short sentences, ends with a question" aria-label="Style" />
+        </Field>
+
+        {avatar ? (
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={onDone} disabled={busy}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" icon="check" busy={busy} disabled={busy || !name.trim() || !images.length || !voice || uploading}>
+              {busy ? "Saving…" : "Save changes"}
+            </Button>
+          </div>
+        ) : (
+          <div className="flex justify-end">
+            <IconButton
+              type="submit"
+              icon="plus"
+              variant="primary"
+              size="lg"
+              label={busy ? "Creating…" : "Create avatar"}
+              busy={busy}
+              disabled={busy || !name.trim() || !images.length || !voice || uploading}
+            />
+          </div>
         )}
-      </div>
-      {error && (
-        <p role="alert" className="text-sm text-red-400">
-          {error}
-        </p>
-      )}
+        {error && <Notice tone="danger">{error}</Notice>}
+      </Panel>
     </form>
   );
 }

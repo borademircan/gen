@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { Icon, Spinner, iconButtonClass } from "@/components/ui";
 
 export function AddPhotos({ id, room }: { id: string; room: number }) {
   const router = useRouter();
@@ -29,22 +30,24 @@ export function AddPhotos({ id, room }: { id: string; room: number }) {
     }
   }
 
-  if (room <= 0) return <p className="text-xs text-white/40">This character has the maximum of 20 photos.</p>;
+  if (room <= 0) return <p className="text-caption text-ink-faint">This character has the maximum of 20 photos.</p>;
+  const label = busy ? "Uploading…" : `Add photos (up to ${room} more)`;
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <label className="cursor-pointer rounded-md border border-white/15 px-3 py-1.5 text-sm hover:bg-white/10">
-        {busy ? "Uploading…" : `Add photos (up to ${room} more)`}
+      <label data-tip={label} className={`${iconButtonClass()} cursor-pointer has-disabled:pointer-events-none has-disabled:opacity-40`}>
+        {busy ? <Spinner className="size-[18px]" /> : <Icon name="upload" className="size-[18px]" />}
         <input
           type="file"
           multiple
           accept="image/png,image/jpeg,image/webp"
+          aria-label={label}
           className="sr-only"
           disabled={busy}
           onChange={(e) => upload(Array.from(e.target.files ?? []))}
         />
       </label>
       {message && (
-        <p role={message.ok ? "status" : "alert"} className={`text-xs ${message.ok ? "text-emerald-400" : "text-red-400"}`}>
+        <p role={message.ok ? "status" : "alert"} className={`text-caption ${message.ok ? "text-success" : "text-danger"}`}>
           {message.text}
         </p>
       )}

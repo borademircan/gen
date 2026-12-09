@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { OUTPAINT_SHAPES, planOutpaint, type OutpaintShape } from "@/lib/outpaint-shape";
+import { ButtonGroup, Card, EmptyState, Field, Icon, IconButton, Section, Select, Slider, Spinner, Tabs, Textarea, iconButtonClass, type IconName } from "@/components/ui";
 import { GenerationCard } from "../../../generation-card";
 import { postGeneration, useGenerationStreams } from "../../../use-generation-streams";
 
@@ -12,13 +13,13 @@ type Mode = "revise" | "inpaint" | "outpaint" | "faceswap" | "upscale" | "remove
 type PricedModel = { id: string; name: string; price: string };
 type InpaintModel = { id: string; name: string; usd: number; perMegapixel: boolean };
 
-const MODES: { id: Mode; label: string }[] = [
-  { id: "revise", label: "Revise the whole image" },
-  { id: "inpaint", label: "Paint an area to change" },
-  { id: "outpaint", label: "Extend the image" },
-  { id: "faceswap", label: "Swap the face" },
-  { id: "upscale", label: "Upscale" },
-  { id: "remove-background", label: "Remove background" },
+const MODES: { id: Mode; label: string; icon: IconName }[] = [
+  { id: "revise", label: "Revise the whole image", icon: "wand" },
+  { id: "inpaint", label: "Paint an area to change", icon: "edit" },
+  { id: "outpaint", label: "Extend the image", icon: "expand" },
+  { id: "faceswap", label: "Swap the face", icon: "character" },
+  { id: "upscale", label: "Upscale", icon: "zoomIn" },
+  { id: "remove-background", label: "Remove background", icon: "layers" },
 ];
 
 const thumb = (a: AssetView) => (a.url.startsWith("/media/") ? `${a.url}?w=800` : a.url);
@@ -197,16 +198,6 @@ export function ImageEditor({
     }
   }
 
-  const tab = (v: Mode, label: string) => (
-    <button
-      key={v}
-      type="button"
-      onClick={() => setMode(v)}
-      className={`rounded-md border px-3 py-1.5 text-sm ${mode === v ? "border-white bg-white text-black" : "border-white/15 text-white/70 hover:bg-white/10"}`}
-    >
-      {label}
-    </button>
-  );
   const megapixelPrice = (m: InpaintModel, w: number, h: number) => (!m.perMegapixel ? `$${m.usd.toFixed(2)}` : `$${(Math.ceil((w * h) / 1_000_000) * m.usd).toFixed(2)}`);
   const inpaint = inpaintModels.find((m) => m.id === inpaintId);
   const plan = size ? planOutpaint(size.w, size.h, shape) : null;
@@ -232,18 +223,22 @@ export function ImageEditor({
             : true);
 
   const modelSelect = (options: { id: string; label: string }[], value: string, set: (v: string) => void) => (
-    <label className="flex items-center gap-2">
-      Model
-      <select value={value} onChange={(e) => set(e.target.value)} className="rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white">
+    <Field label="Model" className="min-w-56">
+      <Select value={value} onChange={(e) => set(e.target.value)}>
         {options.map((o) => (
           <option key={o.id} value={o.id}>
             {o.label}
           </option>
         ))}
-      </select>
-    </label>
+      </Select>
+    </Field>
   );
-  const needsKey = (what: string, key: string) => <span className="text-xs text-amber-200">{what} needs a {key} key on the Keys page.</span>;
+  const needsKey = (what: string, key: string) => (
+    <span className="inline-flex items-center gap-1.5 text-caption text-warning">
+      <Icon name="warning" className="size-3.5" />
+      {what} needs a {key} key on the Keys page.
+    </span>
+  );
 
   const buttonLabel: Record<Mode, string> = {
     revise: "Make this change",
@@ -261,7 +256,11 @@ export function ImageEditor({
       {images.length > 1 && (
         <div className="flex gap-2">
           {images.map((a, i) => (
-            <Link key={a.id} href={`?asset=${a.id}`} className={`overflow-hidden rounded-md border ${a.id === current.id ? "border-white" : "border-white/15 opacity-60 hover:opacity-100"}`}>
+            <Link
+              key={a.id}
+              href={`?asset=${a.id}`}
+              className={`overflow-hidden rounded-control border-2 transition-opacity duration-(--dur-fast) ${a.id === current.id ? "border-accent shadow-glow" : "border-line opacity-60 hover:opacity-100"}`}
+            >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={thumb(a)} alt={`Image ${i + 1}`} className="h-16 w-16 object-cover" />
             </Link>
@@ -269,11 +268,11 @@ export function ImageEditor({
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">{MODES.map((m) => tab(m.id, m.label))}</div>
+      <Tabs label="Edit mode" value={mode} onChange={setMode} items={MODES.map((m) => ({ value: m.id, label: m.label, icon: m.icon }))} />
 
-      <div className="flex justify-center">
+      <div className="bg-dots flex justify-center rounded-panel border border-line bg-surface-1/60 p-4">
         <div
-          className={frame ? "flex items-center justify-center rounded-xl border border-dashed border-white/30 bg-white/5" : "relative w-fit max-w-full"}
+          className={frame ? "flex items-center justify-center rounded-card border border-dashed border-accent/50 bg-accent-soft" : "relative w-fit max-w-full"}
           style={frame ? { aspectRatio: `${frame.width} / ${frame.height}`, width: `min(100%, calc(65vh * ${frame.width / frame.height}))` } : undefined}
         >
           <div className="relative" style={frame ? { width: `${(frame.innerWidth / frame.width) * 100}%` } : undefined}>
@@ -282,7 +281,7 @@ export function ImageEditor({
               ref={img}
               src={shown}
               alt="Image to edit"
-              className={`block rounded-xl select-none ${frame ? "w-full" : "max-h-[65vh] max-w-full"}`}
+              className={`block rounded-card shadow-card select-none ${frame ? "w-full" : "max-h-[65vh] max-w-full"}`}
               draggable={false}
               onLoad={(e) => !known && setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
             />
@@ -295,7 +294,7 @@ export function ImageEditor({
                 onPointerMove={move}
                 onPointerUp={up}
                 onPointerCancel={up}
-                className="absolute inset-0 h-full w-full cursor-crosshair touch-none rounded-xl"
+                className="absolute inset-0 h-full w-full cursor-crosshair touch-none rounded-card"
               />
             )}
           </div>
@@ -303,30 +302,36 @@ export function ImageEditor({
       </div>
 
       {mode === "inpaint" && (
-        <div className="flex flex-wrap items-center gap-3 text-sm text-white/60">
+        <div className="flex flex-wrap items-end gap-4">
           {inpaintModels.length > 0 &&
             modelSelect(
               inpaintModels.map((m) => ({ id: m.id, label: `${m.name} (${size ? megapixelPrice(m, size.w, size.h) : "…"})` })),
               inpaintId,
               setInpaintId,
             )}
-          <label className="flex items-center gap-2">
-            Brush
-            <input type="range" min={8} max={160} value={brush} onChange={(e) => setBrush(Number(e.target.value))} />
-          </label>
-          <button type="button" onClick={() => setStrokes((s) => s.slice(0, -1))} disabled={!strokes.length} className="rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10 disabled:opacity-40">
-            Undo
-          </button>
-          <button type="button" onClick={() => setStrokes([])} disabled={!strokes.length} className="rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10 disabled:opacity-40">
-            Clear
-          </button>
-          <span className="text-xs text-white/40">Paint over what should change. Everything else stays as it is.</span>
+          <Field label="Brush" className="w-44 pb-3">
+            <Slider min={8} max={160} value={brush} onChange={(e) => setBrush(Number(e.target.value))} />
+          </Field>
+          <ButtonGroup>
+            <button
+              type="button"
+              onClick={() => setStrokes((s) => s.slice(0, -1))}
+              disabled={!strokes.length}
+              aria-label="Undo"
+              data-tip="Undo"
+              className={iconButtonClass({ variant: "ghost", size: "sm" })}
+            >
+              <Icon name="undo" className="size-3.5 shrink-0" />
+            </button>
+            <IconButton icon="x" label="Clear" variant="ghost" size="sm" onClick={() => setStrokes([])} disabled={!strokes.length} />
+          </ButtonGroup>
+          <span className="pb-2 text-caption text-ink-faint">Paint over what should change. Everything else stays as it is.</span>
           {!inpaintModels.length && needsKey("Inpainting", "fal or Replicate")}
         </div>
       )}
 
       {mode === "revise" && (
-        <div className="flex flex-wrap items-center gap-2 text-sm text-white/60">
+        <div className="flex flex-wrap items-end gap-4">
           {modelSelect(
             reviseModels.map((m) => ({ id: m.id, label: `${m.name} (${m.price})` })),
             reviseId,
@@ -337,17 +342,16 @@ export function ImageEditor({
       )}
 
       {mode === "outpaint" && (
-        <div className="flex flex-wrap items-center gap-3 text-sm text-white/60">
-          <label className="flex items-center gap-2">
-            New shape
-            <select value={shape} onChange={(e) => setShape(e.target.value as OutpaintShape)} className="rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white">
+        <div className="flex flex-wrap items-end gap-4">
+          <Field label="New shape" className="min-w-48">
+            <Select value={shape} onChange={(e) => setShape(e.target.value as OutpaintShape)}>
               {Object.entries(OUTPAINT_SHAPES).map(([k, label]) => (
                 <option key={k} value={k}>
                   {label}
                 </option>
               ))}
-            </select>
-          </label>
+            </Select>
+          </Field>
           {inpaintModels.length > 0 &&
             modelSelect(
               inpaintModels.map((m) => ({ id: m.id, label: `${m.name} (${plan ? megapixelPrice(m, plan.width, plan.height) : "…"})` })),
@@ -355,27 +359,35 @@ export function ImageEditor({
               setInpaintId,
             )}
           {plan ? (
-            <span className="text-xs text-white/40">
-              {size?.w}×{size?.h} → {plan.width}×{plan.height}. The dashed frame shows the new edges.
+            <span className="pb-2 text-caption text-ink-faint">
+              <span className="font-mono tabular-nums text-ink-muted">
+                {size?.w}×{size?.h} → {plan.width}×{plan.height}
+              </span>
+              . The dashed frame shows the new edges.
             </span>
           ) : (
-            size && <span className="text-xs text-amber-200">The image already has this shape. Pick another, or Zoom out.</span>
+            size && <span className="pb-2 text-caption text-warning">The image already has this shape. Pick another, or Zoom out.</span>
           )}
           {!inpaintModels.length && needsKey("Extending", "fal or Replicate")}
         </div>
       )}
 
       {mode === "faceswap" && (
-        <div className="space-y-3 text-sm text-white/60">
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-end gap-4">
             {faceSwapModels.length > 0 &&
               modelSelect(
                 faceSwapModels.map((m) => ({ id: m.id, label: `${m.name} (${m.price})` })),
                 faceModelId,
                 setFaceModelId,
               )}
-            <label className="cursor-pointer rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10">
-              {uploading ? "Uploading…" : "Upload a face photo"}
+            <label
+              data-tip={uploading ? "Uploading…" : "Upload a face photo"}
+              aria-busy={uploading || undefined}
+              className={`${iconButtonClass()} cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent`}
+            >
+              {uploading ? <Spinner className="size-[18px]" /> : <Icon name="upload" className="size-[18px]" />}
+              <span className="sr-only">{uploading ? "Uploading…" : "Upload a face photo"}</span>
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
@@ -390,9 +402,9 @@ export function ImageEditor({
             </label>
             {!faceSwapModels.length && needsKey("Face swap", "fal")}
           </div>
-          <p className="text-xs text-white/40">Pick the face to put on this image. A clear, front-facing photo works best.</p>
+          <p className="text-caption text-ink-muted">Pick the face to put on this image. A clear, front-facing photo works best.</p>
           {faces.length === 0 ? (
-            <p className="text-xs text-white/40">No other images yet. Upload a face photo.</p>
+            <p className="text-caption text-ink-faint">No other images yet. Upload a face photo.</p>
           ) : (
             <div className="flex flex-wrap gap-2">
               {faces.map((a) => (
@@ -402,7 +414,7 @@ export function ImageEditor({
                   onClick={() => setFaceId(a.id)}
                   aria-pressed={faceId === a.id}
                   title="Use this face"
-                  className={`overflow-hidden rounded-md border-2 ${faceId === a.id ? "border-white" : "border-transparent opacity-70 hover:opacity-100"}`}
+                  className={`overflow-hidden rounded-control border-2 transition-opacity duration-(--dur-fast) ${faceId === a.id ? "border-accent shadow-glow" : "border-transparent opacity-70 hover:opacity-100"}`}
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={thumb(a)} alt="Face to use" className="h-16 w-16 object-cover" />
@@ -414,7 +426,7 @@ export function ImageEditor({
       )}
 
       {(mode === "upscale" || mode === "remove-background") && (
-        <p className="text-sm text-white/60">
+        <p className="text-body text-ink-muted">
           {mode === "upscale"
             ? `Makes the image larger and sharper${upscaleModels[0] ? ` with ${upscaleModels[0].name}` : ""}.`
             : `Cuts out the subject and makes the background transparent${removeBackgroundModels[0] ? ` with ${removeBackgroundModels[0].name}` : ""}.`}{" "}
@@ -422,17 +434,20 @@ export function ImageEditor({
         </p>
       )}
 
-      <div className="space-y-2">
+      <Card surface="glass" className="space-y-3">
         {mode !== "upscale" && mode !== "remove-background" && (
-          <label className="flex flex-col gap-1 text-sm text-white/60">
-            {mode === "inpaint"
+          <Field
+            label={
+              mode === "inpaint"
               ? "What should be in the painted area?"
               : mode === "outpaint"
                 ? "What should the new area show? (optional)"
                 : mode === "faceswap"
                   ? "Anything else to keep in mind? (optional)"
-                  : "What should change?"}
-            <textarea
+                  : "What should change?"
+            }
+          >
+            <Textarea
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
               rows={mode === "revise" || mode === "inpaint" ? 3 : 2}
@@ -446,28 +461,34 @@ export function ImageEditor({
                       ? "Keep the smile"
                       : "Make it evening with warm street lights, keep everything else the same"
               }
-              className="w-full resize-y rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-white/40"
             />
-          </label>
+          </Field>
         )}
-        <div className="flex flex-wrap items-center gap-3">
-          <button type="button" onClick={apply} disabled={busy || !ready} className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50">
-            {busy ? "Starting…" : `${buttonLabel[mode]}${price ? ` (≈ ${price})` : ""}`}
-          </button>
-          {mode === "inpaint" && !strokes.length && <span className="text-xs text-white/40">Paint an area first.</span>}
-          {mode === "faceswap" && !faceId && <span className="text-xs text-white/40">Pick a face first.</span>}
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {mode === "inpaint" && !strokes.length && <span className="text-caption text-ink-faint">Paint an area first.</span>}
+          {mode === "faceswap" && !faceId && <span className="text-caption text-ink-faint">Pick a face first.</span>}
+          {price && <span className="font-mono text-body tabular-nums text-ink-soft">≈ {price}</span>}
+          <IconButton
+            icon="sparkles"
+            label={busy ? "Starting…" : `${buttonLabel[mode]}${price ? ` (≈ ${price})` : ""}`}
+            variant="flare"
+            size="lg"
+            tip="end"
+            onClick={apply}
+            disabled={busy || !ready}
+            busy={busy}
+          />
         </div>
         {error && (
-          <p role="alert" className="text-sm text-red-400">
+          <p role="alert" className="text-caption text-danger">
             {error}
           </p>
         )}
-      </div>
+      </Card>
 
-      <div className="space-y-2">
-        <p className="text-sm text-white/60">Versions made from this image</p>
+      <Section title="Versions made from this image">
         {items.length === 0 ? (
-          <p className="text-sm text-white/40">None yet.</p>
+          <EmptyState icon="image" title="None yet." className="py-8" />
         ) : (
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {items.map((g) => (
@@ -475,10 +496,11 @@ export function ImageEditor({
             ))}
           </ul>
         )}
-      </div>
+      </Section>
     </div>
   );
 }
+
 
 /** Draws the strokes as round brush lines. */
 function paint(ctx: CanvasRenderingContext2D, strokes: Stroke[], color: string) {

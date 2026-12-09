@@ -1,17 +1,15 @@
 import Link from "next/link";
 import { listApps, planApp } from "@/lib/apps";
 import { formatUsd } from "@/lib/pricing";
+import { Card, PageHeader, Thumb, coverFor } from "@/components/ui";
 import { ConfirmDeleteButton } from "../confirm-delete-button";
 
 export default async function AppsPage() {
   const apps = await listApps();
   const plans = await Promise.all(apps.map((a) => planApp(a)));
   return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-lg font-semibold">Apps</h2>
-        <p className="text-sm text-white/60">One-click recipes: fill in a couple of things and they run the right models for you.</p>
-      </div>
+    <div>
+      <PageHeader icon="apps" title="Apps" description="One-click recipes: fill in a couple of things and they run the right models for you." />
       <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {apps.map((a, i) => {
           const plan = plans[i];
@@ -19,15 +17,23 @@ export default async function AppsPage() {
           const cost = plan.reduce((s, p) => s + p.estMicros, 0);
           const steps = plan.length;
           return (
-            <li key={a.slug} className="space-y-3 rounded-xl border border-white/10 bg-white/5 p-4 hover:border-white/30">
-              <Link href={`/apps/${a.slug}`} className="block space-y-2">
-                <p className="font-medium">{a.name}</p>
-                <p className="text-sm text-white/60">{a.description}</p>
-                <p className="text-xs text-white/40">
-                  {ready ? `≈ ${formatUsd(cost)} per run` : "Needs a model that isn't set up"} · {steps} step{steps === 1 ? "" : "s"}
-                </p>
-              </Link>
-              <ConfirmDeleteButton url={`/api/apps/${a.slug}`} name={a.name} question="Delete app? Past runs stay in the Library." className="!px-2 !py-1 !text-xs" />
+            <li key={a.slug}>
+              <Card className="flex h-full flex-col gap-4 transition-colors duration-(--dur-fast) hover:border-line-strong">
+                <Link href={`/apps/${a.slug}`} className="block flex-1 space-y-3">
+                  <Thumb gradient={coverFor(a.slug)} icon="apps" className="text-ink" />
+                  <div className="space-y-1">
+                    <p className="text-lead font-medium text-ink">{a.name}</p>
+                    <p className="text-body text-ink-muted">{a.description}</p>
+                  </div>
+                </Link>
+                <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
+                  <p className={`text-caption ${ready ? "text-ink-muted" : "text-warning"}`}>
+                    {ready ? <span className="font-mono tabular-nums">≈ {formatUsd(cost)} per run</span> : "Needs a model that isn't set up"} ·{" "}
+                    <span className="font-mono tabular-nums">{steps}</span> step{steps === 1 ? "" : "s"}
+                  </p>
+                  <ConfirmDeleteButton url={`/api/apps/${a.slug}`} name={a.name} question="Delete app? Past runs stay in the Library." />
+                </div>
+              </Card>
             </li>
           );
         })}

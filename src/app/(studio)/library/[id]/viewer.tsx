@@ -1,9 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AssetView } from "@/lib/generations";
+import { ButtonGroup, Icon, IconButton, IconLink, iconButtonClass } from "@/components/ui";
 import { AssetPreview } from "../../generation-card";
 
 /**
@@ -38,18 +38,10 @@ export function DetailModal({ stage, children }: { stage: ReactNode; children: R
   }, [close]);
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Generation details" className="fixed inset-0 z-[60] flex flex-col overflow-y-auto bg-neutral-950 md:flex-row md:overflow-hidden">
-      <div className="relative flex min-h-[70vh] flex-1 flex-col md:min-h-0">{stage}</div>
-      <aside className="w-full shrink-0 space-y-5 border-white/10 p-5 pt-14 text-sm md:w-[24rem] md:overflow-y-auto md:border-l">{children}</aside>
-      <button
-        type="button"
-        onClick={close}
-        aria-label="Close"
-        title="Close (Esc)"
-        className="fixed top-3 right-3 z-10 flex size-9 items-center justify-center rounded-full border border-white/20 bg-black/70 text-lg text-white/80 hover:bg-white hover:text-black"
-      >
-        ×
-      </button>
+    <div role="dialog" aria-modal="true" aria-label="Generation details" className="bg-aurora fixed inset-0 z-[60] flex flex-col overflow-y-auto md:flex-row md:overflow-hidden">
+      <div className="bg-dots relative flex min-h-[70vh] flex-1 flex-col md:min-h-0">{stage}</div>
+      <aside className="w-full shrink-0 space-y-6 border-line bg-surface-1/80 p-6 pt-16 text-body text-ink-soft backdrop-blur-xl md:w-[25rem] md:overflow-y-auto md:border-l">{children}</aside>
+      <IconButton icon="x" label="Close" data-tip="Close (Esc)" tip="bottom" onClick={close} className="fixed top-4 right-4 z-10" />
     </div>
   );
 }
@@ -60,7 +52,7 @@ export type StageAsset = AssetView & { canStart: boolean };
 export function AssetStage({ assets, alt, text, empty }: { assets: StageAsset[]; alt: string; text?: unknown; empty: ReactNode }) {
   const [index, setIndex] = useState(0);
   const a = assets[Math.min(index, assets.length - 1)];
-  if (!a) return <div className="flex flex-1 items-center justify-center p-6 text-sm text-white/50">{empty}</div>;
+  if (!a) return <div className="flex flex-1 items-center justify-center p-6 text-body text-ink-muted">{empty}</div>;
 
   return (
     <>
@@ -73,7 +65,7 @@ export function AssetStage({ assets, alt, text, empty }: { assets: StageAsset[];
           </div>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-white/10 p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2 border-t border-line bg-surface-1/70 p-3 backdrop-blur-xl">
         {assets.length > 1 &&
           assets.map((x, i) => (
             <button
@@ -82,25 +74,21 @@ export function AssetStage({ assets, alt, text, empty }: { assets: StageAsset[];
               onClick={() => setIndex(i)}
               aria-label={`Output ${i + 1}`}
               aria-current={i === index}
-              className={`size-12 overflow-hidden rounded-md border ${i === index ? "border-white" : "border-white/15 opacity-60 hover:opacity-100"}`}
+              className={`size-12 overflow-hidden rounded-control border-2 bg-surface-3 transition-opacity duration-(--dur-fast) ${i === index ? "border-accent shadow-glow" : "border-line opacity-60 hover:opacity-100"}`}
             >
               {x.type === "image" ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={x.url.startsWith("/media/") ? `${x.url}?w=800` : x.url} alt="" className="size-full object-cover" />
               ) : (
-                <span className="text-xs">{i + 1}</span>
+                <span className="font-mono text-caption tabular-nums text-ink-soft">{i + 1}</span>
               )}
             </button>
           ))}
         <span className="flex-1" />
-        <a href={a.url.startsWith("/media/") ? `${a.url}?download=1` : a.url} download className="rounded-md border border-white/15 px-2 py-1 hover:bg-white/10">
-          Download
+        <a href={a.url.startsWith("/media/") ? `${a.url}?download=1` : a.url} download aria-label="Download" data-tip="Download" className={iconButtonClass()}>
+          <Icon name="download" className="size-[18px]" />
         </a>
-        {a.canStart && (
-          <Link href={`/video?start=${a.id}`} className="rounded-md border border-white/15 px-2 py-1 hover:bg-white/10">
-            Use as start frame
-          </Link>
-        )}
+        {a.canStart && <IconLink href={`/video?start=${a.id}`} icon="video" label="Use as start frame" tip="end" />}
       </div>
     </>
   );
@@ -240,17 +228,19 @@ function ZoomableImage({ src: original, alt, width, height }: { src: string; alt
           className="max-h-full max-w-full object-contain will-change-transform"
         />
       </div>
-      <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/15 bg-black/70 p-1 text-sm">
-        <button type="button" onClick={() => setT((cur) => scaled(cur, 1 / 1.5))} disabled={!zoomed} aria-label="Zoom out" className="size-8 rounded-full hover:bg-white/15 disabled:opacity-30">
-          −
-        </button>
-        <button type="button" onClick={() => setT(FIT)} aria-label="Fit to screen" title="Fit to screen" className="min-w-14 rounded-full px-2 py-1 tabular-nums hover:bg-white/15">
+      <ButtonGroup className="absolute bottom-4 left-1/2 -translate-x-1/2">
+        <IconButton icon="zoomOut" label="Zoom out" variant="ghost" size="sm" onClick={() => setT((cur) => scaled(cur, 1 / 1.5))} disabled={!zoomed} />
+        <button
+          type="button"
+          onClick={() => setT(FIT)}
+          aria-label="Fit to screen"
+          data-tip="Fit to screen"
+          className="h-7 min-w-14 rounded-full px-2 font-mono text-caption tabular-nums text-ink-soft transition-colors hover:bg-white/8 hover:text-ink"
+        >
           {Math.round(t.s * 100)}%
         </button>
-        <button type="button" onClick={() => setT((cur) => scaled(cur, 1.5))} disabled={t.s >= MAX} aria-label="Zoom in" className="size-8 rounded-full hover:bg-white/15 disabled:opacity-30">
-          +
-        </button>
-      </div>
+        <IconButton icon="zoomIn" label="Zoom in" variant="ghost" size="sm" onClick={() => setT((cur) => scaled(cur, 1.5))} disabled={t.s >= MAX} />
+      </ButtonGroup>
     </div>
   );
 }

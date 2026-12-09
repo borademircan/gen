@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { IconButton } from "@/components/ui";
 
 /** Starts an empty Studio project and opens it. */
 export function NewProjectButton() {
@@ -21,10 +22,8 @@ export function NewProjectButton() {
 
   return (
     <div className="flex flex-col items-end gap-1">
-      <button onClick={create} disabled={busy} className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50">
-        {busy ? "Starting…" : "New video"}
-      </button>
-      {error && <p className="text-xs text-red-400">{error}</p>}
+      <IconButton icon="plus" label={busy ? "Starting…" : "New video"} variant="primary" size="lg" busy={busy} onClick={create} disabled={busy} />
+      {error && <p className="text-caption text-danger">{error}</p>}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { listGenerations, listModels } from "@/lib/generations";
 import { listRecentImages } from "@/lib/uploads";
+import { PageHeader } from "@/components/ui";
 import type { ModelOption } from "../create-image";
 import { TalkForm } from "./talk-form";
 
@@ -19,5 +20,10 @@ export default async function TalkPage() {
     listRecentImages(24),
     listGenerations({ kind: "lipsync", limit: 24 }),
   ]);
-  return <TalkForm voiceModels={voiceModels.map(option)} talkModels={talkModels.map(option)} faces={faces} initial={recent} />;
+  return (
+    <div>
+      <PageHeader icon="talk" title="Talk" />
+      <TalkForm voiceModels={voiceModels.map(option)} talkModels={talkModels.map(option)} faces={faces} initial={recent} />
+    </div>
+  );
 }

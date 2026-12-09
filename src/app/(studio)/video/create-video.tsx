@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Card, cn, EmptyState, Icon, IconButton, iconButtonClass, Notice, PromptDock, promptFieldClass, Section, Spinner, Thumb } from "@/components/ui";
 import type { ModelPricing } from "@/db/schema";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { estimateImageMicros, estimateVideoMicros, formatUsd, SUNO_EST_MICROS } from "@/lib/pricing";
@@ -8,8 +9,6 @@ import type { CharacterOption, ModelOption } from "../create-image";
 import { GenerationCard } from "../generation-card";
 import { AnimationSound, animationSoundIncomplete, animationSoundRequest, initialAnimationSound } from "./animation-sound";
 import { postGeneration, useGenerationStreams } from "../use-generation-streams";
-
-const field = "rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white";
 
 function durationOptions(m: ModelOption): number[] {
   const c = m.capabilities;
@@ -185,59 +184,137 @@ export function CreateVideo({
 
   if (models.length === 0) {
     return (
-      <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+      <Notice tone="warning">
         No video models are available. Set FAL_KEY or BYTEPLUS_API_KEY (or ENABLE_MOCK_PROVIDER=1 for development) and run the seed.
-      </p>
+      </Notice>
     );
   }
 
   return (
-    <div className="space-y-8">
-      <form onSubmit={submit} className="space-y-4 rounded-xl border border-white/10 bg-white/5 p-5">
-        <textarea
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          rows={3}
-          maxLength={2000}
-          aria-label="Prompt"
-          placeholder={useStart ? "Describe the motion and what happens next…" : "Describe the video…"}
-          className="w-full resize-y rounded-lg border border-white/15 bg-black/30 px-3 py-2 outline-none focus:border-white/40"
-        />
+    <div className="flex flex-col gap-(--space-section)">
+      <form onSubmit={submit} className="space-y-4">
+        <PromptDock
+          tools={
+            <>
+              <Setting label="Model">
+                <CompactSelect value={modelId} onChange={(e) => chooseModel(e.target.value)}>
+                  {usableModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                      {m.tier === "premium" ? " · premium" : ""}
+                    </option>
+                  ))}
+                </CompactSelect>
+              </Setting>
+              {caps.resolutions && (
+                <Setting label="Resolution">
+                  <CompactSelect value={resolution ?? ""} onChange={(e) => setResolution(e.target.value)}>
+                    {caps.resolutions.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </CompactSelect>
+                </Setting>
+              )}
+              {caps.ratios && (
+                <Setting label="Aspect ratio">
+                  {ratioFromImage ? (
+                    <span className="text-caption text-ink-soft">From start image</span>
+                  ) : (
+                    <CompactSelect value={ratio ?? ""} onChange={(e) => setRatio(e.target.value)}>
+                      {caps.ratios.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </CompactSelect>
+                  )}
+                </Setting>
+              )}
+              <Setting label="Duration">
+                <CompactSelect value={duration} onChange={(e) => setDuration(Number(e.target.value))}>
+                  {model &&
+                    durationOptions(model).map((d) => (
+                      <option key={d} value={d}>
+                        {d} s
+                      </option>
+                    ))}
+                </CompactSelect>
+              </Setting>
+              {caps.supportsAudio && (
+                <label className={toggleClass}>
+                  <input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} className="size-3.5 accent-accent" />
+                  {split ? "Voice" : "Sound"}
+                </label>
+              )}
+              {split && (
+                <label className={toggleClass}>
+                  <input type="checkbox" checked={music} onChange={(e) => setMusic(e.target.checked)} className="size-3.5 accent-accent" />
+                  Music
+                </label>
+              )}
+            </>
+          }
+          submit={
+            <div className="flex items-center gap-3">
+              <span className="font-mono text-caption tabular-nums text-ink-muted" title="Based on the provider's published price">
+                ≈ {formatUsd(estimate)}
+              </span>
+              <IconButton
+                type="submit"
+                icon="sparkles"
+                label={submitting ? "Starting…" : "Generate"}
+                variant="flare"
+                size="lg"
+                busy={submitting}
+                disabled={submitting || !prompt.trim() || !model || (split && animationSoundIncomplete(sound, voiceOn, musicOn))}
+              />
+            </div>
+          }
+        >
+          <textarea
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            rows={3}
+            maxLength={2000}
+            aria-label="Prompt"
+            placeholder={useStart ? "Describe the motion and what happens next…" : "Describe the video…"}
+            className={promptFieldClass}
+          />
+        </PromptDock>
+        {model?.description && <p className="px-2 text-caption text-ink-muted">{model.description}</p>}
 
         {characters.length > 0 && (
-          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-white/10 p-3 text-sm">
-            <label className="flex items-center gap-2 text-white/70">
-              Character
-              <select value={characterId ?? ""} onChange={(e) => chooseCharacter(e.target.value)} className={field}>
+          <Card surface="sunken" className="flex flex-wrap items-center gap-3">
+            <Setting label="Character">
+              <CompactSelect value={characterId ?? ""} onChange={(e) => chooseCharacter(e.target.value)}>
                 <option value="">None</option>
                 {characters.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
                 ))}
-              </select>
-            </label>
-            {character?.coverUrl && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={character.coverUrl} alt="" className="h-10 w-10 rounded object-cover" />
-            )}
+              </CompactSelect>
+            </Setting>
+            {character?.coverUrl && <Thumb src={character.coverUrl} className="size-10" />}
             {character && assetRefs && (
-              <p className="text-xs text-white/50">
+              <p className="text-caption text-ink-muted">
                 Sends {character.name}&apos;s {character.seedanceAssets} authorized BytePlus portrait asset
                 {character.seedanceAssets === 1 ? "" : "s"} to {model?.name} as references (no keyframe).
               </p>
             )}
             {character && !assetRefs && keyframe && (
-              <p className="text-xs text-white/50">
-                First makes a keyframe of {character.name} with {keyframe.name} (≈ {formatUsd(keyframeEstimate)}), then animates it.
+              <p className="text-caption text-ink-muted">
+                First makes a keyframe of {character.name} with {keyframe.name} (≈ <span className="font-mono tabular-nums">{formatUsd(keyframeEstimate)}</span>), then animates it.
                 {character.seedanceAssets ? "" : " Seedance needs the character's BytePlus asset ids (character page)."}
               </p>
             )}
-          </div>
+          </Card>
         )}
 
         {caps.supportsStartImage && !characterId && (
-          <div className="space-y-2 rounded-lg border border-white/10 p-3">
+          <Card surface="sunken" className="space-y-3">
             <FramePicker
               label="Start frame (optional)"
               frame={start}
@@ -249,106 +326,60 @@ export function CreateVideo({
               uploading={uploading === "start"}
               onUpload={(f) => upload(f, "start")}
             />
-            {caps.startImageNote && <p className="text-xs text-white/50">{caps.startImageNote}</p>}
+            {caps.startImageNote && <p className="text-caption text-ink-muted">{caps.startImageNote}</p>}
             {caps.supportsEndImage && start && (
               <FramePicker label="End frame (optional)" frame={end} onChange={setEnd} library={libraryImages} uploading={uploading === "end"} onUpload={(f) => upload(f, "end")} />
             )}
-          </div>
+          </Card>
         )}
 
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="flex flex-col gap-1 text-xs text-white/60">
-            Model
-            <select value={modelId} onChange={(e) => chooseModel(e.target.value)} className={field}>
-              {usableModels.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                  {m.tier === "premium" ? " · premium" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-          {caps.resolutions && (
-            <label className="flex flex-col gap-1 text-xs text-white/60">
-              Resolution
-              <select value={resolution ?? ""} onChange={(e) => setResolution(e.target.value)} className={field}>
-                {caps.resolutions.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {caps.ratios && (
-            <label className="flex flex-col gap-1 text-xs text-white/60">
-              Aspect ratio
-              {ratioFromImage ? (
-                <span className="py-1.5 text-sm text-white/70">From start image</span>
-              ) : (
-                <select value={ratio ?? ""} onChange={(e) => setRatio(e.target.value)} className={field}>
-                  {caps.ratios.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </label>
-          )}
-          <label className="flex flex-col gap-1 text-xs text-white/60">
-            Duration
-            <select value={duration} onChange={(e) => setDuration(Number(e.target.value))} className={field}>
-              {model &&
-                durationOptions(model).map((d) => (
-                  <option key={d} value={d}>
-                    {d} s
-                  </option>
-                ))}
-            </select>
-          </label>
-          {caps.supportsAudio && (
-            <label className="flex items-center gap-2 pb-2 text-sm text-white/80">
-              <input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} />
-              {split ? "Voice" : "Sound"}
-            </label>
-          )}
-          {split && (
-            <label className="flex items-center gap-2 pb-2 text-sm text-white/80">
-              <input type="checkbox" checked={music} onChange={(e) => setMusic(e.target.checked)} />
-              Music
-            </label>
-          )}
-          <div className="ml-auto flex items-center gap-3">
-            <span className="text-sm text-white/60" title="Based on the provider's published price">
-              ≈ {formatUsd(estimate)}
-            </span>
-            <button disabled={submitting || !prompt.trim() || !model || (split && animationSoundIncomplete(sound, voiceOn, musicOn))} className="rounded-lg bg-white px-4 py-2 font-medium text-black disabled:opacity-50">
-              {submitting ? "Starting…" : "Generate"}
-            </button>
-          </div>
-        </div>
         {split && (
           <AnimationSound voiceModels={voiceModels} voiceOn={voiceOn} musicOn={musicOn} value={sound} onChange={setSound} duration={duration} />
         )}
-        {model?.description && <p className="text-xs text-white/50">{model.description}</p>}
-        {error && (
-          <p role="alert" className="text-sm text-red-400">
-            {error}
-          </p>
-        )}
+        {error && <Notice tone="danger">{error}</Notice>}
       </form>
 
-      <section className="space-y-3">
-        <h2 className="text-sm font-medium text-white/70">Recent videos</h2>
-        {items.length === 0 && <p className="text-sm text-white/40">Nothing yet. Your first video will appear here.</p>}
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((g) => (
-            <GenerationCard key={g.id} g={g} />
-          ))}
-        </ul>
-      </section>
+      <Section title="Recent videos">
+        {items.length === 0 ? (
+          <EmptyState icon="video" title="Nothing yet.">
+            Your first video will appear here.
+          </EmptyState>
+        ) : (
+          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {items.map((g) => (
+              <GenerationCard key={g.id} g={g} />
+            ))}
+          </ul>
+        )}
+      </Section>
     </div>
+  );
+}
+
+const toggleClass = "glass-1 inline-flex h-8 cursor-pointer items-center gap-2 rounded-full px-3 text-caption text-ink-soft hover:text-ink";
+
+/** A labelled setting in the prompt dock's tools row. */
+function Setting({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="flex items-center gap-2 text-caption text-ink-muted">
+      {label}
+      {children}
+    </label>
+  );
+}
+
+/** A small pill-shaped select for the prompt dock. */
+function CompactSelect({ children, ...rest }: React.SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <span className="relative flex min-w-0 items-center">
+      <select
+        className="h-8 max-w-56 cursor-pointer appearance-none truncate rounded-full border border-line-strong bg-surface-1/80 pr-8 pl-3 text-caption text-ink outline-none transition-colors duration-(--dur-fast) hover:bg-surface-2 focus:border-line-focus disabled:opacity-50"
+        {...rest}
+      >
+        {children}
+      </select>
+      <Icon name="chevronDown" className="pointer-events-none absolute right-2.5 size-3.5 text-ink-muted" />
+    </span>
   );
 }
 
@@ -369,33 +400,37 @@ function FramePicker({
   onUpload: (f: File) => void;
 }) {
   const [picking, setPicking] = useState(false);
+  const uploadText = uploading ? "Uploading…" : "Upload image";
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-3 text-sm">
-        <span className="text-white/70">{label}</span>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-body text-ink-soft">{label}</span>
         {frame ? (
           <span className="flex items-center gap-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={frame.url} alt={`Selected ${label.toLowerCase()}`} className="h-12 w-12 rounded object-cover" />
-            <button type="button" onClick={() => onChange(null)} className="rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10">
-              Remove
-            </button>
+            <img src={frame.url} alt={`Selected ${label.toLowerCase()}`} className="size-12 rounded-control border border-line object-cover" />
+            <IconButton icon="x" label="Remove" variant="ghost" size="sm" onClick={() => onChange(null)} />
           </span>
         ) : (
-          <>
-            <label className="cursor-pointer rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10">
-              {uploading ? "Uploading…" : "Upload image"}
+          <span className="flex items-center gap-1.5">
+            <label data-tip={uploadText} className={cn(iconButtonClass({ variant: "glass", size: "sm" }), "cursor-pointer")}>
+              <span className="sr-only">{uploadText}</span>
+              {uploading ? <Spinner className="size-3.5" /> : <Icon name="upload" className="size-3.5" />}
               <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={uploading} onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])} />
             </label>
-            <button type="button" onClick={() => setPicking((p) => !p)} className="rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10">
-              {picking ? "Close library" : "Pick from library"}
-            </button>
-          </>
+            <IconButton
+              icon={picking ? "x" : "library"}
+              label={picking ? "Close library" : "Pick from library"}
+              variant={picking ? "primary" : "glass"}
+              size="sm"
+              onClick={() => setPicking((p) => !p)}
+            />
+          </span>
         )}
       </div>
       {picking && !frame && (
         <ul className="grid grid-cols-4 gap-2 sm:grid-cols-8">
-          {library.length === 0 && <li className="col-span-full text-xs text-white/40">No images in the library yet.</li>}
+          {library.length === 0 && <li className="col-span-full text-caption text-ink-faint">No images in the library yet.</li>}
           {library.map((a) => (
             <li key={a.id}>
               <button
@@ -404,7 +439,7 @@ function FramePicker({
                   onChange(a);
                   setPicking(false);
                 }}
-                className="block overflow-hidden rounded border border-white/10 hover:border-white/50"
+                className="block overflow-hidden rounded-control border border-line transition-colors duration-(--dur-fast) hover:border-accent"
                 aria-label={`Use this image as the ${label.toLowerCase().replace(" (optional)", "")}`}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}

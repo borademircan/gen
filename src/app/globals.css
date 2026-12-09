@@ -1,27 +1,300 @@
 @import "tailwindcss";
 
-/* The studio UI is dark-only. */
+/*
+ * Gen design tokens. Defined once here; the UI kit in src/components/ui/ and every page use them
+ * through Tailwind utilities (bg-surface-2, text-ink-muted, rounded-card, shadow-float, …).
+ * The studio is dark-only. The living style guide at /design shows every token.
+ */
+
+@theme {
+  /* ---------- Colour: base and surfaces (the brand's neutral scale, near-black with a faint cool cast) ---------- */
+  --color-canvas: #0b0b0f; /* page background */
+  --color-surface-1: #15151c; /* sidebar, sunken wells */
+  --color-surface-2: #1b1b24; /* cards */
+  --color-surface-3: #242431; /* raised: inputs, rows on hover */
+  --color-surface-4: #38384a; /* pressed, selected */
+
+  /* ---------- Colour: text ---------- */
+  --color-ink: #ffffff;
+  --color-ink-soft: #e4e4ea;
+  --color-ink-muted: #a3a3b2;
+  --color-ink-faint: #6b6b7a;
+
+  /* ---------- Colour: lines ---------- */
+  --color-line: rgb(255 255 255 / 0.07);
+  --color-line-strong: rgb(255 255 255 / 0.13);
+  --color-line-focus: rgb(168 197 209 / 0.75);
+
+  /* ---------- Colour: brand, "Nordic Light" (blue #527DAA, mist #A8C5D1, yellow #F5D76E; "flare" is the blue→mist→yellow primary gradient) ---------- */
+  --color-accent: #527daa;
+  --color-accent-soft: rgb(82 125 170 / 0.2);
+  --color-accent-strong: #a8c5d1;
+  --color-brand-blue: #527daa;
+  --color-brand-mist: #a8c5d1;
+  --color-brand-yellow: #f5d76e;
+  --color-flare-from: #527daa;
+  --color-flare-via: #a8c5d1;
+  --color-flare-to: #f5d76e;
+  --color-plum: #2a1638;
+
+  /* ---------- Colour: status ---------- */
+  --color-success: #4ade80;
+  --color-success-soft: rgb(74 222 128 / 0.14);
+  --color-danger: #f87171;
+  --color-danger-soft: rgb(248 113 113 / 0.14);
+  --color-warning: #fbbf24;
+  --color-warning-soft: rgb(251 191 36 / 0.14);
+  --color-info: #60a5fa;
+  --color-info-soft: rgb(96 165 250 / 0.14);
+
+  /* ---------- Colour: node ports (canvas), one per data type ---------- */
+  --color-port-text: #fbbf24;
+  --color-port-image: #38bdf8;
+  --color-port-video: #a78bfa;
+  --color-port-audio: #2dd4bf;
+  --color-port-character: #34d399;
+  --color-port-lora: #f472b6;
+  --color-port-setting: #fb923c;
+
+  /* ---------- Type ---------- */
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  --text-micro: 0.6875rem; /* 11px: tooltips, port labels */
+  --text-micro--line-height: 1rem;
+  --text-caption: 0.75rem; /* 12px: hints, meta */
+  --text-caption--line-height: 1.125rem;
+  --text-body: 0.875rem; /* 14px: default UI text */
+  --text-body--line-height: 1.375rem;
+  --text-lead: 1rem; /* 16px: card titles */
+  --text-lead--line-height: 1.5rem;
+  --text-title: 1.375rem; /* 22px: section titles */
+  --text-title--line-height: 1.75rem;
+  --text-title--letter-spacing: -0.01em;
+  --text-headline: 2rem; /* 32px: page titles */
+  --text-headline--line-height: 2.375rem;
+  --text-headline--letter-spacing: -0.02em;
+  --text-display: 2.75rem; /* 44px: stat numbers */
+  --text-display--line-height: 1;
+  --text-display--letter-spacing: -0.03em;
+
+  /* ---------- Radii ---------- */
+  --radius-chip: 0.5rem; /* 8px: tiny badges, port pills */
+  --radius-control: 0.75rem; /* 12px: inputs, square buttons */
+  --radius-card: 1.25rem; /* 20px: cards, media */
+  --radius-panel: 1.75rem; /* 28px: big panels, docks, sheets */
+
+  /* ---------- Shadows and glows ---------- */
+  --shadow-card: 0 1px 0 0 rgb(255 255 255 / 0.04) inset, 0 8px 24px -12px rgb(0 0 0 / 0.6);
+  --shadow-float: 0 1px 0 0 rgb(255 255 255 / 0.08) inset, 0 24px 48px -16px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(255 255 255 / 0.06);
+  --shadow-glow: 0 0 0 1px rgb(168 197 209 / 0.35), 0 8px 32px -6px rgb(82 125 170 / 0.5);
+  --shadow-glow-flare: 0 8px 28px -8px rgb(82 125 170 / 0.6), 0 2px 12px -2px rgb(245 215 110 / 0.35);
+  --shadow-glow-success: 0 0 18px -2px rgb(74 222 128 / 0.55);
+
+  /* ---------- Motion ---------- */
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --animate-rise: rise 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-fade: fade 180ms ease-out both;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.98);
+    }
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes shimmer {
+    to {
+      background-position: -200% 0;
+    }
+  }
+}
+
 :root {
-  --background: #0a0a0a;
-  --foreground: #ededed;
+  color-scheme: dark;
+  /* Durations (use as duration-(--dur-fast)). */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 320ms;
+  /* Layout spacing: page gutter, gap between sections, padding inside cards. */
+  --space-page: 1.5rem;
+  --space-section: 2rem;
+  --space-card: 1.25rem;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+/* ---------- Gradients ---------- */
+@utility bg-flare {
+  background-image: linear-gradient(100deg, var(--color-flare-from), var(--color-flare-via) 50%, var(--color-flare-to));
+}
+@utility text-flare {
+  background-image: linear-gradient(100deg, var(--color-flare-from), var(--color-flare-via) 50%, var(--color-flare-to));
+  background-clip: text;
+  color: transparent;
+}
+@utility bg-aurora {
+  /* A soft blue glow from the top, fading to the page colour (the music-app backdrop). */
+  background:
+    radial-gradient(120% 60% at 50% -10%, rgb(82 125 170 / 0.24), transparent 60%),
+    radial-gradient(60% 40% at 90% 0%, rgb(245 215 110 / 0.07), transparent 70%),
+    var(--color-canvas);
+  background-attachment: fixed;
+}
+@utility bg-dots {
+  /* The node-graph canvas's dot grid. */
+  background-image: radial-gradient(rgb(255 255 255 / 0.09) 1px, transparent 1px);
+  background-size: 22px 22px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+/* ---------- Glass levels (frosted surfaces over media or gradients) ---------- */
+@utility glass-1 {
+  background-color: rgb(255 255 255 / 0.035);
+  border: 1px solid var(--color-line);
+  backdrop-filter: blur(12px) saturate(1.2);
+}
+@utility glass-2 {
+  background-color: rgb(27 27 36 / 0.62);
+  border: 1px solid var(--color-line-strong);
+  box-shadow: 0 1px 0 0 rgb(255 255 255 / 0.06) inset;
+  backdrop-filter: blur(20px) saturate(1.4);
+}
+@utility glass-3 {
+  background-color: rgb(36 36 49 / 0.8);
+  border: 1px solid rgb(255 255 255 / 0.16);
+  box-shadow: var(--shadow-float);
+  backdrop-filter: blur(28px) saturate(1.6);
+}
+
+@layer components {
+  /* Tooltip from data-tip (icon-only buttons). data-tip-pos: top (default) | bottom | end | right. */
+  [data-tip] {
+    position: relative;
+  }
+  [data-tip]::after {
+    content: attr(data-tip);
+    pointer-events: none;
+    position: absolute;
+    z-index: 60;
+    bottom: calc(100% + 8px);
+    left: 50%;
+    translate: -50% 2px;
+    white-space: nowrap;
+    border-radius: var(--radius-chip);
+    background: #e4e4ea;
+    color: #0b0b0f;
+    padding: 3px 8px;
+    font-size: var(--text-micro);
+    line-height: var(--text-micro--line-height);
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    box-shadow: 0 6px 18px -6px rgb(0 0 0 / 0.6);
+    opacity: 0;
+    transition:
+      opacity var(--dur-fast) ease-out,
+      translate var(--dur-fast) ease-out;
+  }
+  [data-tip]:hover::after,
+  [data-tip]:focus-visible::after {
+    opacity: 1;
+    translate: -50% 0;
+  }
+  [data-tip][data-tip-pos="bottom"]::after {
+    bottom: auto;
+    top: calc(100% + 8px);
+  }
+  [data-tip][data-tip-pos="end"]::after {
+    left: auto;
+    right: 0;
+    translate: 0 2px;
+  }
+  [data-tip][data-tip-pos="end"]:hover::after,
+  [data-tip][data-tip-pos="end"]:focus-visible::after {
+    translate: 0 0;
+  }
+  [data-tip][data-tip-pos="right"]::after {
+    bottom: auto;
+    top: 50%;
+    left: calc(100% + 8px);
+    translate: 2px -50%;
+  }
+  [data-tip][data-tip-pos="right"]:hover::after,
+  [data-tip][data-tip-pos="right"]:focus-visible::after {
+    translate: 0 -50%;
+  }
+
+  /* Range inputs (sliders, scrubbers): a thin track filled up to the thumb via --fill. */
+  input[type="range"].range {
+    appearance: none;
+    height: 18px;
+    background: transparent;
+    cursor: pointer;
+  }
+  input[type="range"].range::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--color-accent-strong) var(--fill, 50%), rgb(255 255 255 / 0.14) var(--fill, 50%));
+  }
+  input[type="range"].range::-moz-range-track {
+    height: 4px;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.14);
+  }
+  input[type="range"].range::-moz-range-progress {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--color-accent-strong);
+  }
+  input[type="range"].range::-webkit-slider-thumb {
+    appearance: none;
+    margin-top: -5px;
+    width: 14px;
+    height: 14px;
+    border-radius: 999px;
+    background: #fff;
+    box-shadow: 0 0 0 4px rgb(82 125 170 / 0.35);
+  }
+  input[type="range"].range::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 0;
+    border-radius: 999px;
+    background: #fff;
+    box-shadow: 0 0 0 4px rgb(82 125 170 / 0.35);
+  }
+
+  /* Native <dialog> backdrop for Modal and Sheet. */
+  dialog.ui-dialog::backdrop {
+    background: rgb(11 11 15 / 0.6);
+    backdrop-filter: blur(6px);
   }
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+::selection {
+  background: rgb(82 125 170 / 0.45);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
 }

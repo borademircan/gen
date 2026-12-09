@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { GenerationView } from "@/lib/generations";
+import { Icon, IconButton, Spinner, iconButtonClass } from "@/components/ui";
 import { GenerationCard } from "../generation-card";
 
 /**
@@ -45,35 +46,39 @@ export function LibraryGrid({ items, privateView }: { items: GenerationView[]; p
   }
 
   const n = picked.size;
+  const moveLabel = busy ? "Moving…" : privateView ? "Move back to Library" : "Move to private";
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       {items.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
+        <div className="flex flex-wrap items-center gap-2">
           {selecting ? (
-            <>
-              <span className="text-white/60">{n ? `${n} selected` : "Click items to select them"}</span>
+            <div className="glass-2 flex flex-wrap items-center gap-1.5 rounded-full py-1 pr-1 pl-4">
+              <span className="mr-1 text-caption text-ink-soft">{n ? <span className="font-mono tabular-nums">{n} selected</span> : "Click items to select them"}</span>
               <button
                 type="button"
                 onClick={move}
                 disabled={!n || busy}
-                className="rounded-lg bg-white px-3 py-1 font-medium text-black disabled:opacity-40"
+                aria-label={moveLabel}
+                data-tip={moveLabel}
+                aria-busy={busy || undefined}
+                className={iconButtonClass({ variant: "primary", size: "sm" })}
               >
-                {busy ? "Moving…" : privateView ? "Move back to Library" : "Move to private"}
+                {busy ? <Spinner className="size-3.5" /> : privateView ? <Icon name="library" className="size-3.5" /> : <Icon name="lock" className="size-3.5 shrink-0" />}
               </button>
-              <button type="button" onClick={() => setPicked(n === items.length ? new Set() : new Set(items.map((g) => g.id)))} className="rounded-lg border border-white/15 px-3 py-1 hover:bg-white/10">
-                {n === items.length ? "Select none" : "Select all"}
-              </button>
-              <button type="button" onClick={stop} className="px-2 py-1 text-white/60 hover:text-white">
-                Cancel
-              </button>
-            </>
+              <IconButton
+                icon={n === items.length ? "minus" : "grid"}
+                label={n === items.length ? "Select none" : "Select all"}
+                size="sm"
+                variant="ghost"
+                onClick={() => setPicked(n === items.length ? new Set() : new Set(items.map((g) => g.id)))}
+              />
+              <IconButton icon="x" label="Cancel" size="sm" variant="ghost" onClick={stop} />
+            </div>
           ) : (
-            <button type="button" onClick={() => setSelecting(true)} className="rounded-lg border border-white/15 px-3 py-1 hover:bg-white/10">
-              Select
-            </button>
+            <IconButton icon="check" label="Select" size="sm" onClick={() => setSelecting(true)} />
           )}
           {error && (
-            <span role="alert" className="text-xs text-red-400">
+            <span role="alert" className="text-caption text-danger">
               {error}
             </span>
           )}
@@ -91,12 +96,12 @@ export function LibraryGrid({ items, privateView }: { items: GenerationView[]; p
                   aria-pressed={picked.has(g.id)}
                   aria-label={picked.has(g.id) ? "Unselect" : "Select"}
                   onClick={() => toggle(g.id)}
-                  className={`absolute inset-0 z-10 rounded-xl ${picked.has(g.id) ? "bg-sky-400/15 ring-2 ring-sky-400 ring-inset" : "hover:bg-white/5"}`}
+                  className={`absolute inset-0 z-10 rounded-card transition-colors duration-(--dur-fast) ${picked.has(g.id) ? "bg-accent-soft ring-2 ring-accent ring-inset" : "hover:bg-white/[0.05]"}`}
                 >
                   <span
-                    className={`absolute top-2 left-2 flex size-6 items-center justify-center rounded-md border text-sm ${picked.has(g.id) ? "border-sky-400 bg-sky-400 text-black" : "border-white/60 bg-black/50"}`}
+                    className={`absolute top-3 left-3 flex size-6 items-center justify-center rounded-chip border transition-colors ${picked.has(g.id) ? "border-accent bg-accent text-white shadow-glow" : "glass-2 border-line-strong"}`}
                   >
-                    {picked.has(g.id) ? "✓" : ""}
+                    {picked.has(g.id) && <Icon name="check" className="size-3.5" strokeWidth={2.4} />}
                   </span>
                 </button>
               ) : undefined
@@ -107,3 +112,4 @@ export function LibraryGrid({ items, privateView }: { items: GenerationView[]; p
     </div>
   );
 }
+

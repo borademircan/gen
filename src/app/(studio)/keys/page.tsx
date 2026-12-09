@@ -1,11 +1,9 @@
-import Link from "next/link";
+import { Card, EmptyState, Icon, IconButton, IconLink, Input, Notice, PageHeader, Panel, Section, StatusDot } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { encryptionConfigured, recentSecretEvents, secretStatus, type SecretStatus } from "@/lib/secrets";
 import { recentSignIn } from "@/lib/session";
 import { appSettings, type AppSettings } from "@/lib/setup";
 import { removeKeyAction, saveKeyAction, sendKeysSignInLinkAction } from "./actions";
-
-const field = "min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-3 py-1.5 text-sm outline-none focus:border-white/40";
 
 function one(v: string | string[] | undefined) {
   return typeof v === "string" ? v : undefined;
@@ -13,17 +11,17 @@ function one(v: string | string[] | undefined) {
 
 function Status({ s }: { s: SecretStatus }) {
   if (s.unreadable) {
-    return <span className="text-red-400">Saved, but can&apos;t be decrypted. The master key changed; save the key again.</span>;
+    return <span className="text-danger">Saved, but can&apos;t be decrypted. The master key changed; save the key again.</span>;
   }
   if (s.source === "saved") {
     return (
-      <span className="text-emerald-400">
-        Saved here · ends in <code className="text-white/80">{s.last4}</code> · by {s.updatedByEmail} on {s.updatedAt?.toLocaleString()}
+      <span className="text-success">
+        Saved here · ends in <code className="font-mono text-ink">{s.last4}</code> · by {s.updatedByEmail} on {s.updatedAt?.toLocaleString()}
       </span>
     );
   }
-  if (s.source === "environment") return <span className="text-white/60">Set in the server&apos;s .env file</span>;
-  return <span className="text-amber-300">Not set</span>;
+  if (s.source === "environment") return <span className="text-ink-soft">Set in the server&apos;s .env file</span>;
+  return <span className="text-warning">Not set</span>;
 }
 
 /** What's connected and what's off, with each connection's last test (from the setup wizard or saving here). */
@@ -52,29 +50,25 @@ function Checklist({ statuses, checks }: { statuses: SecretStatus[]; checks: App
       }),
   ];
   return (
-    <section className="space-y-2 rounded-xl border border-white/10 bg-white/5 p-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="font-medium">Setup checklist</h3>
-        <Link href="/setup?step=claude" className="text-sm text-white/60 underline hover:text-white">
-          Run the setup wizard again
-        </Link>
-      </div>
-      <ul className="divide-y divide-white/10 text-sm">
+    <Panel
+      title="Setup checklist"
+      actions={<IconLink href="/setup?step=claude" icon="settings" label="Run the setup wizard again" size="sm" tip="end" />}
+      bodyClassName="pt-2"
+    >
+      <ul className="divide-y divide-line text-body">
         {rows.map((r) => (
-          <li key={r.id} id={`check-${r.id}`} className="flex items-start justify-between gap-4 py-2">
-            <span className={r.on ? "" : "text-white/60"}>
-              <span aria-hidden className={r.on ? "text-emerald-400" : "text-white/30"}>
-                {r.on ? "● " : "○ "}
-              </span>
+          <li key={r.id} id={`check-${r.id}`} className="flex items-start justify-between gap-4 py-2.5">
+            <span className={`flex items-center gap-2.5 ${r.on ? "text-ink" : "text-ink-muted"}`}>
+              <StatusDot tone={r.on ? "success" : "neutral"} glow={r.on} className={r.on ? "" : "opacity-50"} />
               {r.label}
             </span>
-            <span className="text-right text-xs text-white/50" title={r.at ? `Last test ${new Date(r.at).toLocaleString()}` : undefined}>
+            <span className="text-right text-caption text-ink-muted" title={r.at ? `Last test ${new Date(r.at).toLocaleString()}` : undefined}>
               {r.note}
             </span>
           </li>
         ))}
       </ul>
-    </section>
+    </Panel>
   );
 }
 
@@ -96,94 +90,109 @@ export default async function KeysPage({ searchParams }: PageProps<"/keys">) {
         : null;
 
   return (
-    <div className="max-w-3xl space-y-6">
-      <div className="space-y-1">
-        <h2 className="text-lg font-semibold">API keys</h2>
-        <p className="text-sm text-white/60">
-          Keys are encrypted before they&apos;re stored and are never shown again after saving, only their last 4 characters.
-          A key saved here replaces the same one in the server&apos;s .env file.
-        </p>
-      </div>
+    <div className="max-w-3xl">
+      <PageHeader icon="keys"
+        eyebrow="Manage"
+        title="API keys"
+        description={
+          <>
+            Keys are encrypted before they&apos;re stored and are never shown again after saving, only their last 4 characters. A key saved here replaces the
+            same one in the server&apos;s .env file.
+          </>
+        }
+      />
 
-      {error && (
-        <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">
-          {notice}
-        </p>
-      )}
-      {!canEncrypt && (
-        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
-          Saving keys here is turned off: the server has no <code>KEYS_ENCRYPTION_KEY</code>. Add one to .env (
-          <code>openssl rand -base64 32</code>) and restart. Until then, keys can only be set in .env.
-        </p>
-      )}
-      {canEncrypt && !recent && (
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-white/10 bg-white/5 p-3 text-sm">
-          <span className="text-white/70">For security, changing keys needs a sign-in from the last 15 minutes.</span>
-          <form action={sendKeysSignInLinkAction}>
-            <button className="rounded-md bg-white px-3 py-1.5 font-medium text-black">Email me a sign-in link</button>
-          </form>
-        </div>
-      )}
-      {canEdit && <p className="text-xs text-white/40">Changes unlocked for about {minutesLeft} more minute{minutesLeft === 1 ? "" : "s"}.</p>}
-
-      <Checklist statuses={statuses} checks={settings.checks} />
-
-      <ul className="space-y-4">
-        {statuses.map((s) => (
-          <li key={s.name} className="space-y-2 rounded-xl border border-white/10 bg-white/5 p-4">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <p className="font-medium">
-                {s.label} <code className="text-xs text-white/40">{s.name}</code>
-              </p>
-            </div>
-            <p className="text-xs text-white/50">{s.help}</p>
-            <p className="text-sm">
-              <Status s={s} />
-            </p>
-            {canEdit && (
-              <div className="flex flex-wrap gap-2">
-                <form action={saveKeyAction} className="flex min-w-72 flex-1 gap-2">
-                  <input type="hidden" name="name" value={s.name} />
-                  <input
-                    name="value"
-                    type="password"
-                    required
-                    autoComplete="new-password"
-                    spellCheck={false}
-                    aria-label={`New value for ${s.label}`}
-                    placeholder={s.source === "missing" ? "Paste the key" : "Paste a new key to replace it"}
-                    className={field}
-                  />
-                  <button className="rounded-md bg-white px-3 py-1.5 text-sm font-medium text-black">Save</button>
-                </form>
-                {s.source === "saved" || s.unreadable ? (
-                  <form action={removeKeyAction}>
-                    <input type="hidden" name="name" value={s.name} />
-                    <button className="rounded-md border border-red-400/40 px-3 py-1.5 text-sm text-red-300 hover:bg-red-400/10">Remove</button>
-                  </form>
-                ) : null}
+      <div className="space-y-(--space-section)">
+        {(error || notice || !canEncrypt || (canEncrypt && !recent) || canEdit) && (
+          <div className="space-y-3">
+            {error && <Notice tone="danger">{error}</Notice>}
+            {notice && (
+              <div role="status">
+                <Notice tone="success">{notice}</Notice>
               </div>
             )}
-          </li>
-        ))}
-      </ul>
+            {!canEncrypt && (
+              <Notice tone="warning">
+                Saving keys here is turned off: the server has no <code className="font-mono text-ink">KEYS_ENCRYPTION_KEY</code>. Add one to .env (
+                <code className="font-mono text-ink">openssl rand -base64 32</code>) and restart. Until then, keys can only be set in .env.
+              </Notice>
+            )}
+            {canEncrypt && !recent && (
+              <Card surface="glass" className="flex flex-wrap items-center justify-between gap-3 p-4">
+                <span className="flex items-center gap-2.5 text-body text-ink-soft">
+                  <Icon name="keys" className="size-4 text-accent-strong" />
+                  For security, changing keys needs a sign-in from the last 15 minutes.
+                </span>
+                <form action={sendKeysSignInLinkAction}>
+                  <IconButton type="submit" icon="mail" label="Email me a sign-in link" variant="primary" tip="end" />
+                </form>
+              </Card>
+            )}
+            {canEdit && (
+              <p className="flex items-center gap-2 text-caption text-ink-muted">
+                <StatusDot tone="success" pulse />
+                Changes unlocked for about <span className="font-mono tabular-nums text-ink-soft">{minutesLeft}</span> more minute{minutesLeft === 1 ? "" : "s"}.
+              </p>
+            )}
+          </div>
+        )}
 
-      <section className="space-y-2">
-        <h3 className="text-sm font-medium text-white/70">Recent changes</h3>
-        {events.length === 0 && <p className="text-sm text-white/40">No changes yet.</p>}
-        <ul className="space-y-1 text-sm">
-          {events.map((e, i) => (
-            <li key={i} className="text-white/70">
-              {e.at.toLocaleString()} · {e.email} {e.action === "set" ? "saved" : "removed"} <code className="text-white/50">{e.name}</code>
+        <Checklist statuses={statuses} checks={settings.checks} />
+
+        <ul className="space-y-3">
+          {statuses.map((s) => (
+            <li key={s.name}>
+              <Card className="space-y-2.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-lead font-medium text-ink">
+                    {s.label} <code className="ml-1 font-mono text-micro text-ink-faint">{s.name}</code>
+                  </p>
+                </div>
+                <p className="text-caption text-ink-muted">{s.help}</p>
+                <p className="text-body">
+                  <Status s={s} />
+                </p>
+                {canEdit && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <form action={saveKeyAction} className="flex min-w-72 flex-1 items-center gap-2">
+                      <input type="hidden" name="name" value={s.name} />
+                      <Input
+                        name="value"
+                        type="password"
+                        required
+                        autoComplete="new-password"
+                        spellCheck={false}
+                        aria-label={`New value for ${s.label}`}
+                        placeholder={s.source === "missing" ? "Paste the key" : "Paste a new key to replace it"}
+                        className="min-w-0 flex-1 font-mono"
+                      />
+                      <IconButton type="submit" icon="check" label="Save" variant="primary" />
+                    </form>
+                    {s.source === "saved" || s.unreadable ? (
+                      <form action={removeKeyAction}>
+                        <input type="hidden" name="name" value={s.name} />
+                        <IconButton type="submit" icon="trash" label="Remove" variant="danger" tip="end" />
+                      </form>
+                    ) : null}
+                  </div>
+                )}
+              </Card>
             </li>
           ))}
         </ul>
-      </section>
+
+        <Section title="Recent changes">
+          {events.length === 0 && <EmptyState icon="clock" title="No changes yet." className="py-8" />}
+          <ul className="space-y-1.5">
+            {events.map((e, i) => (
+              <li key={i} className="rounded-control border border-line bg-surface-2/60 px-3 py-2 text-body text-ink-soft">
+                <span className="font-mono text-caption tabular-nums text-ink-muted">{e.at.toLocaleString()}</span> · {e.email}{" "}
+                {e.action === "set" ? "saved" : "removed"} <code className="font-mono text-caption text-ink">{e.name}</code>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      </div>
     </div>
   );
 }

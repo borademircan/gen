@@ -1,12 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { useMemo, useState } from "react";
+import { EmptyState, Field, Icon, IconButton, IconLink, iconButtonClass, Input, Notice, PromptDock, promptFieldClass, Select, Slider as RangeInput } from "@/components/ui";
 import type { GenerationView } from "@/lib/generations";
 import { formatUsd, MICROS } from "@/lib/pricing";
 import { CancelJobButton } from "../cancel-job-button";
 import { Spinner } from "../generation-card";
-import { Icon, IconButton, tipAt } from "../studio/studio-icons";
 import { postGeneration, useGenerationStreams } from "../use-generation-streams";
 import { VoicePreview } from "../voice-preview";
 
@@ -26,8 +25,6 @@ export type VoiceModel = {
 // ElevenLabs' own defaults.
 const DEFAULTS = { stability: 0.5, similarity: 0.75, style: 0 };
 
-const field = "w-full rounded-lg border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white outline-none focus:border-white/40";
-const linkButton = `${tipAt("top")} inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-white/15 text-white/80 hover:bg-white/10 hover:text-white`;
 
 function Slider({
   label,
@@ -51,13 +48,13 @@ function Slider({
   shown: string;
 }) {
   return (
-    <label className="block space-y-1">
-      <span className="flex justify-between text-xs text-white/70">
+    <label className="block space-y-1.5">
+      <span className="flex justify-between text-caption font-medium text-ink-muted">
         {label}
-        <span className="tabular-nums text-white/50">{shown}</span>
+        <span className="font-mono tabular-nums text-ink">{shown}</span>
       </span>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="w-full accent-white" />
-      <span className="flex justify-between text-[11px] text-white/40">
+      <RangeInput min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+      <span className="flex justify-between text-micro text-ink-faint">
         <span>{left}</span>
         <span>{right}</span>
       </span>
@@ -123,59 +120,67 @@ export function VoiceForm({ models, initial }: { models: VoiceModel[]; initial: 
 
   if (models.length === 0) {
     return (
-      <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+      <Notice tone="warning">
         No voice model is available. Add an ElevenLabs or fal key on the Keys page (or ENABLE_MOCK_PROVIDER=1 for development).
-      </p>
+      </Notice>
     );
   }
 
   return (
-    <form onSubmit={generate} className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-      <div className="min-w-0 space-y-6">
-        <div className="overflow-hidden rounded-xl border border-white/10 bg-white/5">
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            rows={14}
-            placeholder="Type or paste what the voice should say…"
-            aria-label="Script"
-            className="block w-full resize-y bg-transparent px-4 py-3 text-[15px] leading-relaxed outline-none placeholder:text-white/30"
-          />
-          <div className="flex flex-wrap items-center gap-3 border-t border-white/10 px-4 py-2.5 text-xs text-white/50">
-            <span className={`tabular-nums ${tooLong ? "text-red-400" : ""}`}>
-              {chars.toLocaleString()} / {max.toLocaleString()} characters
-            </span>
-            {model && (
-              <span title={`${model.name}: ${formatUsd(Math.round(model.usdPerKchar * MICROS))} per 1,000 characters`}>
-                {chars > 0 ? `About ${formatUsd(estimate)}` : `${formatUsd(Math.round(model.usdPerKchar * MICROS))} per 1,000 characters`}
-              </span>
-            )}
-            <span className="flex-1" />
-            {text && <IconButton icon="x" label="Clear the text" variant="ghost" onClick={() => setText("")} />}
-            <button
-              type="submit"
-              disabled={busy || !text.trim() || !voice || tooLong}
-              className="inline-flex items-center gap-2 rounded-md bg-white px-4 py-1.5 text-sm font-medium text-black hover:bg-white/85 disabled:opacity-40"
-            >
-              {busy && <Spinner className="h-4 w-4" />}
-              Generate speech
-            </button>
-          </div>
+    <form onSubmit={generate} className="grid gap-(--space-section) lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="min-w-0 space-y-(--space-section)">
+        <div className="space-y-3">
+          <PromptDock
+            label="Script"
+            tools={
+              <>
+                <span className={`font-mono text-caption tabular-nums ${tooLong ? "text-danger" : "text-ink-muted"}`}>
+                  {chars.toLocaleString()} / {max.toLocaleString()} characters
+                </span>
+                {model && (
+                  <span className="font-mono text-caption tabular-nums text-ink-muted" title={`${model.name}: ${formatUsd(Math.round(model.usdPerKchar * MICROS))} per 1,000 characters`}>
+                    {chars > 0 ? `About ${formatUsd(estimate)}` : `${formatUsd(Math.round(model.usdPerKchar * MICROS))} per 1,000 characters`}
+                  </span>
+                )}
+              </>
+            }
+            submit={
+              <div className="flex items-center gap-2">
+                {text && <IconButton icon="x" label="Clear the text" variant="ghost" onClick={() => setText("")} />}
+                <IconButton
+                  type="submit"
+                  icon="sparkles"
+                  label="Generate speech"
+                  variant="flare"
+                  size="lg"
+                  busy={busy}
+                  disabled={busy || !text.trim() || !voice || tooLong}
+                />
+              </div>
+            }
+          >
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              rows={14}
+              placeholder="Type or paste what the voice should say…"
+              aria-label="Script"
+              className={`${promptFieldClass} block resize-y`}
+            />
+          </PromptDock>
+          {error && <Notice tone="danger">{error}</Notice>}
         </div>
-        {error && (
-          <p role="alert" className="text-sm text-red-400">
-            {error}
-          </p>
-        )}
 
-        <section aria-labelledby="voice-history" className="space-y-2">
-          <h2 id="voice-history" className="text-sm font-medium text-white/70">
+        <section aria-labelledby="voice-history" className="space-y-4">
+          <h2 id="voice-history" className="text-title font-medium text-ink">
             History
           </h2>
           {items.length === 0 ? (
-            <p className="text-sm text-white/40">Nothing yet. Speech you make shows up here.</p>
+            <EmptyState icon="mic" title="Nothing yet.">
+              Speech you make shows up here.
+            </EmptyState>
           ) : (
-            <ul className="space-y-2">
+            <ul className="space-y-3">
               {items.map((g) => (
                 <HistoryItem key={g.id} g={g} voiceName={voiceNames.get(`${g.modelId}:${String(g.inputs.voice ?? "")}`) ?? String(g.inputs.voice ?? "")} />
               ))}
@@ -184,31 +189,29 @@ export function VoiceForm({ models, initial }: { models: VoiceModel[]; initial: 
         </section>
       </div>
 
-      <aside className="h-fit space-y-5 rounded-xl border border-white/10 bg-white/5 p-4 lg:sticky lg:top-4">
-        <label className="block space-y-1">
-          <span className="text-xs text-white/70">Model</span>
-          <select value={modelId} onChange={(e) => pickModel(e.target.value)} className={field}>
+      <aside className="h-fit space-y-5 rounded-card border border-line bg-surface-2 p-(--space-card) shadow-card lg:sticky lg:top-4">
+        <Field label="Model" hint={model?.description || undefined}>
+          <Select value={modelId} onChange={(e) => pickModel(e.target.value)}>
             {models.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name}
               </option>
             ))}
-          </select>
-          {model?.description && <span className="block text-[11px] text-white/40">{model.description}</span>}
-        </label>
+          </Select>
+        </Field>
 
         <div className="space-y-1.5">
-          <span className="text-xs text-white/70">Voice</span>
+          <span className="text-caption font-medium text-ink-muted">Voice</span>
           {voices.length === 0 ? (
             <>
-              <input value={voice} onChange={(e) => setVoice(e.target.value.trim())} placeholder="Voice ID" aria-label="Voice ID" className={field} />
-              <span className="block text-[11px] text-white/40">Couldn&apos;t load this account&apos;s voices. Paste a voice ID from ElevenLabs.</span>
+              <Input value={voice} onChange={(e) => setVoice(e.target.value.trim())} placeholder="Voice ID" aria-label="Voice ID" />
+              <span className="block text-caption text-ink-faint">Couldn&apos;t load this account&apos;s voices. Paste a voice ID from ElevenLabs.</span>
             </>
           ) : (
             <>
-              <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={`Search ${voices.length} voices`} aria-label="Search voices" className={field} />
-              <ul role="listbox" aria-label="Voices" className="max-h-72 overflow-y-auto rounded-lg border border-white/10">
-                {shownVoices.length === 0 && <li className="px-3 py-2 text-xs text-white/40">No voice matches.</li>}
+              <Input icon="search" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={`Search ${voices.length} voices`} aria-label="Search voices" />
+              <ul role="listbox" aria-label="Voices" className="max-h-72 overflow-y-auto rounded-control border border-line bg-surface-1 p-1">
+                {shownVoices.length === 0 && <li className="px-3 py-2 text-caption text-ink-faint">No voice matches.</li>}
                 {shownVoices.map((v) => (
                   <li
                     key={v.id}
@@ -223,7 +226,7 @@ export function VoiceForm({ models, initial }: { models: VoiceModel[]; initial: 
                         setVoice(v.id);
                       }
                     }}
-                    className={`flex cursor-pointer items-center gap-2 px-2 py-1 text-sm outline-none focus-visible:bg-white/10 ${v.id === voice ? "bg-white/15 text-white" : "text-white/70 hover:bg-white/5"}`}
+                    className={`flex cursor-pointer items-center gap-2 rounded-chip py-0.5 pr-0.5 pl-2.5 text-body outline-none transition-colors duration-(--dur-fast) focus-visible:bg-surface-3 ${v.id === voice ? "bg-accent-soft text-ink" : "text-ink-soft hover:bg-surface-3"}`}
                   >
                     <span className="min-w-0 flex-1 truncate" title={v.label}>
                       {v.label}
@@ -251,14 +254,15 @@ export function VoiceForm({ models, initial }: { models: VoiceModel[]; initial: 
         )}
 
         {model?.voiceSettings && (
-          <div className="space-y-4 border-t border-white/10 pt-4">
+          <div className="space-y-4 border-t border-line pt-4">
             <div className="flex items-center justify-between">
-              <span className="text-xs text-white/70">Voice settings</span>
+              <span className="text-caption font-medium text-ink-muted">Voice settings</span>
               <IconButton
                 icon="refresh"
                 label="Reset to defaults"
                 tip="end"
                 variant="ghost"
+                size="sm"
                 onClick={() => {
                   setStability(DEFAULTS.stability);
                   setSimilarity(DEFAULTS.similarity);
@@ -306,45 +310,45 @@ export function VoiceForm({ models, initial }: { models: VoiceModel[]; initial: 
   );
 }
 
-const DOWNLOAD = "M12 4v12 M7 11l5 5 5-5 M4 20h16";
-
 function HistoryItem({ g, voiceName }: { g: GenerationView; voiceName: string }) {
   const audio = g.assets.find((a) => a.type === "audio");
   const text = String(g.inputs.text ?? "");
   const pending = g.status !== "succeeded" && g.status !== "failed";
   const cost = g.costMicros != null ? formatUsd(g.costMicros) : g.status === "failed" ? "Not charged" : `About ${formatUsd(g.estCostMicros)}`;
   return (
-    <li className="space-y-2 rounded-xl border border-white/10 bg-white/5 p-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/50">
-        <span className="font-medium text-white/80">{voiceName || "Voice"}</span>
+    <li className="space-y-3 rounded-card border border-line bg-surface-2 p-4 shadow-card">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-ink-muted">
+        <span className="font-medium text-ink">{voiceName || "Voice"}</span>
         <span>{g.modelName}</span>
-        <span>{cost}</span>
+        <span className="font-mono tabular-nums">{cost}</span>
         <time dateTime={g.createdAt} suppressHydrationWarning>{new Date(g.createdAt).toLocaleString()}</time>
         <span className="flex-1" />
         {audio && (
-          <a href={audio.url.startsWith("/media/") ? `${audio.url}?download=1` : audio.url} download aria-label="Download" data-tip="Download" className={linkButton}>
-            <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-              <path d={DOWNLOAD} />
-            </svg>
+          <a
+            href={audio.url.startsWith("/media/") ? `${audio.url}?download=1` : audio.url}
+            download
+            aria-label="Download"
+            data-tip="Download"
+            className={iconButtonClass({ variant: "ghost", size: "sm" })}
+          >
+            <Icon name="download" className="size-3.5" />
           </a>
         )}
-        <Link href={`/library/${g.id}`} aria-label="Open in the library" data-tip="Open in the library" className={linkButton}>
-          <Icon name="grid" />
-        </Link>
+        <IconLink href={`/library/${g.id}`} icon="library" label="Open in the library" variant="ghost" size="sm" />
       </div>
-      <p className="line-clamp-3 whitespace-pre-wrap text-sm text-white/85" title={text}>
+      <p className="line-clamp-3 whitespace-pre-wrap text-body text-ink-soft" title={text}>
         {text}
       </p>
       {audio ? (
         <audio src={audio.url} controls preload="none" className="h-9 w-full" />
       ) : pending ? (
-        <div role="status" className="flex items-center gap-2 text-xs text-amber-300">
+        <div role="status" className="flex items-center gap-2 text-caption text-warning">
           <Spinner className="h-4 w-4" />
           {g.status === "queued" ? "Queued…" : g.status === "finalizing" ? "Saving…" : "Generating speech…"}
           {(g.status === "queued" || g.status === "running") && <CancelJobButton id={g.id} />}
         </div>
       ) : (
-        <p className="text-xs text-red-400">Failed{g.error ? `: ${g.error}` : ""}</p>
+        <p className="text-caption text-danger">Failed{g.error ? `: ${g.error}` : ""}</p>
       )}
     </li>
   );

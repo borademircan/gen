@@ -14,8 +14,9 @@ export function CollapseButton({ open, side, label, onClick }: { open: boolean; 
       onClick={onClick}
       aria-label={`${open ? "Collapse" : "Expand"} ${label}`}
       aria-expanded={open}
-      title={`${open ? "Collapse" : "Expand"} ${label}`}
-      className="flex size-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white"
+      data-tip={`${open ? "Collapse" : "Expand"} ${label}`}
+      data-tip-pos="bottom"
+      className="flex size-8 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-white/8 hover:text-ink"
     >
       <svg viewBox="0 0 24 24" aria-hidden="true" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
         <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
