@@ -9,6 +9,7 @@ import {
   text,
   timestamp,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
 // Money is stored as integer micro-dollars (1 USD = 1_000_000) to avoid float drift.
@@ -398,9 +399,11 @@ export const studioProjects = pgTable("studio_projects", {
 });
 
 // Shared team folders in the library.
+// A folder with no parent is a project; a folder with a parent sits inside that project.
 export const folders = pgTable("folders", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
+  parentId: uuid("parent_id").references((): AnyPgColumn => folders.id, { onDelete: "cascade" }),
   createdBy: uuid("created_by")
     .notNull()
     .references(() => users.id),

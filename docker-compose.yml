@@ -44,7 +44,9 @@ services:
   app:
     build: { context: ., target: app }
     env_file: .env
-    environment: *app-env
+    environment:
+      <<: *app-env
+      STT_URL: http://stt:8000
     # claude_home keeps Claude Code's chat sessions so the assistant can continue them after a restart.
     volumes: [media:/data/media, claude_home:/home/node]
     # Reachable only from this machine: put a reverse proxy in front (the bundled Caddy with
@@ -64,6 +66,11 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  # Local speech-to-text for dictation (Parakeet TDT 0.6B v3 on the CPU). Internal network only.
+  stt:
+    build: services/stt
     restart: unless-stopped
 
   # Optional HTTPS proxy for a server with nothing else on ports 80/443: `docker compose --profile caddy up -d`.

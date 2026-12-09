@@ -1,0 +1,43 @@
+import type { ModelCapabilities, ModelPricing } from "@/db/schema";
+import type { AssetView, GenerationView } from "@/lib/generations";
+import type { ProjectNode } from "@/lib/folders";
+
+/** A model as the chat box needs it. */
+export type DeckModel = {
+  id: string;
+  name: string;
+  tier: "budget" | "premium";
+  provider: string;
+  endpoint: string;
+  pricing: ModelPricing;
+  capabilities: ModelCapabilities;
+};
+
+export type DeckCharacter = { id: string; name: string; coverUrl: string | null; hasLora: boolean; seedanceAssets: number };
+export type DeckAvatar = { id: string; name: string; portrait: AssetView; voiceModelId: string; voice: string };
+export type DeckApp = { slug: string; name: string; description: string };
+
+/** What the home screen shows: one of the three views, or a project (optionally one of its folders). */
+export type DeckView = { kind: "all" } | { kind: "private" } | { kind: "uploads" } | { kind: "project"; projectId: string; folderId: string | null };
+
+/** Gallery filters, kept in the address bar. */
+export type DeckFilters = { type: string | null; model: string | null; status: string | null; range: string | null; q: string | null };
+
+export type DeckData = {
+  view: DeckView;
+  filters: DeckFilters;
+  items: GenerationView[];
+  uploads: AssetView[];
+  /** Recent pictures (generated and uploaded), for "Pick from library" in a slot. */
+  recentImages: AssetView[];
+  more: boolean;
+  projects: ProjectNode[];
+  models: { image: DeckModel[]; video: DeckModel[]; talk: DeckModel[]; tts: DeckModel[] };
+  /** Every model's id and name, for the Model filter. */
+  modelNames: { id: string; name: string; kind: string }[];
+  characters: DeckCharacter[];
+  avatars: DeckAvatar[];
+  apps: DeckApp[];
+  keyframe: { pricing: ModelPricing } | null;
+  sunoReady: boolean;
+};

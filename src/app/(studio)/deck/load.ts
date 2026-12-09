@@ -1,0 +1,122 @@
+import "server-only";
+import { asc } from "drizzle-orm";
+import { db, schema } from "@/db";
+import type { User } from "@/db/schema";
+import { listApps } from "@/lib/apps";
+import { listAvatars } from "@/lib/avatars";
+import { listCharacters } from "@/lib/characters";
+import { listProjects } from "@/lib/folders";
+import { keyframeModel, listGenerations, listModels, type GenerationView, type LibraryFilters } from "@/lib/generations";
+import { SUNO_MODEL_ID } from "@/lib/music";
+import { secret } from "@/lib/secrets";
+import { listRecentImages, listUploadedImages } from "@/lib/uploads";
+import type { DeckData, DeckFilters, DeckModel, DeckView } from "./types";
+
+const PAGE = 90;
+const RANGE_DAYS: Record<string, number> = { today: 0, "7d": 7, "30d": 30 };
+/** Gallery types that are library items; the rest (characters, boards…) open their own pages. */
+export const GALLERY_TYPES = ["image", "video", "lipsync", "voice", "music"] as const;
+
+function one(v: string | string[] | undefined) {
+  return typeof v === "string" && v ? v : null;
+}
+
+/** The view and filters from the address bar: ?view=private|uploads, ?project=&folder=, ?type= &model= &status= &range= &q= &pages= */
+export function readParams(sp: Record<string, string | string[] | undefined>): { view: DeckView; filters: DeckFilters; pages: number } {
+  const v = one(sp.view);
+  const project = one(sp.project);
+  const view: DeckView =
+    v === "private" ? { kind: "private" } : v === "uploads" ? { kind: "uploads" } : project ? { kind: "project", projectId: project, folderId: one(sp.folder) } : { kind: "all" };
+  const type = one(sp.type);
+  return {
+    view,
+    filters: {
+      type: type && (GALLERY_TYPES as readonly string[]).includes(type) ? type : null,
+      model: one(sp.model),
+      status: one(sp.status) === "succeeded" || one(sp.status) === "failed" ? one(sp.status) : null,
+      range: one(sp.range) && one(sp.range)! in RANGE_DAYS ? one(sp.range) : null,
+      q: one(sp.q)?.trim().slice(0, 200) || null,
+    },
+    pages: Math.min(10, Math.max(1, Math.floor(Number(one(sp.pages)) || 1))),
+  };
+}
+
+const deckModel = (m: Awaited<ReturnType<typeof listModels>>[number]): DeckModel => ({
+  id: m.id,
+  name: m.name,
+  tier: m.tier,
+  provider: m.provider,
+  endpoint: m.endpoint,
+  pricing: m.pricing,
+  capabilities: m.capabilities,
+});
+
+export async function loadDeck(user: User, sp: Record<string, string | string[] | undefined>): Promise<DeckData> {
+  const { view, filters, pages } = readParams(sp);
+
+  const f: LibraryFilters = {};
+  if (filters.type === "image" || filters.type === "video" || filters.type === "lipsync") f.kind = filters.type;
+  if (filters.type === "voice") Object.assign(f, { kind: "tts", speechOnly: true });
+  if (filters.type === "music") Object.assign(f, { kind: "tts", modelId: SUNO_MODEL_ID });
+  if (filters.model) f.modelId = filters.model;
+  if (filters.status) f.status = filters.status as LibraryFilters["status"];
+  if (filters.q) f.q = filters.q;
+  if (filters.range) {
+    const from = new Date();
+    from.setUTCHours(0, 0, 0, 0);
+    from.setUTCDate(from.getUTCDate() - RANGE_DAYS[filters.range]);
+    f.from = from;
+  }
+  if (view.kind === "private") f.privateTo = user.id;
+  if (view.kind === "project") f.folderId = view.folderId ?? view.projectId;
+
+  const [page, uploads, recentImages, projects, image, video, talk, tts, chars, avatars, apps, kf, names] = await Promise.all([
+    view.kind === "uploads" ? Promise.resolve({ items: [], more: false }) : loadPages(f, pages),
+    view.kind === "uploads" ? listUploadedImages(120) : Promise.resolve([]),
+    listRecentImages(16),
+    listProjects(),
+    listModels("image"),
+    listModels("video"),
+    listModels("lipsync"),
+    listModels("tts"),
+    listCharacters(),
+    listAvatars(),
+    listApps(),
+    keyframeModel(),
+    db().select({ id: schema.models.id, name: schema.models.name, kind: schema.models.kind }).from(schema.models).orderBy(asc(schema.models.sortOrder)),
+  ]);
+
+  return {
+    view,
+    filters,
+    items: page.items,
+    more: page.more,
+    uploads,
+    recentImages,
+    projects,
+    models: {
+      image: image.map(deckModel),
+      video: video.map(deckModel),
+      talk: talk.map(deckModel),
+      // Music (Suno) is made from the Music settings, not picked as a voice.
+      tts: tts.filter((m) => m.id !== SUNO_MODEL_ID && (m.capabilities.voices?.length ?? 0) > 0).map(deckModel),
+    },
+    modelNames: names,
+    characters: chars.map((c) => ({ id: c.id, name: c.name, coverUrl: c.cover?.url ?? null, hasLora: c.hasLora, seedanceAssets: c.seedanceAssets })),
+    avatars: avatars.map((a) => ({ id: a.id, name: a.name, portrait: a.portrait, voiceModelId: a.voiceModelId, voice: a.voice })),
+    apps: apps.map((a) => ({ slug: a.slug, name: a.name, description: a.description })),
+    keyframe: kf ? { pricing: kf.pricing } : null,
+    sunoReady: Boolean(secret("SUNO_API_KEY")),
+  };
+}
+
+/** The first `pages` pages of matches, and whether there are more after them. */
+async function loadPages(filters: LibraryFilters, pages: number): Promise<{ items: GenerationView[]; more: boolean }> {
+  const items: GenerationView[] = [];
+  for (let i = 0; i < pages; i++) {
+    const batch = await listGenerations({ ...filters, offset: i * PAGE, limit: PAGE + 1 });
+    items.push(...batch.slice(0, PAGE));
+    if (batch.length <= PAGE) return { items, more: false };
+  }
+  return { items, more: true };
+}

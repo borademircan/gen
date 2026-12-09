@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import type { AgentEvent, AgentMessageView, AgentQuoteView, AgentSessionView } from "@/lib/agent";
 import { formatUsd } from "@/lib/pricing";
 import { Badge, Button, Icon, IconButton, IconTile, Notice, Select, Spinner, cn } from "@/components/ui";
@@ -181,7 +181,6 @@ function Message({ blocks, role, quotes, onApprove, busy }: {
 }
 
 export function AssistantPanel() {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   // Width of the panel on wide screens: drag its left edge (or use the arrow keys on it); remembered.
   const [width, setWidth] = useState(DEFAULT_WIDTH);
@@ -211,145 +210,26 @@ export function AssistantPanel() {
     window.addEventListener("pointermove", mv);
     window.addEventListener("pointerup", up);
   }
-  const [sessions, setSessions] = useState<SessionItem[]>([]);
-  const [session, setSession] = useState<AgentSessionView | null>(null);
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  /** Reply text arriving now (shown until its finished message is saved), and the tool in use. */
-  const [live, setLive] = useState("");
-  const [activity, setActivity] = useState<string | null>(null);
-  const bottom = useRef<HTMLDivElement>(null);
-
-  async function loadSessions() {
-    const res = await fetch("/api/agent/sessions");
-    if (res.ok) setSessions(((await res.json()) as { sessions: SessionItem[] }).sessions);
-  }
-
-  async function openSession(id: string) {
-    setError(null);
-    const res = await fetch(`/api/agent/sessions/${id}`);
-    if (res.ok) setSession(((await res.json()) as { session: AgentSessionView }).session);
-  }
-
-  useEffect(() => {
-    if (!open || sessions.length) return;
-    let cancelled = false;
-    fetch("/api/agent/sessions")
-      .then((r) => (r.ok ? r.json() : { sessions: [] }))
-      .then((d: { sessions: SessionItem[] }) => {
-        if (!cancelled) setSessions(d.sessions);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, sessions.length]);
-
-  useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "end" });
-  }, [session, busy, live]);
-
-  async function send(message: string) {
-    const trimmed = message.trim();
-    if (!trimmed || busy) return;
-    setError(null);
-    setBusy(true);
-    let id = session?.id;
-    if (!id) {
-      const res = await fetch("/api/agent/sessions", { method: "POST" });
-      if (!res.ok) {
-        setBusy(false);
-        setError("Couldn't start a chat");
-        return;
-      }
-      id = ((await res.json()) as { session: { id: string } }).session.id;
-    }
-    // Show the message right away while the assistant works.
-    setSession((s) => ({
-      id: id!,
-      title: s?.title ?? "New chat",
-      quotes: s?.quotes ?? [],
-      messages: [...(s?.messages ?? []), { id: "pending", role: "user", content: [{ type: "text", text: trimmed }], createdAt: new Date().toISOString() }],
-    }));
-    setText("");
-    setLive("");
-    setActivity(null);
-    try {
-      await streamTurn(id, trimmed);
-    } catch {
-      setError("The connection dropped. The reply may still finish; reopen this chat in a moment.");
-    }
-    setLive("");
-    setActivity(null);
-    setBusy(false);
-    loadSessions();
-  }
-
-  function addMessage(m: AgentMessageView) {
-    setSession((s) =>
-      s && {
-        ...s,
-        // The saved copy of your own message replaces the one shown while sending.
-        messages: [...s.messages.filter((x) => !(x.id === "pending" && m.role === "user")), m],
-      },
-    );
-  }
-
-  /** Reads the turn's server-sent events and updates the chat as they arrive. */
-  async function streamTurn(id: string, message: string) {
-    const res = await fetch(`/api/agent/sessions/${id}/messages`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: message, page: window.location.pathname }),
-    });
-    if (!res.ok || !res.body) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(data.error ?? "Something went wrong");
-      return;
-    }
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = "";
-    // Set while a job is being started, so the page behind the chat shows it once it exists.
-    let startingJob = false;
-    let editedStudio = false;
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += value;
-      let cut: number;
-      while ((cut = buffer.indexOf("\n\n")) >= 0) {
-        const frame = buffer.slice(0, cut);
-        buffer = buffer.slice(cut + 2);
-        const event = /^event: (.*)$/m.exec(frame)?.[1];
-        const data = /^data: (.*)$/m.exec(frame)?.[1];
-        if (!event || !data) continue;
-        const payload = JSON.parse(data) as AgentEvent & { session?: AgentSessionView | null; error?: string };
-        if (event === "delta" && payload.type === "delta") {
-          setActivity(null);
-          setLive((t) => t + payload.text);
-        } else if (event === "tool" && payload.type === "tool") {
-          setActivity(ACTIVE_LABELS[payload.name] ?? payload.name);
-          if (payload.name === "run_quote") startingJob = true;
-          if (STUDIO_EDITS.has(payload.name)) editedStudio = true;
-        } else if (event === "message" && payload.type === "message") {
-          addMessage(payload.message);
-          // The tool's result has arrived: the job is in the library now.
-          if (startingJob && payload.message.role === "user") {
-            startingJob = false;
-            router.refresh();
-          }
-          // A finished text block is now in the saved messages, so the live copy goes.
-          if (payload.message.role === "assistant" && (payload.message.content as AnyBlock[]).some((b) => b.type === "text")) setLive("");
-        } else if (event === "done" || event === "error") {
-          if (payload.session) setSession(payload.session);
-          if (editedStudio) window.dispatchEvent(new Event(STUDIO_CHANGED));
-          if (event === "error") setError(payload.error ?? "Something went wrong");
-        }
-      }
-    }
-  }
-
-  const quotes = new Map((session?.quotes ?? []).map((q) => [q.id, q]));
+  const {
+    sessions,
+    setSessions,
+    session,
+    setSession,
+    text,
+    setText,
+    busy,
+    error,
+    setError,
+    live,
+    activity,
+    setBottom,
+    send,
+    openSession,
+    quotes,
+  } = useAssistant(open);
+  // Home has the assistant built into its chat box and side column.
+  const home = usePathname() === "/";
+  if (home) return null;
 
   return (
     <>
@@ -462,7 +342,7 @@ export function AssistantPanel() {
               </p>
             )}
             {error && <Notice tone="danger">{error}</Notice>}
-            <div ref={bottom} />
+            <div ref={setBottom} />
           </div>
 
           <form
@@ -491,6 +371,176 @@ export function AssistantPanel() {
           </form>
         </aside>
       )}
+    </>
+  );
+}
+
+/** The Assistant's chat state, shared by the side panel and the home screen's conversation column. */
+export function useAssistant(open: boolean) {
+  const router = useRouter();
+  const [sessions, setSessions] = useState<SessionItem[]>([]);
+  const [session, setSession] = useState<AgentSessionView | null>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  /** Reply text arriving now (shown until its finished message is saved), and the tool in use. */
+  const [live, setLive] = useState("");
+  const [activity, setActivity] = useState<string | null>(null);
+  // A callback ref (state, not a ref object), so the returned object can be read while rendering.
+  const [bottom, setBottom] = useState<HTMLDivElement | null>(null);
+
+  async function loadSessions() {
+    const res = await fetch("/api/agent/sessions");
+    if (res.ok) setSessions(((await res.json()) as { sessions: SessionItem[] }).sessions);
+  }
+
+  async function openSession(id: string) {
+    setError(null);
+    const res = await fetch(`/api/agent/sessions/${id}`);
+    if (res.ok) setSession(((await res.json()) as { session: AgentSessionView }).session);
+  }
+
+  useEffect(() => {
+    if (!open || sessions.length) return;
+    let cancelled = false;
+    fetch("/api/agent/sessions")
+      .then((r) => (r.ok ? r.json() : { sessions: [] }))
+      .then((d: { sessions: SessionItem[] }) => {
+        if (!cancelled) setSessions(d.sessions);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, sessions.length]);
+
+  useEffect(() => {
+    bottom?.scrollIntoView({ block: "end" });
+  }, [bottom, session, busy, live]);
+
+  async function send(message: string) {
+    const trimmed = message.trim();
+    if (!trimmed || busy) return;
+    setError(null);
+    setBusy(true);
+    let id = session?.id;
+    if (!id) {
+      const res = await fetch("/api/agent/sessions", { method: "POST" });
+      if (!res.ok) {
+        setBusy(false);
+        setError("Couldn't start a chat");
+        return;
+      }
+      id = ((await res.json()) as { session: { id: string } }).session.id;
+    }
+    // Show the message right away while the assistant works.
+    setSession((s) => ({
+      id: id!,
+      title: s?.title ?? "New chat",
+      quotes: s?.quotes ?? [],
+      messages: [...(s?.messages ?? []), { id: "pending", role: "user", content: [{ type: "text", text: trimmed }], createdAt: new Date().toISOString() }],
+    }));
+    setText("");
+    setLive("");
+    setActivity(null);
+    try {
+      await streamTurn(id, trimmed);
+    } catch {
+      setError("The connection dropped. The reply may still finish; reopen this chat in a moment.");
+    }
+    setLive("");
+    setActivity(null);
+    setBusy(false);
+    loadSessions();
+  }
+
+  function addMessage(m: AgentMessageView) {
+    setSession((s) =>
+      s && {
+        ...s,
+        // The saved copy of your own message replaces the one shown while sending.
+        messages: [...s.messages.filter((x) => !(x.id === "pending" && m.role === "user")), m],
+      },
+    );
+  }
+
+  /** Reads the turn's server-sent events and updates the chat as they arrive. */
+  async function streamTurn(id: string, message: string) {
+    const res = await fetch(`/api/agent/sessions/${id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: message, page: window.location.pathname }),
+    });
+    if (!res.ok || !res.body) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setError(data.error ?? "Something went wrong");
+      return;
+    }
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    // Set while a job is being started, so the page behind the chat shows it once it exists.
+    let startingJob = false;
+    let editedStudio = false;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      let cut: number;
+      while ((cut = buffer.indexOf("\n\n")) >= 0) {
+        const frame = buffer.slice(0, cut);
+        buffer = buffer.slice(cut + 2);
+        const event = /^event: (.*)$/m.exec(frame)?.[1];
+        const data = /^data: (.*)$/m.exec(frame)?.[1];
+        if (!event || !data) continue;
+        const payload = JSON.parse(data) as AgentEvent & { session?: AgentSessionView | null; error?: string };
+        if (event === "delta" && payload.type === "delta") {
+          setActivity(null);
+          setLive((t) => t + payload.text);
+        } else if (event === "tool" && payload.type === "tool") {
+          setActivity(ACTIVE_LABELS[payload.name] ?? payload.name);
+          if (payload.name === "run_quote") startingJob = true;
+          if (STUDIO_EDITS.has(payload.name)) editedStudio = true;
+        } else if (event === "message" && payload.type === "message") {
+          addMessage(payload.message);
+          // The tool's result has arrived: the job is in the library now.
+          if (startingJob && payload.message.role === "user") {
+            startingJob = false;
+            router.refresh();
+          }
+          // A finished text block is now in the saved messages, so the live copy goes.
+          if (payload.message.role === "assistant" && (payload.message.content as AnyBlock[]).some((b) => b.type === "text")) setLive("");
+        } else if (event === "done" || event === "error") {
+          if (payload.session) setSession(payload.session);
+          if (editedStudio) window.dispatchEvent(new Event(STUDIO_CHANGED));
+          if (event === "error") setError(payload.error ?? "Something went wrong");
+        }
+      }
+    }
+  }
+
+  const quotes = new Map((session?.quotes ?? []).map((q) => [q.id, q]));
+
+  return { sessions, setSessions, session, setSession, text, setText, busy, error, setError, live, activity, setBottom, send, openSession, quotes };
+}
+
+export type AssistantState = ReturnType<typeof useAssistant>;
+
+/** The conversation itself: messages, the reply arriving now, and what the Assistant is doing. */
+export function AssistantMessages({ a, empty, end }: { a: AssistantState; empty?: React.ReactNode; end: (el: HTMLDivElement | null) => void }) {
+  return (
+    <>
+      {!a.session?.messages.length && empty}
+      {a.session?.messages.map((m) => (
+        <Message key={m.id} role={m.role} blocks={m.content as AnyBlock[]} quotes={a.quotes} busy={a.busy} onApprove={(q) => a.send(`Yes, run quote ${q.id}.`)} />
+      ))}
+      {a.live && <ChatMarkdown text={a.live} />}
+      {a.busy && !a.live && (
+        <p className="flex items-center gap-2 text-caption text-ink-muted">
+          <Spinner className="size-3.5 text-accent-strong" />
+          <span className="animate-pulse">{a.activity ? `${a.activity}…` : "Thinking…"}</span>
+        </p>
+      )}
+      {a.error && <Notice tone="danger">{a.error}</Notice>}
+      <div ref={end} />
     </>
   );
 }

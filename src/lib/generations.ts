@@ -1236,7 +1236,16 @@ export async function listGenerations(f: LibraryFilters = {}): Promise<Generatio
     const inFolder = db()
       .select({ id: folderGenerations.generationId })
       .from(folderGenerations)
-      .where(eq(folderGenerations.folderId, f.folderId));
+      // A project's view also shows what is in its folders.
+      .where(
+        inArray(
+          folderGenerations.folderId,
+          db()
+            .select({ id: schema.folders.id })
+            .from(schema.folders)
+            .where(or(eq(schema.folders.id, f.folderId), eq(schema.folders.parentId, f.folderId))),
+        ),
+      );
     where.push(inArray(generations.id, inFolder));
   }
 

@@ -13,7 +13,7 @@ export function proxy(req: NextRequest) {
 }
 
 export const config = {
-  // /api/uploads and /api/characters are skipped: proxy buffers request bodies up to 10 MB and
-  // would cut larger uploads short. Those routes check the session themselves.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/uploads|api/characters).*)"],
+  // /api/uploads, /api/characters and /api/stt are skipped: proxy buffers request bodies up to
+  // 10 MB and would cut larger uploads short. Those routes check the session themselves.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/uploads|api/characters|api/stt).*)"],
 };
