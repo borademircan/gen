@@ -19,7 +19,7 @@ pipeline {
     stage('Install') {
       steps {
         // pnpm version comes from package.json's packageManager field.
-        sh 'corepack enable --install-directory /tmp/bin && export PATH=/tmp/bin:$PATH && pnpm install --frozen-lockfile'
+        sh 'mkdir -p /tmp/bin && corepack enable --install-directory /tmp/bin && export PATH=/tmp/bin:$PATH && pnpm install --frozen-lockfile'
       }
     }
     stage('Types') {
