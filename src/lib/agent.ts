@@ -93,6 +93,7 @@ Working rules:
 - If a quote tool returns an error, fix the inputs (or explain the problem) rather than repeating the same call.
 - After run_quote succeeds, say what was started; the results appear in the Library as they finish.
 - Be brief. Write prompts for image and video models as concrete visual descriptions.
+- The gallery behind the chat shows the person's work. When they ask to see, show, find or list work, call show_in_gallery with matching filters as well as answering, so the gallery shows the same things.
 - The chat renders Markdown (GitHub style: lists, bold, tables, links, code). Use it where it helps, e.g. a table to compare models; keep it compact. Link generations as [label](/library/<id>).
 
 Other pages you can act on:
@@ -147,6 +148,18 @@ const TOOLS = {
       query: z.string().optional().describe("Words to look for in the prompt"),
       kind: z.enum(["image", "video", "lipsync"]).optional(),
       limit: z.number().int().min(1).max(20).optional(),
+    },
+  },
+  show_in_gallery: {
+    description:
+      "Shows matching work in the gallery behind the chat (the home screen; it opens if the person is on another page), filtered like its filter bar. Call it whenever the person asks to see, show, find or list their work, alongside search_library for your answer. All filters are optional; none shows everything.",
+    shape: {
+      type: z.enum(["image", "video", "lipsync", "voice", "music"]).optional().describe("lipsync = talking clips, voice = speech tracks"),
+      modelId: z.string().optional().describe("Model id from list_models"),
+      status: z.enum(["succeeded", "failed"]).optional(),
+      range: z.enum(["today", "7d", "30d"]).optional().describe("Made today, in the last 7 or 30 days"),
+      query: z.string().max(200).optional().describe("Words to look for in the prompt"),
+      view: z.enum(["all", "private", "uploads"]).optional().describe("private = only work marked private, uploads = your uploaded pictures"),
     },
   },
   get_generation: { description: "Gets one generation: its status, settings, cost and output assets.", shape: { id } },
@@ -893,6 +906,30 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
             assets: g.assets.map((a) => ({ assetId: a.id, type: a.type, contentType: a.contentType, width: a.width, height: a.height })),
           })),
         );
+      }
+      case "show_in_gallery": {
+        const parsed = z
+          .object({
+            type: z.enum(["image", "video", "lipsync", "voice", "music"]).optional(),
+            modelId: z.string().max(100).optional(),
+            status: z.enum(["succeeded", "failed"]).optional(),
+            range: z.enum(["today", "7d", "30d"]).optional(),
+            query: z.string().max(200).optional(),
+            view: z.enum(["all", "private", "uploads"]).optional(),
+          })
+          .safeParse(input);
+        if (!parsed.success) return fail(`Bad filters: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
+        const p = parsed.data;
+        const qs = new URLSearchParams();
+        if (p.view && p.view !== "all") qs.set("view", p.view);
+        if (p.type) qs.set("type", p.type);
+        if (p.modelId) qs.set("model", p.modelId);
+        if (p.status) qs.set("status", p.status);
+        if (p.range) qs.set("range", p.range);
+        if (p.query?.trim()) qs.set("q", p.query.trim());
+        const gallery = qs.size ? `/?${qs}` : "/";
+        // The chat opens `gallery` when it sees this result (assistant.tsx).
+        return json({ shown: true, gallery });
       }
       case "search_loras": {
         await refreshSecrets();

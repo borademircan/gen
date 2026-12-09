@@ -1,5 +1,6 @@
 import "server-only";
 import { asc } from "drizzle-orm";
+import { cache } from "react";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
 import { listApps } from "@/lib/apps";
@@ -81,8 +82,8 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
   return { ...chat, view, filters, items: page.items, more: page.more, uploads, projects, modelNames: names };
 }
 
-/** Everything the chat box needs: models, characters, avatars, apps and recent pictures. */
-export async function loadChatData(): Promise<ChatData> {
+/** Everything the chat box needs: models, characters, avatars, apps and recent pictures. Cached per request, so the layout and the home page share one load. */
+export const loadChatData = cache(async (): Promise<ChatData> => {
   const [recentImages, image, video, talk, tts, chars, avatars, apps, kf] = await Promise.all([
     listRecentImages(16),
     listModels("image"),
@@ -110,7 +111,7 @@ export async function loadChatData(): Promise<ChatData> {
     keyframe: kf ? { pricing: kf.pricing } : null,
     sunoReady: Boolean(secret("SUNO_API_KEY")),
   };
-}
+});
 
 /** The first `pages` pages of matches, and whether there are more after them. */
 async function loadPages(filters: LibraryFilters, pages: number): Promise<{ items: GenerationView[]; more: boolean }> {

@@ -20,6 +20,7 @@ const TOOL_LABELS: Record<string, string> = {
   list_avatars: "Looked up avatars",
   list_apps: "Looked up apps",
   search_library: "Searched the library",
+  show_in_gallery: "Showed it in the gallery",
   get_generation: "Checked a generation",
   search_loras: "Searched LoRAs",
   quote_image: "Priced an image job",
@@ -40,6 +41,7 @@ const ACTIVE_LABELS: Record<string, string> = {
   list_avatars: "Looking up avatars",
   list_apps: "Looking up apps",
   search_library: "Searching the library",
+  show_in_gallery: "Filtering the gallery",
   get_generation: "Checking a generation",
   search_loras: "Searching LoRAs",
   quote_image: "Pricing an image job",
@@ -83,6 +85,17 @@ function parse(text: string): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+/** Where show_in_gallery asked the gallery to go, if this message carries its result. */
+function galleryTarget(m: AgentMessageView): string | null {
+  if (m.role !== "user") return null;
+  for (const b of m.content as AnyBlock[]) {
+    if (b.type !== "tool_result" || b.is_error) continue;
+    const g = parse(resultText(b))?.gallery;
+    if (typeof g === "string" && (g === "/" || g.startsWith("/?"))) return g;
+  }
+  return null;
 }
 
 function QuoteCard({ q, onApprove, busy }: { q: AgentQuoteView; onApprove: (q: AgentQuoteView) => void; busy: boolean }) {
@@ -299,6 +312,7 @@ export function useAssistant(open: boolean) {
     // Set while a job is being started, so the page behind the chat shows it once it exists.
     let startingJob = false;
     let editedStudio = false;
+    let openGallery: string | null = null;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -320,6 +334,11 @@ export function useAssistant(open: boolean) {
           if (STUDIO_EDITS.has(payload.name)) editedStudio = true;
         } else if (event === "message" && payload.type === "message") {
           addMessage(payload.message);
+          // The assistant filtered the gallery: on home the gallery follows now; elsewhere home opens
+          // once the reply is done, so this chat isn't swapped for home's while it's still arriving.
+          const gallery = galleryTarget(payload.message);
+          if (gallery && window.location.pathname === "/") router.push(gallery, { scroll: false });
+          else if (gallery) openGallery = gallery;
           // The tool's result has arrived: the job is in the library now.
           if (startingJob && payload.message.role === "user") {
             startingJob = false;
@@ -330,6 +349,7 @@ export function useAssistant(open: boolean) {
         } else if (event === "done" || event === "error") {
           if (payload.session) setSession(payload.session);
           if (editedStudio) window.dispatchEvent(new Event(STUDIO_CHANGED));
+          if (openGallery) router.push(openGallery);
           if (event === "error") setError(payload.error ?? "Something went wrong");
         }
       }
