@@ -171,6 +171,14 @@
 }
 
 @layer components {
+  /* The collapsed menu's tooltips (drawn on <body> by nav-links.tsx) slide in from the icon. */
+  @keyframes nav-tip {
+    from {
+      opacity: 0;
+      margin-left: -4px;
+    }
+  }
+
   /* Tooltip from data-tip (icon-only buttons). data-tip-pos: top (default) | bottom | end | right. */
   [data-tip] {
     position: relative;

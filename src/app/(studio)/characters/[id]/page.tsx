@@ -43,7 +43,7 @@ export default async function CharacterPage({ params }: PageProps<"/characters/[
         }
         actions={
           <div className="flex flex-wrap items-start gap-2">
-            <IconLink href={`/?character=${c.id}`} icon="image" label="Make an image" variant="primary" />
+            <IconLink href={`/image?character=${c.id}`} icon="image" label="Make an image" variant="primary" />
             <IconLink href={`/video?character=${c.id}`} icon="video" label="Make a video" />
             <DeleteCharacterButton id={c.id} name={c.name} />
           </div>
