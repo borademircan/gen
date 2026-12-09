@@ -11,6 +11,7 @@ import { ConfirmDeleteButton } from "./confirm-delete-button";
 import { STUDIO_CHANGED } from "./studio/studio-events";
 
 const WIDTH_KEY = "assistant-width";
+const LAST_CHAT_KEY = "gen-last-chat";
 const DEFAULT_WIDTH = 416;
 const MIN_WIDTH = 320;
 const MAX_WIDTH = 960;
@@ -412,6 +413,26 @@ export function useAssistant(open: boolean) {
       cancelled = true;
     };
   }, [open, sessions.length]);
+
+  // The chat you were in follows you from page to page (and survives a reload).
+  useEffect(() => {
+    if (!open) return;
+    const saved = window.localStorage.getItem(LAST_CHAT_KEY);
+    if (!saved) return;
+    let cancelled = false;
+    fetch(`/api/agent/sessions/${saved}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { session: AgentSessionView } | null) => {
+        if (!cancelled && d) setSession((s) => s ?? d.session);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+  const sessionId = session?.id;
+  useEffect(() => {
+    if (sessionId) window.localStorage.setItem(LAST_CHAT_KEY, sessionId);
+  }, [sessionId]);
 
   useEffect(() => {
     bottom?.scrollIntoView({ block: "end" });

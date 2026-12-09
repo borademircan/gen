@@ -8,7 +8,8 @@ import { estimateImageMicros, estimateVideoMicros, formatUsd, IMAGE_ASPECT_LABEL
 import { animationSoundRequest, initialAnimationSound } from "../video/animation-sound";
 import { postGeneration } from "../use-generation-streams";
 import { Menu, useMenu, type MenuItem } from "./menu";
-import type { DeckCharacter, DeckData, DeckModel } from "./types";
+import type { AssistantState } from "../assistant-panel";
+import type { ChatData, DeckCharacter, DeckModel } from "./types";
 
 // ---------- Values and fields ----------
 
@@ -58,12 +59,19 @@ const shortModel = (n: string) =>
     .replace(/ Standard$/, "")
     .replace(/ \[pro\]/, " Pro");
 
+function ago(iso: string) {
+  const s = Math.max(0, (now() - new Date(iso).getTime()) / 1000);
+  if (s < 3600) return `${Math.max(1, Math.floor(s / 60))} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  return `${Math.floor(s / 86400)} d`;
+}
+
 const modelOpts = (ms: DeckModel[], note: (m: DeckModel) => string): Opt[] =>
   ms.map((m) => ({ value: m.id, label: m.name, short: shortModel(m.name), note: note(m) + (m.tier === "premium" ? " · premium" : "") }));
 
 // ---------- What each type needs ----------
 
-type Ctx = { data: DeckData };
+type Ctx = { data: ChatData };
 type Result = { ok: true; generation?: GenerationView; note: string; go?: string } | { ok: false; error: string };
 
 export type TypeKey = "image" | "video" | "talk" | "voice" | "music" | "character" | "avatar" | "edit" | "vstudio" | "apps" | "canvas";
@@ -74,8 +82,8 @@ type TypeDef = {
   sd: string;
   desc: string;
   tip: string;
-  fields: (v: Vals, d: DeckData) => Field[];
-  price?: (v: Vals, d: DeckData) => string | null;
+  fields: (v: Vals, d: ChatData) => Field[];
+  price?: (v: Vals, d: ChatData) => string | null;
   action: (v: Vals) => string;
   /** Shown in place of a prompt when the type has none. */
   hint?: string;
@@ -100,7 +108,7 @@ function durations(m: DeckModel | undefined): number[] {
 const charOpts = (cs: DeckCharacter[]): Opt[] => [{ value: "", label: "None" }, ...cs.map((c) => ({ value: c.id, label: c.name, glyph: personGlyph(c.name, c.coverUrl) }))];
 const asOption = (m: DeckModel) => ({ id: m.id, name: m.name, description: null, tier: m.tier, pricing: m.pricing, capabilities: m.capabilities });
 
-function videoState(v: Vals, d: DeckData) {
+function videoState(v: Vals, d: ChatData) {
   const chars = d.characters.filter((c) => d.keyframe || c.seedanceAssets > 0);
   const ch = chars.find((c) => c.id === str(v, "char"));
   const models = ch ? d.models.video.filter((m) => takesCharacter(m, ch)) : d.models.video;
@@ -436,7 +444,7 @@ const GROUPS: { name: string; icon?: IconName; sd: string; types: TypeKey[] }[] 
 const typeOf = (k: TypeKey) => TYPES.find((t) => t.key === k)!;
 
 /** Fills in defaults and drops values the current settings no longer offer (repeated: fields depend on each other). */
-function normalize(def: TypeDef, v0: Vals, d: DeckData): Vals {
+function normalize(def: TypeDef, v0: Vals, d: ChatData): Vals {
   const v = { ...v0 };
   for (let pass = 0; pass < 3; pass++)
     for (const f of def.fields(v, d)) {
@@ -457,17 +465,18 @@ export function ChatBox({
   assistant,
   setAssistant,
   onAsk,
-  askBusy,
+  chat,
   onCreated,
   onNote,
   onSummary,
   saveTo,
 }: {
-  data: DeckData;
+  data: ChatData;
   assistant: boolean;
   setAssistant: (on: boolean) => void;
   onAsk: (text: string) => void;
-  askBusy: boolean;
+  /** The assistant: its chats, for the chat picker, and whether it is answering. */
+  chat: AssistantState;
   onCreated: (g: GenerationView) => void;
   onNote: (text: string, icon: IconName) => void;
   onSummary: (s: ChatSummary) => void;
@@ -873,6 +882,21 @@ export function ChatBox({
       )}
 
       <div className="mt-1 flex items-center gap-0.5">
+        {/* Assistant on: which chat you are in, and the others. */}
+        {assistant && (
+          <button
+            type="button"
+            aria-haspopup="listbox"
+            aria-label={`Chat: ${chat.session?.title ?? "New chat"}`}
+            title={chat.session?.title ?? "New chat"}
+            onClick={(e) => menu.toggle("chats", e.currentTarget)}
+            className="inline-flex h-[30px] max-w-[46%] min-w-0 items-center gap-1.5 rounded-control px-2 text-caption text-ink-muted transition-colors hover:bg-white/[0.07] hover:text-ink"
+          >
+            <Icon name="list" className="size-3.5 shrink-0" />
+            <span className="truncate">{chat.session?.title ?? "New chat"}</span>
+            <Icon name="chevronDown" className="size-3 shrink-0" />
+          </button>
+        )}
         {/* Wide screens: one button per group. Phones: one menu holding every type. */}
         {!assistant && (
           <>
@@ -939,7 +963,7 @@ export function ChatBox({
           aria-label={assistant ? "Send" : def.action(vals)}
           data-tip={sendLabel}
           data-tip-pos="end"
-          disabled={busy || (assistant && askBusy)}
+          disabled={busy || (assistant && chat.busy)}
           onClick={() => void send()}
           className="flex size-[30px] items-center justify-center rounded-full bg-brand-mist text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
         >
@@ -953,6 +977,24 @@ export function ChatBox({
           title={openGroup.name}
           onClose={menu.close}
           items={openGroup.types.map((k) => ({ key: k, label: typeOf(k).name, note: typeOf(k).sd, icon: <Icon name={typeOf(k).icon} className="size-4 text-brand-mist" />, active: k === cmd, onSelect: () => choose(k) }))}
+        />
+      )}
+      {openMenu?.key === "chats" && (
+        <Menu
+          anchor={openMenu.el}
+          title="Chats"
+          onClose={menu.close}
+          items={[
+            { key: "new", label: "New chat", icon: <Icon name="plus" className="size-3.5 text-brand-mist" />, active: !chat.session, onSelect: () => chat.setSession(null) },
+            ...(chat.sessions.length ? [{ heading: "Recent" }] : []),
+            ...chat.sessions.map((s) => ({
+              key: s.id,
+              label: s.title.length > 42 ? `${s.title.slice(0, 41)}…` : s.title,
+              note: ago(s.updatedAt),
+              active: chat.session?.id === s.id,
+              onSelect: () => void chat.openSession(s.id),
+            })),
+          ]}
         />
       )}
       {openMenu?.key === "all" && (

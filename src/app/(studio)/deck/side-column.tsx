@@ -1,0 +1,115 @@
+"use client";
+
+import { useState } from "react";
+import { Icon, type IconName } from "@/components/ui";
+import { AssistantMessages, type AssistantState } from "../assistant-panel";
+import type { ChatSummary } from "./chat-box";
+
+export type Note = { id: number; text: string; icon: IconName };
+
+/** The column beside the chat box: what the chosen type does, recent activity, and the assistant's chat. */
+export function SideColumn({ a, assistant, summary, notes }: { a: AssistantState; assistant: boolean; summary: ChatSummary | null; notes: Note[] }) {
+  const [cardOpen, setCardOpen] = useState(true);
+  const [confirming, setConfirming] = useState(false);
+
+  async function remove() {
+    const s = a.session;
+    if (!s) return;
+    const res = await fetch(`/api/agent/sessions/${s.id}`, { method: "DELETE" });
+    setConfirming(false);
+    if (!res.ok) return a.setError("Couldn't delete the chat");
+    a.setSessions((list) => list.filter((x) => x.id !== s.id));
+    a.setSession(null);
+    window.localStorage.removeItem("gen-last-chat");
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-2 p-2">
+      {!assistant && summary && (
+        <section aria-label="Details" className="rounded-card border border-line bg-surface-2/80 p-2.5 text-caption">
+          <div className="flex items-center gap-1.5">
+            <Icon name={summary.icon} className="size-3.5 text-brand-mist" />
+            <h2 className="flex-1 font-medium text-ink">{summary.name}</h2>
+            <button
+              type="button"
+              aria-label={cardOpen ? "Hide details" : "Show details"}
+              title={cardOpen ? "Hide details" : "Show details"}
+              onClick={() => setCardOpen((o) => !o)}
+              className="flex size-5 items-center justify-center rounded-chip text-ink-muted hover:bg-surface-3 hover:text-ink"
+            >
+              <Icon name={cardOpen ? "minus" : "plus"} className="size-3" />
+            </button>
+          </div>
+          {cardOpen && (
+            <>
+              <p className="mt-1.5 text-micro leading-relaxed text-ink-muted">{summary.desc}</p>
+              {summary.rows.length > 0 && (
+                <dl className="mt-2 space-y-0.5 text-micro">
+                  {summary.rows.map(([k, v]) => (
+                    <div key={k} className="flex justify-between gap-2">
+                      <dt className="text-ink-faint">{k}</dt>
+                      <dd className="truncate text-right text-ink-soft">{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              {summary.price && <p className="mt-2 font-mono text-micro text-ink">{summary.price}</p>}
+              <p className="mt-2 border-t border-line pt-1.5 text-micro text-ink-faint">{summary.tip}</p>
+            </>
+          )}
+        </section>
+      )}
+      {notes.length > 0 && (
+        <ul aria-label="Activity" className="space-y-1 px-0.5">
+          {notes.map((n) => (
+            <li key={n.id} className="flex items-start gap-1.5 text-micro text-ink-muted">
+              <Icon name={n.icon} className="mt-px size-3 shrink-0 text-ink-faint" />
+              <span className="min-w-0">{n.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <section aria-label="Assistant" className="relative flex min-h-0 flex-1 flex-col">
+        <div className="flex items-center gap-1 px-0.5 pb-1 text-micro text-ink-faint">
+          <Icon name="sparkles" className="size-3 shrink-0" />
+          <span className="min-w-0 flex-1 truncate" title={a.session?.title}>
+            {a.session?.title ?? "Assistant"}
+          </span>
+          {a.session && !a.busy && (
+            <>
+              <button type="button" title="New chat" aria-label="New chat" onClick={() => a.setSession(null)} className="flex size-5 items-center justify-center rounded-chip hover:bg-surface-3 hover:text-ink">
+                <Icon name="plus" className="size-3" />
+              </button>
+              {confirming ? (
+                <button type="button" onClick={() => void remove()} onBlur={() => setConfirming(false)} autoFocus className="rounded-chip bg-danger-soft px-1.5 py-0.5 text-danger">
+                  Delete?
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  title="Delete this chat"
+                  aria-label="Delete this chat"
+                  onClick={() => setConfirming(true)}
+                  className="flex size-5 items-center justify-center rounded-chip hover:bg-surface-3 hover:text-danger"
+                >
+                  <Icon name="trash" className="size-3" />
+                </button>
+              )}
+            </>
+          )}
+        </div>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-0.5 pb-4 text-caption [mask-image:linear-gradient(to_bottom,transparent,#000_12px,#000_calc(100%-16px),transparent)] [scrollbar-width:thin]">
+          <AssistantMessages
+            a={a}
+            end={a.setBottom}
+            empty={
+              <p className="pt-2 text-micro leading-relaxed text-ink-faint">
+                Turn on the assistant (<Icon name="sparkles" className="inline size-3" />) in the chat box to plan work, compare prices or start jobs by asking.
+              </p>
+            }
+          />
+        </div>
+      </section>
+    </div>
+  );
+}

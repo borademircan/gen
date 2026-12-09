@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Icon, LogoMark, cn, type IconName } from "@/components/ui";
+import { Icon, cn, type IconName } from "@/components/ui";
+import { RibbonLogo } from "@/app/landing/ribbon-logo";
 import type { ProjectNode } from "@/lib/folders";
 import { CollapseButton } from "../collapse-button";
 
@@ -134,7 +135,7 @@ export function DeckSidebar({
     >
       <div className={cn("flex items-center gap-2", collapsed ? "justify-between md:flex-col md:justify-start" : "justify-between")}>
         <Link href="/" aria-label="Gen home" className="flex items-center gap-2 px-1">
-          <LogoMark className="size-7" />
+          <RibbonLogo className="size-7 shrink-0" />
           <span className="text-title leading-none font-semibold tracking-tight text-ink md:group-data-[collapsed=true]:hidden">Gen</span>
         </Link>
         <span className="hidden md:block">

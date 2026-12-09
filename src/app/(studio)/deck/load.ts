@@ -10,7 +10,7 @@ import { keyframeModel, listGenerations, listModels, type GenerationView, type L
 import { SUNO_MODEL_ID } from "@/lib/music";
 import { secret } from "@/lib/secrets";
 import { listRecentImages, listUploadedImages } from "@/lib/uploads";
-import type { DeckData, DeckFilters, DeckModel, DeckView } from "./types";
+import type { ChatData, DeckData, DeckFilters, DeckModel, DeckView } from "./types";
 
 const PAGE = 90;
 const RANGE_DAYS: Record<string, number> = { today: 0, "7d": 7, "30d": 30 };
@@ -70,11 +70,21 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
   if (view.kind === "private") f.privateTo = user.id;
   if (view.kind === "project") f.folderId = view.folderId ?? view.projectId;
 
-  const [page, uploads, recentImages, projects, image, video, talk, tts, chars, avatars, apps, kf, names] = await Promise.all([
+  const [page, uploads, projects, names, chat] = await Promise.all([
     view.kind === "uploads" ? Promise.resolve({ items: [], more: false }) : loadPages(f, pages),
     view.kind === "uploads" ? listUploadedImages(120) : Promise.resolve([]),
-    listRecentImages(16),
     listProjects(),
+    db().select({ id: schema.models.id, name: schema.models.name, kind: schema.models.kind }).from(schema.models).orderBy(asc(schema.models.sortOrder)),
+    loadChatData(),
+  ]);
+
+  return { ...chat, view, filters, items: page.items, more: page.more, uploads, projects, modelNames: names };
+}
+
+/** Everything the chat box needs: models, characters, avatars, apps and recent pictures. */
+export async function loadChatData(): Promise<ChatData> {
+  const [recentImages, image, video, talk, tts, chars, avatars, apps, kf] = await Promise.all([
+    listRecentImages(16),
     listModels("image"),
     listModels("video"),
     listModels("lipsync"),
@@ -83,17 +93,10 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
     listAvatars(),
     listApps(),
     keyframeModel(),
-    db().select({ id: schema.models.id, name: schema.models.name, kind: schema.models.kind }).from(schema.models).orderBy(asc(schema.models.sortOrder)),
   ]);
 
   return {
-    view,
-    filters,
-    items: page.items,
-    more: page.more,
-    uploads,
     recentImages,
-    projects,
     models: {
       image: image.map(deckModel),
       video: video.map(deckModel),
@@ -101,7 +104,6 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
       // Music (Suno) is made from the Music settings, not picked as a voice.
       tts: tts.filter((m) => m.id !== SUNO_MODEL_ID && (m.capabilities.voices?.length ?? 0) > 0).map(deckModel),
     },
-    modelNames: names,
     characters: chars.map((c) => ({ id: c.id, name: c.name, coverUrl: c.cover?.url ?? null, hasLora: c.hasLora, seedanceAssets: c.seedanceAssets })),
     avatars: avatars.map((a) => ({ id: a.id, name: a.name, portrait: a.portrait, voiceModelId: a.voiceModelId, voice: a.voice })),
     apps: apps.map((a) => ({ slug: a.slug, name: a.name, description: a.description })),

@@ -23,6 +23,9 @@ export type DeckView = { kind: "all" } | { kind: "private" } | { kind: "uploads"
 /** Gallery filters, kept in the address bar. */
 export type DeckFilters = { type: string | null; model: string | null; status: string | null; range: string | null; q: string | null };
 
+/** What the chat box needs, on every page. */
+export type ChatData = Pick<DeckData, "recentImages" | "models" | "characters" | "avatars" | "apps" | "keyframe" | "sunoReady">;
+
 export type DeckData = {
   view: DeckView;
   filters: DeckFilters;
