@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ClampedPrompt } from "./clamped-prompt";
 import { requireUser } from "@/lib/auth";
 import { foldersForGeneration, listFolders } from "@/lib/folders";
 import { getGenerationView, getImageAsset, isEditableAnimation, START_IMAGE_TYPES, TERMINAL_STATUSES } from "@/lib/generations";
@@ -80,7 +81,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
   return (
     <DetailModal stage={stage}>
       <div className="space-y-3">
-        <p className="text-lead leading-relaxed text-ink">{g.prompt}</p>
+        <ClampedPrompt text={g.prompt} />
         <div className="flex flex-wrap items-center gap-2 text-caption">
           <StatusText g={g} />
           {(g.status === "queued" || g.status === "running") && <CancelJobButton id={g.id} refresh />}

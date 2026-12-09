@@ -21,10 +21,10 @@ Self-hosted, with every result in your own library and every cent on your own le
 [**Self-hosting guide**](docs/self-hosting.md)
 
 <a href="docs/media/gen-explainer.mp4">
-  <img src="docs/media/hero.webp" alt="Gen: a prompt becomes images, video and sound; pick a model and see the price; one face in any place and light; chain steps into an app; your library; just ask Claude" width="800">
+  <img src="docs/media/hero.webp" alt="Gen: a prompt becomes images, video and sound; pick a model and see the price; edit an image; frames into video with one character; talking avatars; voice, songs and the studio timeline; motion graphics; a canvas flow saved as an app; ask Claude; your library and spend; the Gen ribbon logo" width="800">
 </a>
 
-<sub>▶ <a href="docs/media/gen-explainer.mp4">Full 60-second explainer, with sound</a>. It was made inside Gen, by its Claude-written Animation model.</sub>
+<sub>▶ <a href="docs/media/gen-explainer.mp4">Full 60-second explainer, with sound</a>. Made inside Gen with its Animation model (Claude writes the page; the voice-over and music are generated too). The closing logo animation was added on top.</sub>
 
 </div>
 
