@@ -5,7 +5,7 @@ import { useCallback, useRef, useState } from "react";
 import { Icon, cn, type IconName } from "@/components/ui";
 import { useAssistant } from "../assistant";
 import { ChatBox, type ChatSummary } from "./chat-box";
-import { SideColumn, type Note } from "./side-column";
+import { SideColumn, SideResizer, useSideWidth, type Note } from "./side-column";
 import type { ChatData } from "./types";
 
 /** Full-screen editors (video studio, canvas, image editor), where a docked chat box would cover the work. */
@@ -21,6 +21,7 @@ export function StudioChat({ data }: { data: ChatData }) {
   const [assistant, setAssistant] = useState(false);
   const a = useAssistant(true);
   const [side, setSide] = useState(false);
+  const sideWidth = useSideWidth(320);
   const [expanded, setExpanded] = useState(false);
   const [summary, setSummary] = useState<ChatSummary | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
@@ -108,7 +109,8 @@ export function StudioChat({ data }: { data: ChatData }) {
         </button>
       )}
       {side && (
-        <aside aria-label="Details and assistant" className="fixed inset-y-0 right-0 z-50 flex w-[min(320px,88vw)] flex-col border-l border-line bg-surface-1/95 shadow-float backdrop-blur-xl">
+        <aside aria-label="Details and assistant" style={{ width: `min(${sideWidth}px, 88vw)` }} className="fixed inset-y-0 right-0 z-50 flex flex-col border-l border-line bg-surface-1/95 shadow-float backdrop-blur-xl">
+          <SideResizer width={sideWidth} />
           <div className="flex justify-end p-1.5">
             <button type="button" aria-label="Close" onClick={() => setSide(false)} className="flex size-8 items-center justify-center rounded-full text-ink-muted hover:bg-white/8">
               <Icon name="x" className="size-4" />

@@ -1,11 +1,73 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Icon, type IconName } from "@/components/ui";
 import { AssistantMessages, type AssistantState } from "../assistant";
 import type { ChatSummary } from "./chat-box";
 
 export type Note = { id: number; text: string; icon: IconName };
+
+// The side column's width, dragged by its left edge and remembered (shared by home and the other pages).
+const WIDTH_KEY = "gen-side-width";
+const MIN_W = 196;
+const MAX_W = 640;
+const widthListeners = new Set<() => void>();
+const subscribeWidth = (l: () => void) => {
+  widthListeners.add(l);
+  return () => void widthListeners.delete(l);
+};
+const readWidth = () => Number(window.localStorage.getItem(WIDTH_KEY)) || 0;
+const clamp = (w: number) => Math.round(Math.max(MIN_W, Math.min(MAX_W, window.innerWidth - 360, w)));
+
+function saveWidth(w: number | null) {
+  if (w === null) window.localStorage.removeItem(WIDTH_KEY);
+  else window.localStorage.setItem(WIDTH_KEY, String(clamp(w)));
+  widthListeners.forEach((l) => l());
+}
+
+/** The column's width: the one you dragged it to, else `fallback`. */
+export function useSideWidth(fallback: number) {
+  const saved = useSyncExternalStore(subscribeWidth, readWidth, () => 0);
+  return saved || fallback;
+}
+
+/** The drag handle on the column's left edge (arrow keys too; double-click goes back to the default). */
+export function SideResizer({ width }: { width: number }) {
+  function start(e: React.PointerEvent<HTMLDivElement>) {
+    e.preventDefault();
+    const x0 = e.clientX;
+    const move = (ev: PointerEvent) => saveWidth(width + (x0 - ev.clientX));
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize the side column"
+      aria-valuenow={width}
+      aria-valuemin={MIN_W}
+      aria-valuemax={MAX_W}
+      tabIndex={0}
+      onPointerDown={start}
+      onDoubleClick={() => saveWidth(null)}
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault();
+        saveWidth(width + (e.key === "ArrowLeft" ? 24 : -24));
+      }}
+      className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize transition-colors hover:bg-brand-mist/30 focus-visible:bg-brand-mist/40 focus-visible:outline-none"
+    />
+  );
+}
 
 /** The column beside the chat box: what the chosen type does, recent activity, and the assistant's chat. */
 export function SideColumn({ a, assistant, summary, notes }: { a: AssistantState; assistant: boolean; summary: ChatSummary | null; notes: Note[] }) {

@@ -10,7 +10,7 @@ import { AssetPreview, PendingState } from "../generation-card";
 import { useGenerationStreams } from "../use-generation-streams";
 import { ChatBox, type ChatSummary } from "./chat-box";
 import { Menu, useMenu, type MenuItem } from "./menu";
-import { SideColumn, type Note } from "./side-column";
+import { SideColumn, SideResizer, useSideWidth, type Note } from "./side-column";
 import type { DeckData } from "./types";
 
 const TYPES: { value: string | null; label: string; icon: IconName; kind: string | null }[] = [
@@ -50,6 +50,7 @@ export function Deck({ data }: { data: DeckData }) {
   const [assistant, setAssistant] = useState(false);
   const a = useAssistant(true);
   const [sideOpen, setSideOpen] = useState(true);
+  const sideWidth = useSideWidth(196);
   const [phoneSide, setPhoneSide] = useState(false);
   const [summary, setSummary] = useState<ChatSummary | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
@@ -295,7 +296,12 @@ export function Deck({ data }: { data: DeckData }) {
         </button>
       </div>
 
-      {sideOpen && <aside className="hidden w-[196px] shrink-0 border-l border-line bg-surface-1/60 lg:block">{side}</aside>}
+      {sideOpen && (
+        <aside style={{ width: sideWidth }} className="relative hidden shrink-0 border-l border-line bg-surface-1/60 lg:block">
+          <SideResizer width={sideWidth} />
+          {side}
+        </aside>
+      )}
       {phoneSide && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <div aria-hidden="true" className="absolute inset-0 bg-black/50" onClick={() => setPhoneSide(false)} />

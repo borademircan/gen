@@ -179,61 +179,10 @@
     }
   }
 
-  /* Tooltip from data-tip (icon-only buttons). data-tip-pos: top (default) | bottom | end | right. */
+  /* Tooltips from data-tip (icon-only buttons) are drawn by TooltipLayer (components/tooltip-layer.tsx),
+     above the whole page. data-tip-pos: top (default) | bottom | end | right. */
   [data-tip] {
     position: relative;
-  }
-  [data-tip]::after {
-    content: attr(data-tip);
-    pointer-events: none;
-    position: absolute;
-    z-index: 60;
-    bottom: calc(100% + 8px);
-    left: 50%;
-    translate: -50% 2px;
-    white-space: nowrap;
-    border-radius: var(--radius-chip);
-    background: #e4e4ea;
-    color: #0b0b0f;
-    padding: 3px 8px;
-    font-size: var(--text-micro);
-    line-height: var(--text-micro--line-height);
-    font-weight: 500;
-    letter-spacing: 0;
-    text-transform: none;
-    box-shadow: 0 6px 18px -6px rgb(0 0 0 / 0.6);
-    opacity: 0;
-    transition:
-      opacity var(--dur-fast) ease-out,
-      translate var(--dur-fast) ease-out;
-  }
-  [data-tip]:hover::after,
-  [data-tip]:focus-visible::after {
-    opacity: 1;
-    translate: -50% 0;
-  }
-  [data-tip][data-tip-pos="bottom"]::after {
-    bottom: auto;
-    top: calc(100% + 8px);
-  }
-  [data-tip][data-tip-pos="end"]::after {
-    left: auto;
-    right: 0;
-    translate: 0 2px;
-  }
-  [data-tip][data-tip-pos="end"]:hover::after,
-  [data-tip][data-tip-pos="end"]:focus-visible::after {
-    translate: 0 0;
-  }
-  [data-tip][data-tip-pos="right"]::after {
-    bottom: auto;
-    top: 50%;
-    left: calc(100% + 8px);
-    translate: 2px -50%;
-  }
-  [data-tip][data-tip-pos="right"]:hover::after,
-  [data-tip][data-tip-pos="right"]:focus-visible::after {
-    translate: 0 -50%;
   }
 
   /* Range inputs (sliders, scrubbers): a thin track filled up to the thumb via --fill. */
@@ -293,9 +242,12 @@ body {
   background: rgb(82 125 170 / 0.45);
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-line-focus);
-  outline-offset: 2px;
+/* In the base layer so a utility (outline-none on the chat box, for one) can turn it off. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-line-focus);
+    outline-offset: 2px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
