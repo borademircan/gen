@@ -9,6 +9,7 @@ a node canvas and a Claude assistant that plans the work and quotes it before an
 Self-hosted, with every result in your own library and every cent on your own ledger.
 
 [![GitHub stars](https://img.shields.io/github/stars/borademircan/gen?style=flat&logo=github&color=f5c542)](https://github.com/borademircan/gen/stargazers)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![Docker Compose](https://img.shields.io/badge/deploy-docker%20compose-2496ed?logo=docker&logoColor=white)](docs/self-hosting.md#deploying-to-a-vps)
@@ -123,3 +124,7 @@ If Gen is useful to you, **a star helps other people find it** ⭐
     <img alt="Star history chart" src="https://api.star-history.com/svg?repos=borademircan/gen&type=Date" width="600" />
   </picture>
 </a>
+
+## License
+
+[MIT](LICENSE). Use it, change it, run it for yourself.
