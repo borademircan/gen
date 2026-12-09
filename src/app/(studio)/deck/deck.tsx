@@ -17,6 +17,7 @@ const TYPES: { value: string | null; label: string; icon: IconName; kind: string
   { value: null, label: "Everything", icon: "grid", kind: null },
   { value: "image", label: "Images", icon: "image", kind: "image" },
   { value: "video", label: "Videos", icon: "video", kind: "video" },
+  { value: "render", label: "Rendered videos", icon: "render", kind: "video" },
   { value: "lipsync", label: "Talking clips", icon: "talk", kind: "lipsync" },
   { value: "voice", label: "Voice", icon: "voice", kind: "tts" },
   { value: "music", label: "Music", icon: "music", kind: "tts" },

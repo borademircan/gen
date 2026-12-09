@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
-import { getGenerationView, listGenerations, listModels } from "@/lib/generations";
+import { getGenerationView, listModels } from "@/lib/generations";
 import { secret } from "@/lib/secrets";
 import { getStudioProject, studioAudio, studioMedia } from "@/lib/studio";
 import type { ModelOption } from "../../create-image";
@@ -14,10 +14,9 @@ export default async function StudioProjectPage({ params }: PageProps<"/studio/[
     ...project.timeline.scenes.flatMap((s) => (s.type === "gen" ? [s.generationId] : [])),
     ...project.timeline.sounds.flatMap((s) => (!s.assetId && s.generationId ? [s.generationId] : [])),
   ];
-  const [media, audio, renders, videoModels, voiceModels, generating] = await Promise.all([
+  const [media, audio, videoModels, voiceModels, generating] = await Promise.all([
     studioMedia(),
     studioAudio(),
-    listGenerations({ studioProjectId: project.id, limit: 20 }),
     listModels("video"),
     listModels("tts"),
     Promise.all(genIds.map((id) => getGenerationView(id))),
@@ -31,7 +30,6 @@ export default async function StudioProjectPage({ params }: PageProps<"/studio/[
     <StudioEditor
       project={project}
       media={media}
-      renders={renders}
       bridgeModels={bridgeModels}
       animateModels={animateModels}
       audio={audio}

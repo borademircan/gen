@@ -1,31 +1,48 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Icon, cn, type IconName } from "@/components/ui";
 import { useAssistant } from "../assistant";
 import { ChatBox, type ChatSummary } from "./chat-box";
 import { SideColumn, SideResizer, useSideWidth, type Note } from "./side-column";
 import type { ChatData } from "./types";
 
-/** Full-screen editors (video studio, canvas, image editor), where a docked chat box would cover the work. */
-const EDITOR = /^\/(studio|canvas|edit)\/[^/]+|^\/library\/[^/]+\/edit/;
+/** Canvas and the image editor, where a docked chat box would cover the work: it waits behind a button there. */
+const EDITOR = /^\/(canvas|edit)\/[^/]+|^\/library\/[^/]+\/edit/;
+/** The video studio: chat box always under the editor, and the side column always beside it with the selection's settings. */
+const DOCKED = /^\/studio\/[^/]+/;
+
+const WIDE = "(min-width: 1024px)";
+const subscribeWide = (l: () => void) => {
+  const m = window.matchMedia(WIDE);
+  m.addEventListener("change", l);
+  return () => m.removeEventListener("change", l);
+};
+/** True on screens wide enough for the side column to sit beside the page. */
+function useWide() {
+  return useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => true);
+}
 
 /**
- * The home screen's chat box on every other page: docked at the bottom (behind a ✨ button in
- * editors), with the details and assistant column sliding in from the right.
+ * The frame around every page: the home screen's chat box on every other page, docked at the
+ * bottom (behind a ✨ button in canvas and image editors), with the details and assistant column
+ * sliding in from the right. In the video studio the column stays beside the editor and holds the
+ * selected scene's settings above the chat. Home has its own chat box and column (deck.tsx).
  */
-export function StudioChat({ data }: { data: ChatData }) {
+export function StudioChat({ data, children }: { data: ChatData; children: ReactNode }) {
   const path = usePathname();
   const router = useRouter();
+  const wide = useWide();
   const [assistant, setAssistant] = useState(false);
   const a = useAssistant(true);
   const [side, setSide] = useState(false);
-  const sideWidth = useSideWidth(320);
   const [expanded, setExpanded] = useState(false);
   const [summary, setSummary] = useState<ChatSummary | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const noteId = useRef(0);
+  const docked = DOCKED.test(path);
+  const sideWidth = useSideWidth(docked ? 300 : 320);
 
   const onNote = useCallback((text: string, icon: IconName) => {
     noteId.current += 1;
@@ -33,12 +50,14 @@ export function StudioChat({ data }: { data: ChatData }) {
     setNotes((n) => [{ id, text, icon }, ...n].slice(0, 6));
   }, []);
 
-  if (path === "/") return null;
+  if (path === "/") return <main className="flex min-w-0 flex-1">{children}</main>;
   const editor = EDITOR.test(path);
   const open = !editor || expanded;
+  // In the studio on a wide screen the column is part of the page, so its button isn't needed.
+  const pinned = docked && wide;
 
   function ask(text: string) {
-    setSide(true);
+    if (!pinned) setSide(true);
     void a.send(text);
   }
 
@@ -61,30 +80,65 @@ export function StudioChat({ data }: { data: ChatData }) {
           saveTo={null}
         />
       </div>
-      <div className="flex flex-col gap-1.5">
-        {editor && (
-          <button type="button" aria-label="Hide the chat box" data-tip="Hide" data-tip-pos="end" onClick={() => setExpanded(false)} className={cn(roundBtn, "text-ink-muted hover:text-ink")}>
-            <Icon name="x" className="size-4" />
+      {!pinned && (
+        <div className="flex flex-col gap-1.5">
+          {editor && (
+            <button type="button" aria-label="Hide the chat box" data-tip="Hide" data-tip-pos="end" onClick={() => setExpanded(false)} className={cn(roundBtn, "text-ink-muted hover:text-ink")}>
+              <Icon name="x" className="size-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label={side ? "Hide details and assistant" : "Details and assistant"}
+            aria-expanded={side}
+            data-tip={side ? "Hide details and assistant" : "Details and assistant"}
+            data-tip-pos="end"
+            onClick={() => setSide((s) => !s)}
+            className={cn(roundBtn, side ? "text-brand-mist" : "text-ink-muted hover:text-ink")}
+          >
+            <Icon name="layers" className="size-4" />
+            {a.busy && <span className="absolute top-1 right-1 size-2 animate-pulse rounded-full bg-brand-mist" />}
           </button>
-        )}
-        <button
-          type="button"
-          aria-label={side ? "Hide details and assistant" : "Details and assistant"}
-          aria-expanded={side}
-          data-tip={side ? "Hide details and assistant" : "Details and assistant"}
-          data-tip-pos="end"
-          onClick={() => setSide((s) => !s)}
-          className={cn(roundBtn, side ? "text-brand-mist" : "text-ink-muted hover:text-ink")}
-        >
-          <Icon name="layers" className="size-4" />
-          {a.busy && <span className="absolute top-1 right-1 size-2 animate-pulse rounded-full bg-brand-mist" />}
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
 
+  const column = <SideColumn a={a} assistant={assistant} summary={summary} notes={notes} slot={docked} />;
+  const overlay = side && !pinned && (
+    <aside aria-label="Details and assistant" style={{ width: `min(${sideWidth}px, 88vw)` }} className="fixed inset-y-0 right-0 z-50 flex flex-col border-l border-line bg-surface-1/95 shadow-float backdrop-blur-xl">
+      <SideResizer width={sideWidth} />
+      <div className="flex justify-end p-1.5">
+        <button type="button" aria-label="Close" onClick={() => setSide(false)} className="flex size-8 items-center justify-center rounded-full text-ink-muted hover:bg-white/8">
+          <Icon name="x" className="size-4" />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1">{column}</div>
+    </aside>
+  );
+
+  if (docked) {
+    // Editor above, chat box under it (never over it), column beside both.
+    return (
+      <>
+        <main className="flex h-dvh min-w-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 overflow-y-auto p-(--space-page) pt-14 md:px-6 md:pt-6">{children}</div>
+          <div className="flex shrink-0 justify-center border-t border-line/60 px-3 pt-2 pb-3">{box}</div>
+        </main>
+        {pinned && (
+          <aside aria-label="Details and assistant" style={{ width: sideWidth }} className="relative h-dvh shrink-0 border-l border-line bg-surface-1/60">
+            <SideResizer width={sideWidth} />
+            {column}
+          </aside>
+        )}
+        {overlay}
+      </>
+    );
+  }
+
   return (
-    <>
+    <main className="flex min-w-0 flex-1 flex-col p-(--space-page) pt-14 pb-3 md:px-8 md:pt-8">
+      <div className="mx-auto w-full max-w-6xl flex-1">{children}</div>
       {open &&
         (editor ? (
           <div className="pointer-events-none fixed inset-x-0 bottom-3 z-40 flex justify-center px-2">
@@ -108,19 +162,7 @@ export function StudioChat({ data }: { data: ChatData }) {
           {a.busy && <span className="absolute top-1.5 right-1.5 size-2 animate-pulse rounded-full bg-brand-mist" />}
         </button>
       )}
-      {side && (
-        <aside aria-label="Details and assistant" style={{ width: `min(${sideWidth}px, 88vw)` }} className="fixed inset-y-0 right-0 z-50 flex flex-col border-l border-line bg-surface-1/95 shadow-float backdrop-blur-xl">
-          <SideResizer width={sideWidth} />
-          <div className="flex justify-end p-1.5">
-            <button type="button" aria-label="Close" onClick={() => setSide(false)} className="flex size-8 items-center justify-center rounded-full text-ink-muted hover:bg-white/8">
-              <Icon name="x" className="size-4" />
-            </button>
-          </div>
-          <div className="min-h-0 flex-1">
-            <SideColumn a={a} assistant={assistant} summary={summary} notes={notes} />
-          </div>
-        </aside>
-      )}
-    </>
+      {overlay}
+    </main>
   );
 }

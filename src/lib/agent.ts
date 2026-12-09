@@ -154,7 +154,7 @@ const TOOLS = {
     description:
       "Shows matching work in the gallery behind the chat (the home screen; it opens if the person is on another page), filtered like its filter bar. Call it whenever the person asks to see, show, find or list their work, alongside search_library for your answer. All filters are optional; none shows everything.",
     shape: {
-      type: z.enum(["image", "video", "lipsync", "voice", "music"]).optional().describe("lipsync = talking clips, voice = speech tracks"),
+      type: z.enum(["image", "video", "render", "lipsync", "voice", "music"]).optional().describe("render = videos rendered in the Studio, lipsync = talking clips, voice = speech tracks"),
       modelId: z.string().optional().describe("Model id from list_models"),
       status: z.enum(["succeeded", "failed"]).optional(),
       range: z.enum(["today", "7d", "30d"]).optional().describe("Made today, in the last 7 or 30 days"),
@@ -910,7 +910,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       case "show_in_gallery": {
         const parsed = z
           .object({
-            type: z.enum(["image", "video", "lipsync", "voice", "music"]).optional(),
+            type: z.enum(["image", "video", "render", "lipsync", "voice", "music"]).optional(),
             modelId: z.string().max(100).optional(),
             status: z.enum(["succeeded", "failed"]).optional(),
             range: z.enum(["today", "7d", "30d"]).optional(),

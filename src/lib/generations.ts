@@ -1178,6 +1178,8 @@ export type LibraryFilters = {
   revisionOf?: string;
   /** Renders of this Studio project. */
   studioProjectId?: string;
+  /** Renders of any Studio project (the gallery's "Rendered videos"). */
+  studioRenders?: boolean;
   /** This person's private library. Without it, private items are left out (unless asked for by id). */
   privateTo?: string;
   /** Voice page: speech only, without the voice pickers' samples or music made by hidden models (Studio's music lane). */
@@ -1226,6 +1228,7 @@ export async function listGenerations(f: LibraryFilters = {}): Promise<Generatio
   if (f.editOf) where.push(sql`${generations.inputs}->>'editOf' = ${f.editOf}`);
   if (f.revisionOf) where.push(sql`${generations.inputs}->>'revisionOf' = ${f.revisionOf}`);
   if (f.studioProjectId) where.push(sql`${generations.inputs}->>'studioProjectId' = ${f.studioProjectId}`);
+  if (f.studioRenders) where.push(sql`${generations.inputs}->>'studioProjectId' is not null`);
   if (f.speechOnly) {
     where.push(sql`coalesce(${generations.inputs}->>'preview', 'false') <> 'true'`);
     where.push(sql`coalesce(${models.capabilities}->>'hidden', 'false') <> 'true'`);

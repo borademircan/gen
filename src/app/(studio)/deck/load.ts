@@ -16,7 +16,7 @@ import type { ChatData, DeckData, DeckFilters, DeckModel, DeckView } from "./typ
 const PAGE = 90;
 const RANGE_DAYS: Record<string, number> = { today: 0, "7d": 7, "30d": 30 };
 /** Gallery types that are library items; the rest (characters, boards…) open their own pages. */
-export const GALLERY_TYPES = ["image", "video", "lipsync", "voice", "music"] as const;
+export const GALLERY_TYPES = ["image", "video", "render", "lipsync", "voice", "music"] as const;
 
 function one(v: string | string[] | undefined) {
   return typeof v === "string" && v ? v : null;
@@ -59,6 +59,7 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
   if (filters.type === "image" || filters.type === "video" || filters.type === "lipsync") f.kind = filters.type;
   if (filters.type === "voice") Object.assign(f, { kind: "tts", speechOnly: true });
   if (filters.type === "music") Object.assign(f, { kind: "tts", modelId: SUNO_MODEL_ID });
+  if (filters.type === "render") Object.assign(f, { kind: "video", studioRenders: true });
   if (filters.model) f.modelId = filters.model;
   if (filters.status) f.status = filters.status as LibraryFilters["status"];
   if (filters.q) f.q = filters.q;

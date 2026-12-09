@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { estimateVideoMicros, formatUsd, MICROS } from "@/lib/pricing";
@@ -35,8 +37,8 @@ import {
 } from "@/lib/studio-timeline";
 import { CLOCK_JS } from "@/lib/animation/clock";
 import type { ModelOption } from "../create-image";
-import { GenerationCard } from "../generation-card";
 import { postGeneration, useGenerationStreams } from "../use-generation-streams";
+import { useDetailsSlot } from "../deck/side-column";
 import { VoicePreview } from "../voice-preview";
 import { useClipCache } from "./clip-cache";
 import { STUDIO_CHANGED } from "./studio-events";
@@ -71,7 +73,6 @@ const OVERLAY_COLOR = tint("var(--color-port-image)");
 export function StudioEditor({
   project,
   media,
-  renders,
   bridgeModels,
   animateModels,
   audio,
@@ -81,7 +82,6 @@ export function StudioEditor({
 }: {
   project: StudioProject;
   media: MediaItem[];
-  renders: GenerationView[];
   bridgeModels: ModelOption[];
   animateModels: ModelOption[];
   audio: SoundItem[];
@@ -104,7 +104,9 @@ export function StudioEditor({
   const [note, setNote] = useState<string | null>(null);
   const [renderBusy, setRenderBusy] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
-  const { items: renderItems, add: addRender } = useGenerationStreams(renders);
+  const [rendering, setRendering] = useState(false);
+  // The selection's settings go in the side column's details when it's on screen; otherwise beside the editor.
+  const detailsSlot = useDetailsSlot();
   // Clips generated between two scenes: each waits in the timeline as a "gen" scene until it's ready.
   const { items: genItems, add: addGen } = useGenerationStreams(generating);
   const genById = useMemo(() => new Map(genItems.map((g) => [g.id, g])), [genItems]);
@@ -524,7 +526,7 @@ export function StudioEditor({
     const res = await postGeneration(`/api/studio/${project.id}/render`);
     setRenderBusy(false);
     if (!res.ok) return setRenderError(res.error);
-    addRender(res.generation);
+    setRendering(true);
   }
 
   async function deleteProject() {
@@ -722,6 +724,8 @@ export function StudioEditor({
   const localUrl = useClipCache([...new Set(clipUrls)]);
   const playable = (m: MediaItem | undefined) => (m && m.type === "video" ? { ...m, url: localUrl(m.url) } : m);
 
+  const inDetails = (node: ReactNode) => (detailsSlot ? createPortal(node, detailsSlot) : node);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -749,16 +753,24 @@ export function StudioEditor({
         <UiButton icon="trash" label="Delete this project" tip="bottom" variant="danger" onClick={deleteProject} />
         <UiButton icon="render" label={renderBusy ? "Starting the render…" : "Render video"} tip="bottom" variant="flare" busy={renderBusy} onClick={render} disabled={renderBusy || !tl.scenes.length} />
       </div>
+      {rendering && (
+        <p role="status" className="flex flex-wrap items-center gap-x-2 rounded-control border border-line bg-surface-2/70 px-3.5 py-2.5 text-body text-ink-soft">
+          Rendering started. It shows in All work under Rendered videos when it&apos;s done.
+          <Link href="/?type=render" className="font-medium text-brand-mist underline-offset-2 hover:underline">
+            Rendered videos
+          </Link>
+        </p>
+      )}
       {renderError && (
         <p role="alert" className="rounded-control border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-body text-danger">
           {renderError}
         </p>
       )}
 
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_16rem]">
+      <div className={`grid items-start gap-4 ${detailsSlot ? "" : "lg:grid-cols-[minmax(0,1fr)_16rem]"}`}>
         <div className="min-w-0 space-y-3">
           {/* Preview */}
-          <div className="relative mx-auto overflow-hidden rounded-card border border-line bg-canvas shadow-card" style={{ aspectRatio: `${W} / ${H}`, width: "100%", maxWidth: `calc(52vh * ${W / H})`, containerType: "size" }}>
+          <div className="relative mx-auto overflow-hidden rounded-card border border-line bg-canvas shadow-card" style={{ aspectRatio: `${W} / ${H}`, width: "100%", maxWidth: `calc(44vh * ${W / H})`, containerType: "size" }}>
             {current < 0 ? (
               <button type="button" onClick={() => setModal({ step: "menu" })} className="bg-dots absolute inset-0 flex flex-col items-center justify-center gap-3 text-ink-muted transition-colors hover:text-ink">
                 <span className="glass-2 flex size-14 items-center justify-center rounded-full">
@@ -1073,8 +1085,9 @@ export function StudioEditor({
           </p>
         </div>
 
-        {/* Sidebar */}
-        <aside className="glass-2 rounded-card p-4 lg:sticky lg:top-6">
+        {/* The selection's settings: in the side column's details, or beside the editor when that isn't on screen. */}
+        {inDetails(
+        <aside className={detailsSlot ? "rounded-card border border-line bg-surface-2/80 p-3" : "glass-2 rounded-card p-4 lg:sticky lg:top-6"}>
           {s && sel ? (
             <div className="space-y-3 text-body">
               <div>
@@ -1313,19 +1326,7 @@ export function StudioEditor({
           ) : (
             <p className="text-body text-ink-muted">Select a scene, transition or sound to edit it. Add screens with the + at the end of the timeline, and voice-overs or music with the note button.</p>
           )}
-        </aside>
-      </div>
-
-      <div className="space-y-3">
-        <h2 className="text-title font-medium text-ink">Renders</h2>
-        {renderItems.length === 0 ? (
-          <p className="rounded-card border border-dashed border-line-strong px-4 py-6 text-center text-body text-ink-muted">None yet. Render to make the video; it&apos;s also saved to the library.</p>
-        ) : (
-          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {renderItems.map((g) => (
-              <GenerationCard key={g.id} g={g} />
-            ))}
-          </ul>
+        </aside>,
         )}
       </div>
 

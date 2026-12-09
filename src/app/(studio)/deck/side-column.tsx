@@ -25,6 +25,25 @@ function saveWidth(w: number | null) {
   widthListeners.forEach((l) => l());
 }
 
+// The details slot: a page (the video studio) shows its own settings here, above the chat, by
+// rendering into this element with a portal. Null while no side column with a slot is on screen.
+let slotEl: HTMLElement | null = null;
+const slotListeners = new Set<() => void>();
+function setSlot(el: HTMLElement | null) {
+  if (slotEl === el) return;
+  slotEl = el;
+  slotListeners.forEach((l) => l());
+}
+const subscribeSlot = (l: () => void) => {
+  slotListeners.add(l);
+  return () => void slotListeners.delete(l);
+};
+
+/** Where to portal a page's details into the side column, or null to show them on the page instead. */
+export function useDetailsSlot() {
+  return useSyncExternalStore(subscribeSlot, () => slotEl, () => null);
+}
+
 /** The column's width: the one you dragged it to, else `fallback`. */
 export function useSideWidth(fallback: number) {
   const saved = useSyncExternalStore(subscribeWidth, readWidth, () => 0);
@@ -70,7 +89,7 @@ export function SideResizer({ width }: { width: number }) {
 }
 
 /** The column beside the chat box: what the chosen type does, recent activity, and the assistant's chat. */
-export function SideColumn({ a, assistant, summary, notes }: { a: AssistantState; assistant: boolean; summary: ChatSummary | null; notes: Note[] }) {
+export function SideColumn({ a, assistant, summary, notes, slot = false }: { a: AssistantState; assistant: boolean; summary: ChatSummary | null; notes: Note[]; slot?: boolean }) {
   const [cardOpen, setCardOpen] = useState(true);
   const [confirming, setConfirming] = useState(false);
 
@@ -87,7 +106,8 @@ export function SideColumn({ a, assistant, summary, notes }: { a: AssistantState
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 p-2">
-      {!assistant && summary && (
+      {slot && <div ref={setSlot} aria-label="Details" className="max-h-[62%] shrink-0 overflow-y-auto [scrollbar-width:thin] empty:hidden" />}
+      {!slot && !assistant && summary && (
         <section aria-label="Details" className="rounded-card border border-line bg-surface-2/80 p-2.5 text-caption">
           <div className="flex items-center gap-1.5">
             <Icon name={summary.icon} className="size-3.5 text-brand-mist" />
