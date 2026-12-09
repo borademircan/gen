@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Icon, IconTile, buttonClass, type IconName } from "@/components/ui";
+import { CopyCommand } from "./copy-command";
 import { RibbonLogo } from "./ribbon-logo";
 
 // The public landing page (no sign-in): what Gen is, the explainer video, the features and how to
@@ -173,9 +174,7 @@ export default function LandingPage() {
             title="One line to install"
             text="Needs Node 22+, pnpm and Docker. One line installs and starts it; the setup wizard at localhost:3200 then creates your account and tests each provider key."
           />
-          <pre className="overflow-x-auto rounded-card border border-line bg-surface-1 p-5 font-mono text-caption leading-6 text-ink-soft">
-            <code>{QUICK_START}</code>
-          </pre>
+          <CopyCommand command={QUICK_START} />
           <p className="mt-3 text-center text-caption text-ink-faint">
             To try it without spending anything, set <code className="font-mono text-ink-muted">ENABLE_MOCK_PROVIDER=1</code> for free mock models.
           </p>
