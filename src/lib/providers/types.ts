@@ -161,7 +161,9 @@ export type SubmitOptions = {
   audio?: StartImage;
 };
 
-export type CheckResult = { state: "pending" } | { state: "done" } | { state: "failed"; error: string };
+/** Where a pending job is at the provider, when it says: waiting in its queue (with a place, if given) or being made. */
+export type ProviderStage = { stage: "queued"; position?: number } | { stage: "running" };
+export type CheckResult = { state: "pending"; progress?: ProviderStage } | { state: "done" } | { state: "failed"; error: string };
 
 export interface ModelProvider {
   name: string;

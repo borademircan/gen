@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { createHash } from "node:crypto";
 import { Worker, type Job } from "bullmq";
-import { and, eq, inArray, lt } from "drizzle-orm";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { Generation, Model } from "@/db/schema";
 import { env } from "@/lib/env";
@@ -297,6 +297,14 @@ async function handlePoll(job: Job<PollJob>) {
   const result = await getProvider(model.provider).check(model, gen.providerJobId!, gen.inputs);
 
   if (result.state === "pending") {
+    // Shown on the job's tile while it waits (queued at the provider, place in line, or being made).
+    const progress = result.progress ?? null;
+    if (progress && JSON.stringify(progress) !== JSON.stringify(gen.inputs.providerProgress ?? null)) {
+      await db()
+        .update(generations)
+        .set({ inputs: sql`${generations.inputs} || ${JSON.stringify({ providerProgress: progress })}::jsonb` })
+        .where(and(eq(generations.id, gen.id), eq(generations.status, "running")));
+    }
     const attempt = job.data.attempt;
     const waited = Date.now() - (gen.startedAt ?? gen.createdAt).getTime();
     if (waited >= (MAX_WAIT_MS[gen.kind] ?? DEFAULT_MAX_WAIT_MS)) await markFailed(gen.id, `Timed out: ${model.name} was still working after ${Math.round(waited / 60_000)} minutes`);

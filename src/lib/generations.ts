@@ -1142,6 +1142,8 @@ export type GenerationView = {
   error: string | null;
   createdAt: string;
   completedAt: string | null;
+  /** While it's being made: how long this model usually takes, start to finish (seconds); null if unknown. */
+  typicalS: number | null;
   parentId: string | null;
   userEmail: string;
   /** The person whose private library holds it; null when it's in the shared Library. */
@@ -1270,6 +1272,9 @@ export async function listGenerations(f: LibraryFilters = {}): Promise<Generatio
     .where(inArray(assets.generationId, rows.map((r) => r.gen.id)))
     .orderBy(assets.storageKey);
 
+  const pendingModels = [...new Set(rows.filter((r) => !(TERMINAL_STATUSES as readonly string[]).includes(r.gen.status)).map((r) => r.gen.modelId))];
+  const typical = pendingModels.length ? await typicalSeconds(pendingModels) : new Map<string, number | null>();
+
   return rows.map(({ gen, modelName, userEmail }) => ({
     id: gen.id,
     kind: gen.kind,
@@ -1283,11 +1288,39 @@ export async function listGenerations(f: LibraryFilters = {}): Promise<Generatio
     error: gen.error,
     createdAt: gen.createdAt.toISOString(),
     completedAt: gen.completedAt?.toISOString() ?? null,
+    typicalS: typical.get(gen.modelId) ?? null,
     parentId: gen.parentId,
     userEmail,
     privateTo: gen.privateTo,
     assets: assetRows.filter((a) => a.generationId === gen.id).map(assetView),
   }));
+}
+
+// How long each model usually takes (median of its last 20 finished jobs), kept for 5 minutes:
+// a job's live view is re-read every second while it runs.
+const TYPICAL_TTL_MS = 5 * 60_000;
+const typicalCache = new Map<string, { s: number | null; at: number }>();
+
+async function typicalSeconds(modelIds: string[]): Promise<Map<string, number | null>> {
+  const out = new Map<string, number | null>();
+  for (const id of modelIds) {
+    const hit = typicalCache.get(id);
+    if (hit && Date.now() - hit.at < TYPICAL_TTL_MS) {
+      out.set(id, hit.s);
+      continue;
+    }
+    const [row] = await db().execute<{ s: number | null }>(sql`
+      select percentile_cont(0.5) within group (order by d) as s from (
+        select extract(epoch from (${generations.completedAt} - ${generations.createdAt})) as d
+        from ${generations}
+        where ${generations.modelId} = ${id} and ${generations.status} = 'succeeded' and ${generations.completedAt} is not null
+        order by ${generations.createdAt} desc limit 20
+      ) recent`);
+    const s = row?.s == null ? null : Math.round(Number(row.s));
+    typicalCache.set(id, { s, at: Date.now() });
+    out.set(id, s);
+  }
+  return out;
 }
 
 export type JobActivity = { id: string; kind: Generation["kind"]; status: Generation["status"]; prompt: string; modelName: string; completedAt: string | null };

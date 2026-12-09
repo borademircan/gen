@@ -3,6 +3,7 @@ import type { AssetView, GenerationView } from "@/lib/generations";
 import { Badge, Spinner as KitSpinner } from "@/components/ui";
 import { formatUsd } from "@/lib/pricing";
 import { CancelJobButton } from "./cancel-job-button";
+import { JobProgress } from "./job-progress";
 
 // Plain component (no hooks), used by both server pages and client screens.
 
@@ -10,19 +11,10 @@ export function Spinner({ className = "h-6 w-6" }: { className?: string }) {
   return <KitSpinner className={`text-accent-strong ${className}`} />;
 }
 
-/** What to show while there's no output yet. */
-export function PendingState({ status, kind }: { status: GenerationView["status"]; kind: GenerationView["kind"] }) {
-  if (status === "failed") return <span>Failed</span>;
-  const what = kind === "lipsync" ? "talking clip" : kind === "tts" ? "voice" : kind === "train" ? "likeness" : kind === "llm" ? "text" : kind;
-  // A talking clip stays queued while its voice track is made first.
-  const label =
-    status === "queued" ? (kind === "lipsync" ? "Making the voice…" : "Queued…") : status === "finalizing" ? "Saving…" : `Generating ${what}…`;
-  return (
-    <span role="status" className="flex flex-col items-center gap-3 text-caption text-ink-muted">
-      <Spinner />
-      {label}
-    </span>
-  );
+/** What to show while there's no output yet: progress while it's being made. */
+export function PendingState({ g }: { g: Pick<GenerationView, "status" | "kind" | "createdAt" | "typicalS" | "inputs"> }) {
+  if (g.status === "failed") return <span>Failed</span>;
+  return <JobProgress g={g} />;
 }
 
 /**
@@ -105,7 +97,7 @@ export function GenerationCard({ g, overlay }: { g: GenerationView; overlay?: Re
           </div>
         ) : (
           <div className={`flex items-center justify-center bg-surface-1 bg-dots ${g.kind === "video" ? "aspect-video" : "aspect-square"}`}>
-            <PendingState status={g.status} kind={g.kind} />
+            <PendingState g={g} />
           </div>
         )}
       </Link>

@@ -331,7 +331,7 @@ function Tile({ g }: { g: GenerationView }) {
       <Link href={`/library/${g.id}`} title={g.prompt || g.modelName} className="block">
         {!first ? (
           <div className={cn("flex items-center justify-center bg-surface-1 bg-dots", g.kind === "video" || g.kind === "lipsync" ? "aspect-video" : "aspect-square")}>
-            <PendingState status={g.status} kind={g.kind} />
+            <PendingState g={g} />
           </div>
         ) : audio ? (
           <div className="flex items-start gap-2 p-3">

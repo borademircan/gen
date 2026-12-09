@@ -14,6 +14,10 @@ export function useGenerationStreams(initial: GenerationView[]) {
   const router = useRouter();
   const [live, setLive] = useState<Record<string, GenerationView>>({});
   const streams = useRef(new Map<string, EventSource>());
+  // Jobs seen finished: their stream isn't reopened.
+  const finished = useRef(new Set<string>());
+  // Set after render (below): reopens a stream later, while the page is still open.
+  const reopen = useRef<((id: string) => void) | null>(null);
 
   const watch = useCallback(
     (id: string) => {
@@ -24,15 +28,20 @@ export function useGenerationStreams(initial: GenerationView[]) {
         const view = JSON.parse((ev as MessageEvent).data) as GenerationView;
         setLive((prev) => ({ ...prev, [view.id]: view }));
         if (TERMINAL.has(view.status)) {
+          finished.current.add(id);
           es.close();
           streams.current.delete(id);
           router.refresh();
         }
       });
-      es.addEventListener("error", () => {
-        // The server closes the stream when the job finishes; stop the browser from reconnecting.
+      es.addEventListener("error", (ev) => {
+        // The server closes the stream when the job finishes, and after 15 minutes. Done: stop the
+        // browser from reconnecting. Still going (a slow provider): open a fresh one shortly. The
+        // server's own "error" event (the job is gone) carries data and isn't retried.
         es.close();
         streams.current.delete(id);
+        const gone = ev instanceof MessageEvent && Boolean(ev.data);
+        if (!gone && !finished.current.has(id)) window.setTimeout(() => reopen.current?.(id), 3000);
       });
     },
     [router],
@@ -44,8 +53,15 @@ export function useGenerationStreams(initial: GenerationView[]) {
   }, [initial, watch]);
 
   useEffect(() => {
+    reopen.current = watch;
+  }, [watch]);
+
+  useEffect(() => {
     const open = streams.current;
-    return () => open.forEach((es) => es.close());
+    return () => {
+      reopen.current = null;
+      open.forEach((es) => es.close());
+    };
   }, []);
 
   const items = useMemo(() => {

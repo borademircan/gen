@@ -271,7 +271,9 @@ export const falProvider: ModelProvider = {
   async check(model, jobId, inputs) {
     const s = await withFalErrors(() => fal().queue.status(falEndpoint(model, inputs), { requestId: jobId, logs: false }));
     // COMPLETED covers both success and failure; result() throws on failure.
-    return s.status === "COMPLETED" ? { state: "done" } : { state: "pending" };
+    if (s.status === "COMPLETED") return { state: "done" };
+    if (s.status === "IN_QUEUE") return { state: "pending", progress: { stage: "queued", position: typeof s.queue_position === "number" ? s.queue_position : undefined } };
+    return { state: "pending", progress: { stage: "running" } };
   },
 
   async result(model, jobId, inputs): Promise<ProviderResult> {
