@@ -3,8 +3,9 @@
 import { useEffect, useId, useRef } from "react";
 
 // The Gen ribbon mark: one band of even width bent round the three corners of the play triangle,
-// trimmed by a rounded hexagon. When `animate` is on, the band appears mid-way along the top,
-// runs forward round both corners and tucks its end under its own start, ending on the exact mark.
+// trimmed by a rounded hexagon. When `animate` is on, the band starts at the top-left corner already
+// cut to its final shape, runs forward round both corners and tucks its end under its own start,
+// ending on the exact mark.
 
 const BAND = [
   "M5.274 4.883 L9.2 7.15 L17.6 12 L21.526 9.733 L21.526 6.5 L12 1Z",
@@ -91,13 +92,13 @@ const clamp = (x: number) => Math.max(0, Math.min(1, x));
 const seg = (t: number, a: number, b: number) => clamp((t - a) / (b - a));
 const sine = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * x);
 const ease = (x: number) => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2.4) / 2);
-const START = LEN0 * 0.5;
+const START = 0; // the head starts where the band enters the hexagon
 const RUN = 3.4;
 
 /** The paths at `t` seconds into the animation (the finished mark from about 3.5 s). */
 function frame(t: number) {
   const head = START + (END - START) * ease(seg(t, 0, RUN));
-  const tail = START + (-TAIL - START) * sine(seg(t, 0, 1.3));
+  const tail = -TAIL; // the start is fixed in its final place from the first frame
   return {
     opacity: sine(seg(t, 0, 0.35)),
     top: path(tail, Math.min(head, UNDER)),
