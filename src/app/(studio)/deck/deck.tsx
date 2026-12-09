@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import { Icon, cn, type IconName } from "@/components/ui";
 import type { GenerationView } from "@/lib/generations";
-import { useAssistant } from "../assistant-panel";
+import { useAssistant } from "../assistant";
 import { AssetPreview, PendingState } from "../generation-card";
 import { useGenerationStreams } from "../use-generation-streams";
 import { ChatBox, type ChatSummary } from "./chat-box";

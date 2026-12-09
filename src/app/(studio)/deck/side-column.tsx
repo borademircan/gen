@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Icon, type IconName } from "@/components/ui";
-import { AssistantMessages, type AssistantState } from "../assistant-panel";
+import { AssistantMessages, type AssistantState } from "../assistant";
 import type { ChatSummary } from "./chat-box";
 
 export type Note = { id: number; text: string; icon: IconName };

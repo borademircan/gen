@@ -1,22 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { AgentEvent, AgentMessageView, AgentQuoteView, AgentSessionView } from "@/lib/agent";
 import { formatUsd } from "@/lib/pricing";
-import { Badge, Button, Icon, IconButton, IconTile, Notice, Select, Spinner, cn } from "@/components/ui";
+import { Badge, Button, Icon, Notice, Spinner, cn } from "@/components/ui";
 import { ChatMarkdown } from "./chat-markdown";
-import { ConfirmDeleteButton } from "./confirm-delete-button";
 import { STUDIO_CHANGED } from "./studio/studio-events";
 
-const WIDTH_KEY = "assistant-width";
 const LAST_CHAT_KEY = "gen-last-chat";
-const DEFAULT_WIDTH = 416;
-const MIN_WIDTH = 320;
-const MAX_WIDTH = 960;
-// Never so wide that the page beside it gets squeezed out.
-const clampWidth = (w: number) => Math.round(Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, typeof window === "undefined" ? w : window.innerWidth - 640, w)));
 
 type SessionItem = { id: string; title: string; updatedAt: string };
 type AnyBlock = { type: string; text?: string; name?: string; input?: unknown; content?: unknown; is_error?: boolean; tool_use_id?: string };
@@ -181,202 +174,7 @@ function Message({ blocks, role, quotes, onApprove, busy }: {
   return <>{out}</>;
 }
 
-export function AssistantPanel() {
-  const [open, setOpen] = useState(false);
-  // Width of the panel on wide screens: drag its left edge (or use the arrow keys on it); remembered.
-  const [width, setWidth] = useState(DEFAULT_WIDTH);
-  useEffect(() => {
-    const saved = Number(window.localStorage.getItem(WIDTH_KEY));
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- read once after mount, so the server render matches
-    if (saved) setWidth(clampWidth(saved));
-  }, []);
-  function resizeTo(w: number) {
-    const v = clampWidth(w);
-    setWidth(v);
-    window.localStorage.setItem(WIDTH_KEY, String(v));
-  }
-  function startResize(e: React.PointerEvent<HTMLDivElement>) {
-    e.preventDefault();
-    const x0 = e.clientX;
-    const w0 = width;
-    const mv = (ev: PointerEvent) => resizeTo(w0 + (x0 - ev.clientX));
-    const up = () => {
-      window.removeEventListener("pointermove", mv);
-      window.removeEventListener("pointerup", up);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    window.addEventListener("pointermove", mv);
-    window.addEventListener("pointerup", up);
-  }
-  const {
-    sessions,
-    setSessions,
-    session,
-    setSession,
-    text,
-    setText,
-    busy,
-    error,
-    setError,
-    live,
-    activity,
-    setBottom,
-    send,
-    openSession,
-    quotes,
-  } = useAssistant(open);
-  // Home has the assistant built into its chat box and side column.
-  const home = usePathname() === "/";
-  if (home) return null;
-
-  return (
-    <>
-      {!open && (
-        <IconButton
-          icon="sparkles"
-          label="Assistant"
-          tip="end"
-          variant="flare"
-          size="lg"
-          onClick={() => setOpen(true)}
-          className="fixed right-5 bottom-5 z-40"
-          aria-expanded={false}
-        />
-      )}
-
-      {open && (
-        <aside
-          className="fixed top-0 right-0 bottom-0 z-30 flex w-full max-w-md flex-col border-l border-line-strong bg-surface-1/95 shadow-float backdrop-blur-xl md:sticky md:z-auto md:h-screen md:w-[var(--chat-w)] md:max-w-none md:shrink-0 md:bg-surface-1/70 md:shadow-none"
-          style={{ "--chat-w": `${width}px` } as React.CSSProperties}
-          aria-label="Assistant"
-        >
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize the Assistant (drag, or use the arrow keys; double-click resets)"
-            aria-valuenow={width}
-            aria-valuemin={MIN_WIDTH}
-            aria-valuemax={MAX_WIDTH}
-            tabIndex={0}
-            title="Drag to resize · double-click to reset"
-            onPointerDown={startResize}
-            onDoubleClick={() => resizeTo(DEFAULT_WIDTH)}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-                e.preventDefault();
-                resizeTo(width + (e.key === "ArrowLeft" ? 32 : -32));
-              }
-            }}
-            className="absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize transition-colors hover:bg-accent/40 focus-visible:bg-accent/60 focus-visible:outline-none md:block"
-          />
-          <header className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-3">
-            <IconTile icon="generate" size="sm" />
-            <Select
-              value={session?.id ?? ""}
-              onChange={(e) => (e.target.value ? openSession(e.target.value) : setSession(null))}
-              className="min-w-0 flex-1 [&>select]:h-9 [&>select]:truncate [&>select]:rounded-full [&>select]:pl-3.5"
-              aria-label="Chat"
-            >
-              <option value="">New chat</option>
-              {sessions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.title}
-                </option>
-              ))}
-            </Select>
-            <IconButton
-              icon="plus"
-              label="New chat"
-              tip="bottom"
-              variant="ghost"
-              onClick={() => {
-                setSession(null);
-                setError(null);
-              }}
-            />
-            {session && !busy && (
-              <ConfirmDeleteButton
-                key={session.id}
-                url={`/api/agent/sessions/${session.id}`}
-                name={session.title}
-                question="Delete chat?"
-                onDone={() => {
-                  setSessions((list) => list.filter((x) => x.id !== session.id));
-                  setSession(null);
-                  setError(null);
-                }}
-              />
-            )}
-            <IconButton icon="x" label="Close assistant" tip="end" variant="ghost" onClick={() => setOpen(false)} aria-expanded={true} />
-          </header>
-
-          <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">
-            {!session?.messages.length && (
-              <div className="flex flex-col items-center gap-3 px-4 py-10 text-center text-body text-ink-muted">
-                <span className="flex size-12 items-center justify-center rounded-full bg-accent-soft text-accent-strong">
-                  <Icon name="sparkles" className="size-5" />
-                </span>
-                <p className="text-ink-soft">Ask for an image, a video or a talking clip, or ask about past work.</p>
-                <p className="max-w-xs text-caption text-ink-faint">
-                  Anything that costs money is priced first and only runs when you approve it.
-                </p>
-              </div>
-            )}
-            {session?.messages.map((m) => (
-              <Message
-                key={m.id}
-                role={m.role}
-                blocks={m.content as AnyBlock[]}
-                quotes={quotes}
-                busy={busy}
-                onApprove={(q) => send(`Yes, run quote ${q.id}.`)}
-              />
-            ))}
-            {live && <ChatMarkdown text={live} />}
-            {busy && !live && (
-              <p className="flex items-center gap-2 text-caption text-ink-muted">
-                <Spinner className="size-3.5 text-accent-strong" />
-                <span className="animate-pulse">{activity ? `${activity}…` : "Thinking…"}</span>
-              </p>
-            )}
-            {error && <Notice tone="danger">{error}</Notice>}
-            <div ref={setBottom} />
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              send(text);
-            }}
-            className="glass-3 m-3 mt-0 flex items-end gap-2 rounded-panel py-2 pr-2 pl-4"
-          >
-            <textarea
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  send(text);
-                }
-              }}
-              rows={2}
-              maxLength={4000}
-              placeholder="Message the assistant"
-              className="max-h-40 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-body leading-relaxed text-ink outline-none placeholder:text-ink-faint"
-            />
-            <IconButton type="submit" icon="right" label="Send" tip="end" variant="flare" disabled={busy || !text.trim()} busy={busy} />
-
-          </form>
-        </aside>
-      )}
-    </>
-  );
-}
-
-/** The Assistant's chat state, shared by the side panel and the home screen's conversation column. */
+/** The Assistant's chat state, shared by the chat box and the side column on every page. */
 export function useAssistant(open: boolean) {
   const router = useRouter();
   const [sessions, setSessions] = useState<SessionItem[]>([]);

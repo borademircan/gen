@@ -3,7 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import { Icon, cn, type IconName } from "@/components/ui";
-import { useAssistant } from "../assistant-panel";
+import { useAssistant } from "../assistant";
 import { ChatBox, type ChatSummary } from "./chat-box";
 import { SideColumn, type Note } from "./side-column";
 import type { ChatData } from "./types";

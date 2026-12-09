@@ -8,7 +8,7 @@ import { estimateImageMicros, estimateVideoMicros, formatUsd, IMAGE_ASPECT_LABEL
 import { animationSoundRequest, initialAnimationSound } from "../video/animation-sound";
 import { postGeneration } from "../use-generation-streams";
 import { Menu, useMenu, type MenuItem } from "./menu";
-import type { AssistantState } from "../assistant-panel";
+import type { AssistantState } from "../assistant";
 import type { ChatData, DeckCharacter, DeckModel } from "./types";
 
 // ---------- Values and fields ----------
