@@ -16,16 +16,16 @@ Self-hosted, with every result in your own library and every cent on your own le
 [![Self-hosted](https://img.shields.io/badge/self--hosted-yes-34c759)](docs/self-hosting.md)
 
 [**Website**](https://gen.brainai.me/landing) ·
-[**Watch the video**](docs/media/gen-explainer.mp4) ·
+[**Watch the video**](https://gen.brainai.me/landing#video) ·
 [**Features**](#what-you-can-do) ·
 [**Quick start**](#quick-start) ·
 [**Self-hosting guide**](docs/self-hosting.md)
 
-<a href="docs/media/gen-explainer.mp4">
+<a href="https://gen.brainai.me/landing#video">
   <img src="docs/media/hero.webp" alt="Gen: a prompt becomes images, video and sound; pick a model and see the price; edit an image; frames into video with one character; talking avatars; voice, songs and the studio timeline; motion graphics; a canvas flow saved as an app; ask Claude; your library and spend; the Gen ribbon logo" width="800">
 </a>
 
-<sub>▶ <a href="docs/media/gen-explainer.mp4">Full 60-second explainer, with sound</a>. Made inside Gen with its Animation model (Claude writes the page; the voice-over and music are generated too). The closing logo animation was added on top.</sub>
+<sub>▶ <a href="https://gen.brainai.me/landing#video">Full 60-second explainer, with sound</a>. Made inside Gen with its Animation model (Claude writes the page; the voice-over and music are generated too). The closing logo animation was added on top.</sub>
 
 </div>
 
@@ -63,7 +63,19 @@ web app you run yourself:
 
 ## Quick start
 
-Needs Node 22+, pnpm and Docker.
+Needs Node 22+, pnpm and Docker (running). One line:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/borademircan/gen/main/scripts/install.sh | sh
+```
+
+It downloads Gen into `./gen`, installs it, makes `.env` with its secrets, starts Postgres and Redis in
+Docker, sets up the database, and starts the app and the worker. Open http://localhost:3200 for the
+setup wizard; Ctrl+C stops it. Run it again any time to update. To start Gen later: `cd gen && pnpm dev`
+and `pnpm worker` in a second terminal.
+
+<details>
+<summary>The same steps by hand</summary>
 
 ```bash
 git clone https://github.com/borademircan/gen.git && cd gen
@@ -74,6 +86,8 @@ pnpm db:migrate && pnpm db:seed
 pnpm dev                              # http://localhost:3200 opens the setup wizard
 pnpm worker                           # in a second terminal
 ```
+
+</details>
 
 The **setup wizard** creates your account, checks Claude, and tests and saves each provider key and your
 email settings. Every step after the account can be skipped. To try it without spending anything, set

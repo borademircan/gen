@@ -4,7 +4,15 @@ Everything needed to run, configure, deploy and back up Gen. Back to the [README
 
 ## Local development
 
-Needs Node 22+, pnpm and Docker.
+Needs Node 22+, pnpm and Docker (running). The one-line install does every step below and then starts the app and worker:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/borademircan/gen/main/scripts/install.sh | sh
+```
+
+Options: `GEN_DIR=path` installs somewhere other than `./gen` (run inside an existing checkout, it uses that), and `GEN_START=0` sets everything up without starting. It's safe to run again: it updates the code and never changes a value already in `.env`.
+
+By hand, from a clone:
 
 ```bash
 pnpm install
@@ -51,6 +59,7 @@ Jobs still running show at their estimated cost. Finished jobs are recorded in `
 3. `docker compose --profile caddy up -d --build` on a server with nothing else on ports 80/443 (Caddy gets the HTTPS certificate). The `migrate` service applies migrations and seeds before `app` and `worker` start.
    - **Behind an existing reverse proxy** (e.g. nginx already running on the host): `docker compose up -d --build` without the profile. The app listens on `127.0.0.1:${APP_PORT:-3300}`; point the proxy there with `proxy_buffering off` so live updates and assistant replies stream.
    - Open the address. The wizard asks for a one-time setup code so nobody else can claim a fresh server: `docker compose logs app | grep "Setup code"`. It's valid for an hour, and five wrong tries retire it.
+   - Dictation (the chat mic) runs on the server in the `stt` service (NVIDIA Parakeet TDT 0.6B v3, CPU only; the first build downloads a ~490 MB model). The app finds it through `STT_URL`, which compose sets. Without it, `/api/stt` answers 503.
 4. To update: `git pull && docker compose up -d --build` (add `--profile caddy` if you use it).
 
 ## Backups

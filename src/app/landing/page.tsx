@@ -43,12 +43,7 @@ const WHY: { icon: IconName; title: string; text: string }[] = [
   { icon: "model", title: "Many models, one place", text: "FLUX, Nano Banana, Seedream, Seedance, Veo, Kling, Wan, ElevenLabs, Suno, HeyGen and more." },
 ];
 
-const QUICK_START = `git clone ${REPO}.git && cd gen
-pnpm install && pnpm setup:env
-docker compose up -d postgres redis
-pnpm db:migrate && pnpm db:seed
-pnpm dev        # http://localhost:3200 opens the setup wizard
-pnpm worker     # in a second terminal`;
+const QUICK_START = "curl -fsSL https://raw.githubusercontent.com/borademircan/gen/main/scripts/install.sh | sh";
 
 function GitHubMark({ className }: { className?: string }) {
   return (
@@ -70,12 +65,13 @@ function SectionTitle({ eyebrow, title, text }: { eyebrow: string; title: string
 
 export default function LandingPage() {
   return (
-    <div className="relative min-h-screen overflow-x-hidden bg-canvas text-ink">
+    <div className="relative min-h-screen overflow-x-clip bg-canvas text-ink">
       {/* Soft brand light behind the hero. */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[900px] bg-[radial-gradient(60%_55%_at_50%_0%,rgb(82_125_170/0.32),transparent_70%)]" />
       <div aria-hidden="true" className="pointer-events-none absolute top-[420px] right-[-10%] h-[500px] w-[600px] bg-[radial-gradient(closest-side,rgb(245_215_110/0.08),transparent)]" />
 
-      <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between px-5 py-5 sm:px-8">
+      <header className="sticky top-0 z-30 border-b border-line bg-canvas/70 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3.5 sm:px-8">
         <a href="#top" className="inline-flex items-center gap-2.5">
           <RibbonLogo className="size-8" />
           <span className="text-title font-semibold tracking-tight">Gen</span>
@@ -97,6 +93,7 @@ export default function LandingPage() {
             GitHub
           </a>
         </nav>
+        </div>
       </header>
 
       <main id="top" className="relative z-10">
@@ -124,7 +121,7 @@ export default function LandingPage() {
         </section>
 
         {/* Video */}
-        <section id="video" className="mx-auto max-w-5xl scroll-mt-8 px-5 pb-24 sm:px-8">
+        <section id="video" className="mx-auto max-w-5xl scroll-mt-20 px-5 pb-24 sm:px-8">
           <div className="rounded-[20px] bg-linear-to-br from-brand-blue/50 via-brand-mist/25 to-brand-yellow/40 p-px shadow-[0_40px_120px_-40px_rgb(82_125_170/0.6)]">
             <video className="aspect-video w-full rounded-[19px] bg-surface-1" src={VIDEO} poster="/landing/poster.jpg" controls playsInline preload="metadata">
               <a href={VIDEO}>Download the video</a>
@@ -134,7 +131,7 @@ export default function LandingPage() {
         </section>
 
         {/* Features */}
-        <section id="features" className="mx-auto max-w-6xl scroll-mt-8 px-5 pb-24 sm:px-8">
+        <section id="features" className="mx-auto max-w-6xl scroll-mt-20 px-5 pb-24 sm:px-8">
           <SectionTitle eyebrow="What you can do" title="Everything in one studio" text="Make it, edit it, put it together, and keep it, without leaving the app." />
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {FEATURES.map((f) => (
@@ -170,11 +167,11 @@ export default function LandingPage() {
         </section>
 
         {/* Quick start */}
-        <section id="start" className="mx-auto max-w-3xl scroll-mt-8 px-5 pb-24 sm:px-8">
+        <section id="start" className="mx-auto max-w-3xl scroll-mt-20 px-5 pb-24 sm:px-8">
           <SectionTitle
             eyebrow="Get started"
-            title="Running in a few minutes"
-            text="Needs Node 22+, pnpm and Docker. The setup wizard creates your account and tests each provider key."
+            title="One line to install"
+            text="Needs Node 22+, pnpm and Docker. One line installs and starts it; the setup wizard at localhost:3200 then creates your account and tests each provider key."
           />
           <pre className="overflow-x-auto rounded-card border border-line bg-surface-1 p-5 font-mono text-caption leading-6 text-ink-soft">
             <code>{QUICK_START}</code>
