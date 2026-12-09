@@ -15,6 +15,7 @@ Self-hosted, with every result in your own library and every cent on your own le
 [![Docker Compose](https://img.shields.io/badge/deploy-docker%20compose-2496ed?logo=docker&logoColor=white)](docs/self-hosting.md#deploying-to-a-vps)
 [![Self-hosted](https://img.shields.io/badge/self--hosted-yes-34c759)](docs/self-hosting.md)
 
+[**Website**](https://gen.brainai.me/landing) ·
 [**Watch the video**](docs/media/gen-explainer.mp4) ·
 [**Features**](#what-you-can-do) ·
 [**Quick start**](#quick-start) ·
