@@ -4,6 +4,7 @@ import { encryptionConfigured, recentSecretEvents, secretStatus, type SecretStat
 import { recentSignIn } from "@/lib/session";
 import { appSettings, type AppSettings } from "@/lib/setup";
 import { removeKeyAction, saveKeyAction, sendKeysSignInLinkAction } from "./actions";
+import { AlertsSetting } from "./alerts-setting";
 
 function one(v: string | string[] | undefined) {
   return typeof v === "string" ? v : undefined;
@@ -138,6 +139,8 @@ export default async function KeysPage({ searchParams }: PageProps<"/keys">) {
         )}
 
         <Checklist statuses={statuses} checks={settings.checks} />
+
+        <AlertsSetting />
 
         <ul className="space-y-3">
           {statuses.map((s) => (

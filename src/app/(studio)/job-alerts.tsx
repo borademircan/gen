@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Button } from "@/components/ui";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { JobActivity } from "@/lib/generations";
 
@@ -19,8 +20,35 @@ const TOAST_MS = 10_000;
 
 type Toast = { id: string; text: string; detail: string; href: string | null; failed: boolean };
 
-const noSubscribe = () => () => {};
-const readPermission = (): NotificationPermission | "unsupported" => (typeof Notification === "undefined" ? "unsupported" : Notification.permission);
+const ASKED_KEY = "gen-alerts-asked";
+type Permission = NotificationPermission | "unsupported";
+
+// Desktop-alert permission and whether we've asked once, shared by the load prompt and Settings.
+const listeners = new Set<() => void>();
+const changed = () => listeners.forEach((l) => l());
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => void listeners.delete(l);
+};
+const readPermission = (): Permission => (typeof Notification === "undefined" ? "unsupported" : Notification.permission);
+const readAsked = () => window.localStorage.getItem(ASKED_KEY) === "1";
+
+/** The browser's answer for desktop alerts ("unsupported" on the server and in browsers without them). */
+export function useAlertPermission(): Permission {
+  return useSyncExternalStore(subscribe, readPermission, () => "unsupported" as const);
+}
+
+/** Asks the browser for desktop alerts (needs a click), and updates everything showing the state. */
+export async function requestAlerts() {
+  if (typeof Notification === "undefined") return;
+  await Notification.requestPermission();
+  changed();
+}
+
+function setAsked() {
+  window.localStorage.setItem(ASKED_KEY, "1");
+  changed();
+}
 
 function hrefFor(j: JobActivity): string | null {
   if (j.kind === "image" || j.kind === "video" || j.kind === "lipsync") return `/library/${j.id}`;
@@ -30,15 +58,15 @@ function hrefFor(j: JobActivity): string | null {
 
 /**
  * Tells you when a job you started finishes: a note in the corner of the page, and a desktop
- * notification when the tab is in the background (once you've allowed them with the bell).
+ * notification when the tab is in the background (once allowed: asked once on load, or in Settings).
  * Polls your own jobs: every 10 s while one is running, every 30 s otherwise.
  */
 export function JobAlerts() {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  // The browser's answer, read after hydration ("unsupported" on the server); replaced once you answer the bell.
-  const stored = useSyncExternalStore(noSubscribe, readPermission, () => "unsupported" as const);
-  const [answered, setAnswered] = useState<NotificationPermission | null>(null);
-  const permission = answered ?? stored;
+  const permission = useAlertPermission();
+  // Asked once per browser: shown on load only while alerts are off and you haven't answered.
+  const asked = useSyncExternalStore(subscribe, readAsked, () => true);
+  const prompt = permission === "default" && !asked;
   const watching = useRef<Set<string> | null>(null);
   const unseen = useRef(0);
   const baseTitle = useRef<string | null>(null);
@@ -107,36 +135,26 @@ export function JobAlerts() {
     };
   }, []);
 
-  async function askPermission() {
-    if (typeof Notification === "undefined") return;
-    setAnswered(await Notification.requestPermission());
+  async function turnOn() {
+    setAsked();
+    await requestAlerts();
   }
-
-  const bellTitle =
-    permission === "granted"
-      ? "Desktop alerts are on: you'll get one when a job finishes while Gen is in the background"
-      : permission === "denied"
-        ? "Desktop alerts are blocked for this site. Allow notifications in the browser's site settings to get them."
-        : "Turn on desktop alerts for when a job finishes";
 
   return (
     <>
-      {permission !== "unsupported" && (
-        <button
-          type="button"
-          onClick={askPermission}
-          disabled={permission !== "default"}
-          title={bellTitle}
-          aria-label={bellTitle}
-          className={`flex items-center justify-center rounded-control px-3 py-2 transition-colors md:justify-start md:group-data-[collapsed=true]:justify-center md:group-data-[collapsed=true]:px-0 ${
-            permission === "granted" ? "text-success" : "text-ink-faint hover:bg-white/[0.05] hover:text-ink"
-          } disabled:cursor-default`}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true" className="size-[18px] shrink-0" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z M10 20.5a2 2 0 0 0 4 0" />
-            {permission !== "granted" && <path d="M4 4l16 16" />}
-          </svg>
-        </button>
+      {prompt && (
+        <div role="dialog" aria-label="Desktop alerts" className="glass-3 fixed bottom-4 left-4 z-50 w-80 max-w-[calc(100vw-2rem)] animate-rise rounded-card p-3.5 text-body">
+          <p className="font-medium text-ink">Get an alert when a job finishes?</p>
+          <p className="mt-1 text-caption text-ink-muted">A desktop notification when an image or video is ready while Gen is in the background. You can change this later in Settings.</p>
+          <div className="mt-3 flex justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={setAsked}>
+              Not now
+            </Button>
+            <Button size="sm" variant="primary" onClick={turnOn}>
+              Turn on
+            </Button>
+          </div>
+        </div>
       )}
       <div aria-live="polite" className="pointer-events-none fixed bottom-4 left-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2">
         {toasts.map((t) => (

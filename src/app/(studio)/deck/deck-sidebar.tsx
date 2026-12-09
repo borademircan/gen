@@ -229,7 +229,7 @@ export function DeckSidebar({
         })}
       </div>
 
-      <div className="md:group-data-[collapsed=true]:hidden">{alerts}</div>
+      {alerts}
 
       <div className="mt-auto flex flex-col gap-0.5 border-t border-line pt-3">
         <Link
