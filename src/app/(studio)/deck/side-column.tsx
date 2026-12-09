@@ -180,7 +180,7 @@ export function SideColumn({ a, assistant, summary, notes, slot = false }: { a: 
             </>
           )}
         </div>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-0.5 pb-4 text-caption [mask-image:linear-gradient(to_bottom,transparent,#000_12px,#000_calc(100%-16px),transparent)] [scrollbar-width:thin]">
+        <div className="min-h-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto px-0.5 pb-4 text-caption [mask-image:linear-gradient(to_bottom,transparent,#000_12px,#000_calc(100%-16px),transparent)] [scrollbar-width:thin]">
           <AssistantMessages
             a={a}
             end={a.setBottom}

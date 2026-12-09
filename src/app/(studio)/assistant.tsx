@@ -154,7 +154,7 @@ function Message({ blocks, role, quotes, onApprove, busy }: {
     if (b.type === "text" && b.text) {
       out.push(
         role === "user" ? (
-          <p key={i} className="ml-10 w-fit max-w-full self-end whitespace-pre-wrap rounded-card rounded-br-chip border border-accent/20 bg-accent-soft px-3.5 py-2.5 text-body text-ink">
+          <p key={i} className="ml-auto w-fit max-w-[calc(100%-2.5rem)] self-end whitespace-pre-wrap rounded-card rounded-br-chip border border-accent/20 bg-accent-soft px-3.5 py-2.5 text-body text-ink">
             {b.text}
           </p>
         ) : (

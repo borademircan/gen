@@ -49,7 +49,7 @@ const components: Components = {
     return <img src={url} alt={alt ?? ""} loading="lazy" className="my-1 inline-block max-h-32 max-w-full rounded-control border border-line align-top shadow-card" />;
   },
   table: ({ children }) => (
-    <div className="my-2 overflow-x-auto rounded-control border border-line">
+    <div className="my-2 max-w-full overflow-x-auto rounded-control border border-line [scrollbar-width:thin]">
       <table className="w-full border-collapse text-left text-caption">{children}</table>
     </div>
   ),
@@ -59,7 +59,7 @@ const components: Components = {
 
 export function ChatMarkdown({ text }: { text: string }) {
   return (
-    <div className="text-body break-words text-ink-soft">
+    <div className="min-w-0 max-w-full text-body break-words text-ink-soft">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {text}
       </ReactMarkdown>
