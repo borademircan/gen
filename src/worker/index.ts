@@ -21,7 +21,11 @@ import { hasUnfilledWaits, pendingWaits, releaseFrom, waitersOf } from "@/lib/wa
 
 const { generations, models, assets, spendLedger, characters } = schema;
 
-const MAX_POLLS = 90; // with the backoff below, roughly 20 minutes (video can take several)
+// How long a job may stay pending at the provider before we give up, from when it was submitted.
+// Video and talking clips get an hour: providers (fal's HeyGen queue, for one) sometimes take far
+// longer than usual, and giving up early loses a result the provider still finishes and charges for.
+const MAX_WAIT_MS: Record<string, number> = { train: 60 * 60_000, video: 60 * 60_000, lipsync: 60 * 60_000 };
+const DEFAULT_MAX_WAIT_MS = 20 * 60_000;
 const pollDelay = (attempt: number) => Math.min(1500 * 1.3 ** attempt, 15_000);
 const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
 
@@ -294,8 +298,8 @@ async function handlePoll(job: Job<PollJob>) {
 
   if (result.state === "pending") {
     const attempt = job.data.attempt;
-    // Training runs much longer than images/video: allow about an hour.
-    if (attempt >= (gen.kind === "train" ? 240 : MAX_POLLS)) await markFailed(gen.id, "Timed out waiting for the provider");
+    const waited = Date.now() - (gen.startedAt ?? gen.createdAt).getTime();
+    if (waited >= (MAX_WAIT_MS[gen.kind] ?? DEFAULT_MAX_WAIT_MS)) await markFailed(gen.id, `Timed out: ${model.name} was still working after ${Math.round(waited / 60_000)} minutes`);
     else await enqueuePoll(gen.id, pollDelay(attempt), attempt + 1);
     return;
   }
