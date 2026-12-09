@@ -92,10 +92,22 @@ function parse(text: string): Record<string, unknown> | null {
 
 function QuoteCard({ q, onApprove, busy }: { q: AgentQuoteView; onApprove: (q: AgentQuoteView) => void; busy: boolean }) {
   return (
-    <div className="space-y-2 rounded-lg border border-amber-300/30 bg-amber-300/5 p-3 text-sm">
+    <div className={`space-y-2 rounded-lg border p-3 text-sm ${q.kind === "delete" ? "border-red-400/30 bg-red-400/5" : "border-amber-300/30 bg-amber-300/5"}`}>
       <p className="text-white/90">{q.summary}</p>
-      <p className="text-xs text-white/60">Estimated {formatUsd(q.estMicros)}</p>
-      {q.usedAt ? (
+      {q.kind === "job" && <p className="text-xs text-white/60">Estimated {formatUsd(q.estMicros)}</p>}
+      {q.usedAt && q.kind === "delete" ? (
+        <p className="text-xs text-white/60">Deleted</p>
+      ) : q.expired && q.kind === "delete" ? (
+        <p className="text-xs text-white/50">Expired. Ask again to delete it.</p>
+      ) : q.kind === "delete" ? (
+        <button
+          onClick={() => onApprove(q)}
+          disabled={busy}
+          className="rounded-md bg-red-500 px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+        >
+          Delete for good
+        </button>
+      ) : q.usedAt ? (
         <div className="space-y-1 text-xs text-emerald-300">
           <p>Started</p>
           {q.generationIds?.map((id) => (

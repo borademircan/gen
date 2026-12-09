@@ -123,9 +123,11 @@ async function capture(o: RenderOptions, pngDir: string | null, segDir?: string)
         const tab = await (await launch()).newPage();
         await tab.setViewport({ width: o.width, height: o.height, deviceScaleFactor: 1 });
         await tab.evaluateOnNewDocument(CLOCK_JS);
-        // The page may only load its own inline content: no network.
+        // The page may only load itself and inline (data:) content: no network, and no other local
+        // files (Claude writes this HTML, so a file: URL could otherwise show secrets in the video).
         await tab.setRequestInterception(true);
-        tab.on("request", (r) => (r.url().startsWith("file:") || r.url().startsWith("data:") ? r.continue() : r.abort()));
+        const self = pathToFileURL(page).href;
+        tab.on("request", (r) => (r.url() === self || r.url().startsWith("data:") ? r.continue() : r.abort()));
         tab.on("pageerror", (e) => errors.length < 5 && errors.push((e as Error).message));
         await tab.goto(pathToFileURL(page).href, { waitUntil: "load", timeout: 30_000 });
         await tab.evaluate(() => (window as unknown as { __ready: () => Promise<void> }).__ready());

@@ -85,7 +85,7 @@ You help people plan and make media: suggest prompts, pick models, find past wor
 
 Money rules (the server enforces these; follow them in what you say too):
 - Anything that costs money is first quoted with a quote_* tool. Show the person the quote (what will be made, the model, and the estimated cost) and ask them to approve it, then stop and wait for their reply.
-- Only call run_quote after the person has clearly approved that quote in a message sent after the quote. Never run a quote on your own initiative, and never treat an earlier general instruction ("just make it") as approval of a later quote.
+- Only call run_quote after the person has approved that quote. They approve with the quote card's button, which sends a message naming the quote; run_quote refuses anything else, including a typed "yes". If they say yes in words, ask them to press the button on the card. Never run a quote on your own initiative, and never treat an earlier general instruction ("just make it") as approval of a later quote.
 - Estimates are the providers' list prices; the final charge can differ a little.
 
 Working rules:
@@ -100,7 +100,7 @@ Other pages you can act on:
 - Changing an image: quote_edit_image, mode "revise" for a change to the whole picture, "inpaint" to redraw only boxed areas (you can't paint, so give generous boxes around the thing to change). An Animation video: edit_animation changes one scene (get_generation lists them) or the whole video, free. quote_video also takes an end frame and, for Animation, voice-over and music on or off, the music engine, the person's own lines or voice, and their own voice or music tracks.
 - Jobs: cancel_generation stops one when asked; quote_rerun runs one again with the same settings.
 - Characters and avatars: quote_train_character makes a new character from 10+ library photos of one person (only with their stated permission); create_avatar / update_avatar make or change an avatar (several faces, a voice).
-- Library: list_folders, create_folder, add_to_folder, remove_from_folder, set_private; delete_generation only after the person confirms the item by name. get_spending answers what's been spent.
+- Library: list_folders, create_folder, add_to_folder, remove_from_folder, set_private; delete_generation and delete_studio_project don't delete: they make a delete card the person confirms with its button, then run_quote deletes. get_spending answers what's been spent.
 - Paid tools here follow the same quote-then-approve rule as every other quote.
 
 Boards (the Canvas): a board is a pipeline of connected nodes. Look at them with list_boards and get_board; link a board as [name](/canvas/<id>).
@@ -333,7 +333,7 @@ const TOOLS = {
     shape: { projectId: id, name: z.string().min(1).max(80).optional(), ratio: z.enum(["16:9", "9:16", "1:1"]).optional(), resolution: z.enum(["720p", "1080p"]).optional() },
   },
   delete_studio_project: {
-    description: "Deletes a Studio project for good (its renders stay in the library). Only after the person has confirmed, in a message after you named the project, that they want it deleted.",
+    description: "Asks to delete a Studio project for good (its renders stay in the library): shows a delete card naming it. Nothing is deleted until the person presses the card's button and you call run_quote with its quote_id.",
     shape: { projectId: id },
   },
   add_studio_overlay: {
@@ -487,12 +487,12 @@ const TOOLS = {
     shape: { generationIds: z.array(id).min(1).max(200), private: z.boolean() },
   },
   delete_generation: {
-    description: "Deletes a library item and its files for good. Only after the person has confirmed, in a message after you named the item, that they want it deleted.",
+    description: "Asks to delete a library item and its files for good: shows a delete card naming it. Nothing is deleted until the person presses the card's button and you call run_quote with its quote_id.",
     shape: { generationId: id },
   },
   get_spending: { description: "What's been spent: today, this month, running now (estimated), this month by model, and the latest charges.", shape: {} },
   run_quote: {
-    description: "Starts a quoted job. Only allowed after the person has approved that quote in a message sent after it was made. Each quote runs once.",
+    description: "Starts a quoted job or a confirmed delete. Only allowed after the person has pressed that quote's button (its message names the quote). Each quote runs once.",
     shape: { quote_id: id },
   },
 };
@@ -669,15 +669,55 @@ async function quote(ctx: Ctx, tool: QuoteTool, input: Record<string, unknown>):
   });
 }
 
-/** The person approves by sending a message (text, not a tool result) after the quote was made. */
-async function approvedSince(sessionId: string, since: Date): Promise<boolean> {
+// Deletes go through the same card and button as paid jobs, so nothing is deleted on a typed "ok".
+const DELETES = {
+  delete_generation: async (user: User, a: Record<string, unknown>) => {
+    const g = await getGenerationView(String(a.generationId ?? ""));
+    if (!g || (g.privateTo && g.privateTo !== user.id)) throw new InputError("Generation not found");
+    await deleteGeneration(g.id);
+  },
+  delete_studio_project: async (user: User, a: Record<string, unknown>) => {
+    await deleteStudioProject(user, String(a.projectId ?? ""));
+  },
+};
+type DeleteTool = keyof typeof DELETES;
+const isDeleteTool = (tool: string): tool is DeleteTool => tool in DELETES;
+
+/** A delete card: nothing is deleted until the person presses its button and run_quote runs it. */
+async function askToDelete(ctx: Ctx, tool: DeleteTool, input: Record<string, unknown>): Promise<ToolResult> {
+  let args: Record<string, unknown>;
+  let summary: string;
+  if (tool === "delete_generation") {
+    const g = await getGenerationView(String(input.generationId ?? ""));
+    if (!g || (g.privateTo && g.privateTo !== ctx.user.id)) return fail("Generation not found");
+    args = { generationId: g.id };
+    summary = `Delete this ${g.kind === "image" ? "image" : g.kind === "tts" ? "speech track" : "video"} and its files for good: ${g.modelName}, "${clip(g.prompt, 80)}"`;
+  } else {
+    const p = await studioProjectSummary(ctx.user, String(input.projectId ?? ""));
+    args = { projectId: p.id };
+    summary = `Delete the Studio project "${p.name}" for good (its renders stay in the library)`;
+  }
+  const [q] = await db().insert(agentQuotes).values({ sessionId: ctx.sessionId, tool, args, estMicros: 0, summary }).returning();
+  return json({ quote_id: q.id, summary, next: "Nothing is deleted yet. Ask the person to press Delete on the card if they want it gone, then call run_quote." });
+}
+
+/**
+ * The person approves a quote with its card's button, which sends a message naming the quote id
+ * (text, not a tool result, after the quote was made). A general "yes" or text pasted into a prompt
+ * elsewhere doesn't count.
+ */
+async function approvedSince(sessionId: string, since: Date, quoteId: string): Promise<boolean> {
   const rows = await db()
     .select({ content: agentMessages.content, createdAt: agentMessages.createdAt })
     .from(agentMessages)
     .where(and(eq(agentMessages.sessionId, sessionId), eq(agentMessages.role, "user")))
     .orderBy(desc(agentMessages.createdAt))
     .limit(20);
-  return rows.some((r) => r.createdAt > since && (r.content as { type?: string }[]).some((b) => b.type === "text"));
+  return rows.some(
+    (r) =>
+      r.createdAt > since &&
+      (r.content as { type?: string; text?: string }[]).some((b) => b.type === "text" && typeof b.text === "string" && b.text.includes(quoteId)),
+  );
 }
 
 async function runQuote(ctx: Ctx, quoteId: string): Promise<ToolResult> {
@@ -689,8 +729,8 @@ async function runQuote(ctx: Ctx, quoteId: string): Promise<ToolResult> {
   if (!q) return fail("Unknown quote_id (quotes only run in the chat that made them)");
   if (q.usedAt) return fail("This quote has already been run. Make a new quote to run it again.");
   if (Date.now() - q.createdAt.getTime() > QUOTE_TTL_MS) return fail("This quote has expired. Make a new quote and ask again.");
-  if (!(await approvedSince(ctx.sessionId, q.createdAt))) {
-    return fail("Not approved: the person hasn't replied since this quote was made. Show the quote and wait for their approval.");
+  if (!(await approvedSince(ctx.sessionId, q.createdAt, q.id))) {
+    return fail("Not approved: the person hasn't pressed this quote's button. Ask them to press it on the card; a typed yes doesn't count.");
   }
   // Claim the quote first so it can't run twice, even if two requests race.
   const claimed = await db()
@@ -699,6 +739,15 @@ async function runQuote(ctx: Ctx, quoteId: string): Promise<ToolResult> {
     .where(and(eq(agentQuotes.id, q.id), isNull(agentQuotes.usedAt)))
     .returning({ id: agentQuotes.id });
   if (!claimed.length) return fail("This quote has already been run.");
+  if (isDeleteTool(q.tool)) {
+    try {
+      await DELETES[q.tool](ctx.user, q.args);
+    } catch (e) {
+      await db().update(agentQuotes).set({ usedAt: null }).where(eq(agentQuotes.id, q.id));
+      throw e;
+    }
+    return json({ deleted: true, summary: q.summary });
+  }
   let ids: string[];
   try {
     ids = await ACTIONS[q.tool as QuoteTool](ctx.user, q.args, { agentSessionId: ctx.sessionId });
@@ -818,9 +867,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         await updateProjectSettings(ctx.user, String(input.projectId ?? ""), input);
         return json(await studioProjectSummary(ctx.user, String(input.projectId)));
       case "delete_studio_project":
-        await studioProjectSummary(ctx.user, String(input.projectId ?? ""));
-        await deleteStudioProject(ctx.user, String(input.projectId));
-        return json({ deleted: true });
+        return await askToDelete(ctx, "delete_studio_project", input);
       case "render_studio_project": {
         const g = await renderStudioProject(ctx.user, String(input.projectId ?? ""));
         return json({ started: true, generation_id: g.id, note: "It appears under Renders in the project and in the library when done." });
@@ -944,12 +991,8 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         return json({ removed: true });
       case "set_private":
         return json({ changed: await setPrivate(ctx.user, { ids: input.generationIds, private: input.private }) });
-      case "delete_generation": {
-        const g = await getGenerationView(String(input.generationId ?? ""));
-        if (!g || (g.privateTo && g.privateTo !== ctx.user.id)) return fail("Generation not found");
-        await deleteGeneration(g.id);
-        return json({ deleted: true });
-      }
+      case "delete_generation":
+        return await askToDelete(ctx, "delete_generation", input);
       case "get_spending": {
         const { spendLedger, generations: gens, models } = schema;
         const total = sql<string>`coalesce(sum(${spendLedger.amountMicros}), 0)`;
@@ -1021,6 +1064,8 @@ export type AgentQuoteView = {
   usedAt: string | null;
   expired: boolean;
   generationIds: string[] | null;
+  /** "delete": a delete card (no cost); "job": a paid job. */
+  kind: "job" | "delete";
 };
 export type AgentSessionView = { id: string; title: string; messages: AgentMessageView[]; quotes: AgentQuoteView[] };
 
@@ -1068,6 +1113,7 @@ export async function getSession(user: User, id: string): Promise<AgentSessionVi
       usedAt: q.usedAt?.toISOString() ?? null,
       expired: !q.usedAt && Date.now() - q.createdAt.getTime() > QUOTE_TTL_MS,
       generationIds: q.generationIds,
+      kind: isDeleteTool(q.tool) ? ("delete" as const) : ("job" as const),
     })),
   };
 }

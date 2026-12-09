@@ -275,6 +275,9 @@ async function main() {
     const early = await runTool(ctx, "run_quote", { quote_id: quoted.quote_id });
     ok("run_quote refuses before you approve", Boolean(early.isError) && /Not approved/.test(early.content));
     await db().insert(schema.agentMessages).values({ sessionId: chat.id, role: "user", content: [{ type: "text", text: "Yes, run it." }] });
+    const typed = await runTool(ctx, "run_quote", { quote_id: quoted.quote_id });
+    ok("…a typed yes isn't approval (only the card's button, which names the quote)", Boolean(typed.isError) && /Not approved/.test(typed.content));
+    await db().insert(schema.agentMessages).values({ sessionId: chat.id, role: "user", content: [{ type: "text", text: `Yes, run quote ${quoted.quote_id}.` }] });
     const ran = await runTool(ctx, "run_quote", { quote_id: quoted.quote_id });
     const ranIds = (JSON.parse(ran.content) as { generation_ids?: string[] }).generation_ids ?? [];
     ranIds.forEach((x) => made.add(x));

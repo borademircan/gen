@@ -49,7 +49,7 @@ Jobs still running show at their estimated cost. Finished jobs are recorded in `
 1. Point a DNS A record (e.g. `studio.example.com`) at the server. Open ports 80 and 443 only.
 2. Install Docker, clone the repo and run `sh scripts/setup-env.sh`. Give it the address (`https://studio.example.com`); it fills in `APP_URL`, `DOMAIN` and the secrets. Keep `ENABLE_MOCK_PROVIDER=0`.
 3. `docker compose --profile caddy up -d --build` on a server with nothing else on ports 80/443 (Caddy gets the HTTPS certificate). The `migrate` service applies migrations and seeds before `app` and `worker` start.
-   - **Behind an existing reverse proxy** (e.g. the host's nginx, as on gen.brainai.me): `docker compose up -d --build` without the profile. The app listens on `127.0.0.1:${APP_PORT:-3300}`; point the proxy there with `proxy_buffering off` so live updates and assistant replies stream.
+   - **Behind an existing reverse proxy** (e.g. nginx already running on the host): `docker compose up -d --build` without the profile. The app listens on `127.0.0.1:${APP_PORT:-3300}`; point the proxy there with `proxy_buffering off` so live updates and assistant replies stream.
    - Open the address. The wizard asks for a one-time setup code so nobody else can claim a fresh server: `docker compose logs app | grep "Setup code"`. It's valid for an hour, and five wrong tries retire it.
 4. To update: `git pull && docker compose up -d --build` (add `--profile caddy` if you use it).
 
@@ -65,7 +65,13 @@ Jobs still running show at their estimated cost. Finished jobs are recorded in `
 
 Install on a new server: `cp /opt/gen/infra/gen-backup.cron /etc/cron.d/gen-backup`. Run one now: `/opt/gen/infra/backup.sh`.
 
-These copies live on the same server, so they're also pulled to your Mac every day: `infra/pull-backups.sh` mirrors `/var/backups/gen` to `~/gen-backups` (mode 700, since it includes `.env`) at 10:00, or on wake if the Mac was asleep. It's run by the launchd agent `~/Library/LaunchAgents/me.brainai.gen-backup-pull.plist` from a copy in `~/Library/Application Support/gen-backup/` (launchd can't run scripts from `~/Documents`); log in `~/Library/Logs/gen-backup-pull.log`. After editing the script, copy it there again. Run it now: `launchctl kickstart gui/$(id -u)/me.brainai.gen-backup-pull`.
+These copies live on the same server, so pull them to another machine too. `infra/pull-backups.sh` mirrors `/var/backups/gen` over SSH to `~/gen-backups` (mode 700, since it includes `.env`; change it with `GEN_BACKUP_LOCAL_DIR`):
+
+```bash
+GEN_BACKUP_HOST=user@studio.example.com infra/pull-backups.sh
+```
+
+Run it daily from cron, or from a launchd agent on a Mac. launchd can't run scripts from `~/Documents`, so give the agent a copy kept elsewhere, such as `~/Library/Application Support/gen-backup/`, and set `GEN_BACKUP_HOST` in its `EnvironmentVariables`.
 
 **Restore** (from `/opt/gen`, with `STAMP` set to the backup to use):
 
