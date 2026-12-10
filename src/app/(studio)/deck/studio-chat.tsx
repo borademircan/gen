@@ -10,7 +10,7 @@ import type { ChatData } from "./types";
 
 /** Canvas and the image editor, where a docked chat box would cover the work: it waits behind a button there. */
 const EDITOR = /^\/(canvas|edit)\/[^/]+|^\/library\/[^/]+\/edit/;
-/** The video studio: chat box always under the editor, and the side column always beside it with the selection's settings. */
+/** The video studio: no chat box, so the editor gets the whole height; the side column (selection settings, assistant) stays beside it. */
 const DOCKED = /^\/studio\/[^/]+/;
 
 const WIDE = "(min-width: 1024px)";
@@ -27,8 +27,8 @@ function useWide() {
 /**
  * The frame around every page: the home screen's chat box on every other page, docked at the
  * bottom (behind a ✨ button in canvas and image editors), with the details and assistant column
- * sliding in from the right. In the video studio the column stays beside the editor and holds the
- * selected scene's settings above the chat. Home has its own chat box and column (deck.tsx).
+ * sliding in from the right. The video studio has no chat box: the column stays beside the editor
+ * and holds the selected scene's settings above the assistant. Home has its own chat box and column (deck.tsx).
  */
 export function StudioChat({ data, children }: { data: ChatData; children: ReactNode }) {
   const path = usePathname();
@@ -55,7 +55,7 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
   // In the studio on a wide screen the column is part of the page, so its button isn't needed.
   const pinned = docked && wide;
 
-  const roundBtn = "relative flex size-9 items-center justify-center rounded-full border border-line bg-surface-2/90 shadow-float backdrop-blur";
+  const roundBtn = "flex size-9 items-center justify-center rounded-full border border-line bg-surface-2/90 shadow-float backdrop-blur";
   const box = (
     <div className="flex w-full max-w-[568px] items-end gap-1.5">
       <div className="min-w-0 flex-1">
@@ -70,27 +70,25 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
           saveTo={null}
         />
       </div>
-      {!pinned && (
-        <div className="flex flex-col gap-1.5">
-          {editor && (
-            <button type="button" aria-label="Hide the chat box" data-tip="Hide" data-tip-pos="end" onClick={() => setExpanded(false)} className={cn(roundBtn, "text-ink-muted hover:text-ink")}>
-              <Icon name="x" className="size-4" />
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label={side ? "Hide details and assistant" : "Details and assistant"}
-            aria-expanded={side}
-            data-tip={side ? "Hide details and assistant" : "Details and assistant"}
-            data-tip-pos="end"
-            onClick={() => setSide((s) => !s)}
-            className={cn(roundBtn, side ? "text-brand-mist" : "text-ink-muted hover:text-ink")}
-          >
-            <Icon name="layers" className="size-4" />
-            {a.busy && <span className="absolute top-1 right-1 size-2 animate-pulse rounded-full bg-brand-mist" />}
+      <div className="flex flex-col gap-1.5">
+        {editor && (
+          <button type="button" aria-label="Hide the chat box" data-tip="Hide" data-tip-pos="end" onClick={() => setExpanded(false)} className={cn(roundBtn, "relative text-ink-muted hover:text-ink")}>
+            <Icon name="x" className="size-4" />
           </button>
-        </div>
-      )}
+        )}
+        <button
+          type="button"
+          aria-label={side ? "Hide details and assistant" : "Details and assistant"}
+          aria-expanded={side}
+          data-tip={side ? "Hide details and assistant" : "Details and assistant"}
+          data-tip-pos="end"
+          onClick={() => setSide((s) => !s)}
+          className={cn(roundBtn, "relative", side ? "text-brand-mist" : "text-ink-muted hover:text-ink")}
+        >
+          <Icon name="layers" className="size-4" />
+          {a.busy && <span className="absolute top-1 right-1 size-2 animate-pulse rounded-full bg-brand-mist" />}
+        </button>
+      </div>
     </div>
   );
 
@@ -108,12 +106,24 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
   );
 
   if (docked) {
-    // Editor above, chat box under it (never over it), column beside both.
     return (
       <>
-        <main className="flex h-dvh min-w-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 overflow-y-auto p-(--space-page) pt-14 md:px-6 md:pt-6">{children}</div>
-          <div className="flex shrink-0 justify-center border-t border-line/60 px-3 pt-2 pb-3">{box}</div>
+        <main className="relative h-dvh min-w-0 flex-1">
+          <div className="h-full overflow-y-auto p-(--space-page) pt-14 md:px-6 lg:pt-6">{children}</div>
+          {!pinned && (
+            <button
+              type="button"
+              aria-label="Details and assistant"
+              aria-expanded={side}
+              data-tip="Details and assistant"
+              data-tip-pos="end"
+              onClick={() => setSide(true)}
+              className={cn(roundBtn, "absolute top-2.5 right-2.5 z-30 text-brand-mist")}
+            >
+              <Icon name="layers" className="size-4" />
+              {a.busy && <span className="absolute top-1 right-1 size-2 animate-pulse rounded-full bg-brand-mist" />}
+            </button>
+          )}
         </main>
         {pinned && (
           <aside aria-label="Details and assistant" style={{ width: sideWidth }} className="relative h-dvh shrink-0 border-l border-line bg-surface-1/60">

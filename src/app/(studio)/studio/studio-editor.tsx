@@ -726,9 +726,11 @@ export function StudioEditor({
 
   const inDetails = (node: ReactNode) => (detailsSlot ? createPortal(node, detailsSlot) : node);
 
+  // Wide screens: the editor is exactly as tall as the window. Every bar keeps its size and the
+  // preview takes what's left, at the video's own shape. Narrower ones scroll.
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="space-y-4 lg:flex lg:h-full lg:flex-col">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <IconLink href="/studio" icon="back" label="All Studio videos" tip="bottom" variant="ghost" />
         <input
           value={name}
@@ -754,7 +756,7 @@ export function StudioEditor({
         <UiButton icon="render" label={renderBusy ? "Starting the render…" : "Render video"} tip="bottom" variant="flare" busy={renderBusy} onClick={render} disabled={renderBusy || !tl.scenes.length} />
       </div>
       {rendering && (
-        <p role="status" className="flex flex-wrap items-center gap-x-2 rounded-control border border-line bg-surface-2/70 px-3.5 py-2.5 text-body text-ink-soft">
+        <p role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 rounded-control border border-line bg-surface-2/70 px-3.5 py-2.5 text-body text-ink-soft">
           Rendering started. It shows in All work under Rendered videos when it&apos;s done.
           <Link href="/?type=render" className="font-medium text-brand-mist underline-offset-2 hover:underline">
             Rendered videos
@@ -762,15 +764,19 @@ export function StudioEditor({
         </p>
       )}
       {renderError && (
-        <p role="alert" className="rounded-control border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-body text-danger">
+        <p role="alert" className="shrink-0 rounded-control border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-body text-danger">
           {renderError}
         </p>
       )}
 
-      <div className={`grid items-start gap-4 ${detailsSlot ? "" : "lg:grid-cols-[minmax(0,1fr)_16rem]"}`}>
-        <div className="min-w-0 space-y-3">
+      <div className={`grid items-start gap-4 lg:min-h-0 lg:flex-1 lg:grid-rows-[minmax(0,1fr)] ${detailsSlot ? "" : "lg:grid-cols-[minmax(0,1fr)_16rem]"}`}>
+        <div className="min-w-0 space-y-3 lg:flex lg:h-full lg:flex-col">
           {/* Preview */}
-          <div className="relative mx-auto overflow-hidden rounded-card border border-line bg-canvas shadow-card" style={{ aspectRatio: `${W} / ${H}`, width: "100%", maxWidth: `calc(44vh * ${W / H})`, containerType: "size" }}>
+          <div className="lg:flex lg:min-h-36 lg:flex-1 lg:items-center lg:justify-center lg:[container-type:size]">
+          <div
+            className="relative mx-auto w-full max-w-[calc(44vh*var(--shape))] overflow-hidden rounded-card border border-line bg-canvas shadow-card lg:mx-0 lg:w-[min(100cqw,100cqh*var(--shape))] lg:max-w-none"
+            style={{ "--shape": W / H, aspectRatio: `${W} / ${H}`, containerType: "size" } as CSSProperties}
+          >
             {current < 0 ? (
               <button type="button" onClick={() => setModal({ step: "menu" })} className="bg-dots absolute inset-0 flex flex-col items-center justify-center gap-3 text-ink-muted transition-colors hover:text-ink">
                 <span className="glass-2 flex size-14 items-center justify-center rounded-full">
@@ -798,9 +804,10 @@ export function StudioEditor({
               </>
             )}
           </div>
+          </div>
 
           {/* Controls */}
-          <div className="glass-2 flex flex-wrap items-center justify-between gap-2 rounded-panel p-1.5">
+          <div className="glass-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-panel p-1.5">
             <div className="flex items-center gap-3 pr-2">
               <UiButton icon={playing ? "pause" : "play"} label={playing ? "Pause (Space)" : "Play (Space)"} variant="primary" onClick={togglePlay} disabled={!tl.scenes.length} />
               <span className="font-mono text-body text-ink tabular-nums">
@@ -833,11 +840,11 @@ export function StudioEditor({
               </div>
             </div>
           </div>
-          {note && <p className="rounded-control border border-warning/25 bg-warning-soft px-3 py-2 text-caption text-warning">{note}</p>}
+          {note && <p className="shrink-0 rounded-control border border-warning/25 bg-warning-soft px-3 py-2 text-caption text-warning">{note}</p>}
 
           {/* Timeline or scene cards */}
           {view === "time" ? (
-            <div ref={scroller} className="relative overflow-x-auto rounded-card border border-line bg-surface-1 px-2 pt-1 shadow-card select-none">
+            <div ref={scroller} className="relative shrink-0 overflow-x-auto rounded-card border border-line bg-surface-1 px-2 pt-1 shadow-card select-none">
               <div className="relative h-[184px] shrink-0 cursor-text" style={{ width: Math.max(total, soundEnd, overlayEnd) * px + 70 }} onPointerDown={onTrackDown}>
                 {(["voice", "music"] as const).map((kind) => (
                   <div key={kind} className="pointer-events-none absolute right-0 left-0 h-[24px] rounded-chip bg-surface-2/80" style={{ top: LANE_TOP[kind] }}>
@@ -992,7 +999,7 @@ export function StudioEditor({
               onAdd={() => setModal({ step: "pick", type: "image" })}
             />
           ) : (
-            <div className="flex items-center gap-1 overflow-x-auto pb-1">
+            <div className="flex shrink-0 items-center gap-1 overflow-x-auto pb-1">
               {tl.scenes.map((sc, i) => {
                 const img = thumb(itemOf(sc));
                 const on = sel?.k === "s" && sel.i === i;
@@ -1048,7 +1055,7 @@ export function StudioEditor({
               </button>
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-full border border-line bg-surface-1 py-1.5 pr-4 pl-4 text-caption text-ink-muted" role="group" aria-label="Lane levels">
+          <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 rounded-full border border-line bg-surface-1 py-1.5 pr-4 pl-4 text-caption text-ink-muted" role="group" aria-label="Lane levels">
             <span className="text-ink-faint">Levels</span>
             {(
               [
@@ -1083,7 +1090,7 @@ export function StudioEditor({
 
         {/* The selection's settings: in the side column's details, or beside the editor when that isn't on screen. */}
         {inDetails(
-        <aside className={detailsSlot ? "rounded-card border border-line bg-surface-2/80 p-3" : "glass-2 rounded-card p-4 lg:sticky lg:top-6"}>
+        <aside className={detailsSlot ? "rounded-card border border-line bg-surface-2/80 p-3" : "glass-2 rounded-card p-4 lg:max-h-full lg:overflow-y-auto"}>
           {s && sel ? (
             <div className="space-y-3 text-body">
               <div>
@@ -1801,7 +1808,7 @@ function Storyboard({
 }) {
   const aspect = tl.ratio === "9:16" ? "9 / 16" : tl.ratio === "1:1" ? "1 / 1" : "16 / 9";
   return (
-    <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+    <ul className="grid shrink-0 gap-3 sm:grid-cols-2 lg:max-h-[42vh] lg:overflow-y-auto xl:grid-cols-3">
       {tl.scenes.map((sc, i) => {
         const img = thumb(itemOf(sc));
         const g = sc.type === "gen" ? genById.get(sc.generationId) : undefined;
