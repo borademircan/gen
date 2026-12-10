@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { AgentEvent, AgentMessageView, AgentQuoteView, AgentSessionView } from "@/lib/agent";
+import type { AssetView } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
 import { Badge, Button, Icon, Notice, Spinner, cn } from "@/components/ui";
 import { ChatMarkdown } from "./chat-markdown";
@@ -12,7 +13,7 @@ import { STUDIO_CHANGED } from "./studio/studio-events";
 const LAST_CHAT_KEY = "gen-last-chat";
 
 type SessionItem = { id: string; title: string; updatedAt: string };
-type AnyBlock = { type: string; text?: string; name?: string; input?: unknown; content?: unknown; is_error?: boolean; tool_use_id?: string };
+type AnyBlock = { type: string; text?: string; name?: string; input?: unknown; content?: unknown; is_error?: boolean; tool_use_id?: string; assetId?: string; media?: "image" | "audio"; url?: string };
 
 const TOOL_LABELS: Record<string, string> = {
   list_models: "Checked the models",
@@ -161,6 +162,17 @@ function Message({ blocks, role, quotes, onApprove, busy }: {
           <ChatMarkdown key={i} text={b.text} />
         ),
       );
+    } else if (b.type === "attachment" && b.url) {
+      out.push(
+        b.media === "image" ? (
+          <Link key={i} href={`/edit/${b.assetId}`} title="Open in the editor" className="ml-auto block w-fit overflow-hidden rounded-card border border-line">
+            {/* eslint-disable-next-line @next/next/no-img-element -- thumbnail from our /media route */}
+            <img src={b.url.startsWith("/media/") ? `${b.url}?w=240` : b.url} alt="Attached picture" className="max-h-32 max-w-full object-contain" />
+          </Link>
+        ) : (
+          <audio key={i} controls src={b.url} aria-label="Attached audio" className="ml-auto h-9 w-full max-w-60" />
+        ),
+      );
     } else if (b.type === "tool_use" && b.name) {
       out.push(
         <p key={i} className="flex items-center gap-1.5 text-caption text-ink-faint">
@@ -187,12 +199,14 @@ function Message({ blocks, role, quotes, onApprove, busy }: {
   return <>{out}</>;
 }
 
-/** The Assistant's chat state, shared by the chat box and the side column on every page. */
+/** The Assistant's chat state (with the message being written), kept while the side column opens and closes. */
 export function useAssistant(open: boolean) {
   const router = useRouter();
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [session, setSession] = useState<AgentSessionView | null>(null);
   const [text, setText] = useState("");
+  /** Uploads attached to the message being written. */
+  const [files, setFiles] = useState<AssetView[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Reply text arriving now (shown until its finished message is saved), and the tool in use. */
@@ -249,9 +263,10 @@ export function useAssistant(open: boolean) {
     bottom?.scrollIntoView({ block: "end" });
   }, [bottom, session, busy, live]);
 
-  async function send(message: string) {
+  /** Sends a message and waits for the reply. False if it wasn't sent (no chat could be started). */
+  async function send(message: string, attached: AssetView[] = []): Promise<boolean> {
     const trimmed = message.trim();
-    if (!trimmed || busy) return;
+    if (!trimmed || busy) return false;
     setError(null);
     setBusy(true);
     let id = session?.id;
@@ -260,7 +275,7 @@ export function useAssistant(open: boolean) {
       if (!res.ok) {
         setBusy(false);
         setError("Couldn't start a chat");
-        return;
+        return false;
       }
       id = ((await res.json()) as { session: { id: string } }).session.id;
     }
@@ -269,13 +284,12 @@ export function useAssistant(open: boolean) {
       id: id!,
       title: s?.title ?? "New chat",
       quotes: s?.quotes ?? [],
-      messages: [...(s?.messages ?? []), { id: "pending", role: "user", content: [{ type: "text", text: trimmed }], createdAt: new Date().toISOString() }],
+      messages: [...(s?.messages ?? []), { id: "pending", role: "user", content: [...attached.map((f) => ({ type: "attachment", assetId: f.id, media: f.type, url: f.url })), { type: "text", text: trimmed }], createdAt: new Date().toISOString() }],
     }));
-    setText("");
     setLive("");
     setActivity(null);
     try {
-      await streamTurn(id, trimmed);
+      await streamTurn(id, trimmed, attached.map((f) => f.id));
     } catch {
       setError("The connection dropped. The reply may still finish; reopen this chat in a moment.");
     }
@@ -283,6 +297,7 @@ export function useAssistant(open: boolean) {
     setActivity(null);
     setBusy(false);
     loadSessions();
+    return true;
   }
 
   function addMessage(m: AgentMessageView) {
@@ -296,11 +311,11 @@ export function useAssistant(open: boolean) {
   }
 
   /** Reads the turn's server-sent events and updates the chat as they arrive. */
-  async function streamTurn(id: string, message: string) {
+  async function streamTurn(id: string, message: string, attachments: string[]) {
     const res = await fetch(`/api/agent/sessions/${id}/messages`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: message, page: window.location.pathname }),
+      body: JSON.stringify({ text: message, page: window.location.pathname, attachments }),
     });
     if (!res.ok || !res.body) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -358,7 +373,7 @@ export function useAssistant(open: boolean) {
 
   const quotes = new Map((session?.quotes ?? []).map((q) => [q.id, q]));
 
-  return { sessions, setSessions, session, setSession, text, setText, busy, error, setError, live, activity, setBottom, send, openSession, quotes };
+  return { sessions, setSessions, session, setSession, text, setText, files, setFiles, busy, error, setError, live, activity, setBottom, send, openSession, quotes };
 }
 
 export type AssistantState = ReturnType<typeof useAssistant>;

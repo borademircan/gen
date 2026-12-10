@@ -42,7 +42,6 @@ export function Deck({ data }: { data: DeckData }) {
   const sp = useSearchParams();
   const streams = useGenerationStreams(data.items);
   const menu = useMenu();
-  const [assistant, setAssistant] = useState(false);
   const a = useAssistant(true);
   const [sideOpen, setSideOpen] = useState(true);
   const sideWidth = useSideWidth(196);
@@ -95,12 +94,6 @@ export function Deck({ data }: { data: DeckData }) {
     [add, view, router],
   );
 
-  function ask(text: string) {
-    setSideOpen(true);
-    if (window.innerWidth < 1024) setPhoneSide(true);
-    void a.send(text);
-  }
-
   const modelChoices = data.modelNames.filter((m) => !type.kind || m.kind === type.kind);
   const typeItems: MenuItem[] = [
     ...TYPES.map((t) => ({
@@ -135,7 +128,7 @@ export function Deck({ data }: { data: DeckData }) {
   const morePages = new URLSearchParams(sp.toString());
   morePages.set("pages", String((Number(sp.get("pages")) || 1) + 1));
 
-  const side = <SideColumn a={a} assistant={assistant} summary={summary} notes={notes} />;
+  const side = <SideColumn a={a} summary={summary} notes={notes} onNote={onNote} />;
 
   return (
     <div className="flex h-dvh min-w-0 flex-1">
@@ -259,10 +252,6 @@ export function Deck({ data }: { data: DeckData }) {
           <div className="pointer-events-auto flex w-full max-w-[520px] justify-center">
             <ChatBox
               data={data}
-              assistant={assistant}
-              setAssistant={setAssistant}
-              onAsk={ask}
-              chat={a}
               onCreated={(g) => void onCreated(g)}
               onNote={onNote}
               onSummary={setSummary}

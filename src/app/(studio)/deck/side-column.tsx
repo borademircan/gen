@@ -3,7 +3,9 @@
 import { useState, useSyncExternalStore } from "react";
 import { Icon, type IconName } from "@/components/ui";
 import { AssistantMessages, type AssistantState } from "../assistant";
+import { AssistantBox } from "./assistant-box";
 import type { ChatSummary } from "./chat-box";
+import { Menu, useMenu } from "./menu";
 
 export type Note = { id: number; text: string; icon: IconName };
 
@@ -88,10 +90,18 @@ export function SideResizer({ width }: { width: number }) {
   );
 }
 
-/** The column beside the chat box: what the chosen type does, recent activity, and the assistant's chat. */
-export function SideColumn({ a, assistant, summary, notes, slot = false }: { a: AssistantState; assistant: boolean; summary: ChatSummary | null; notes: Note[]; slot?: boolean }) {
+function ago(iso: string) {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 3600) return `${Math.max(1, Math.floor(s / 60))} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  return `${Math.floor(s / 86400)} d`;
+}
+
+/** The column beside the page: what the chosen type does, recent activity, and the assistant's chat with its own chat box. */
+export function SideColumn({ a, summary, notes, onNote, slot = false }: { a: AssistantState; summary: ChatSummary | null; notes: Note[]; onNote: (text: string, icon: IconName) => void; slot?: boolean }) {
   const [cardOpen, setCardOpen] = useState(true);
   const [confirming, setConfirming] = useState(false);
+  const menu = useMenu();
 
   async function remove() {
     const s = a.session;
@@ -107,7 +117,7 @@ export function SideColumn({ a, assistant, summary, notes, slot = false }: { a: 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 p-2">
       {slot && <div ref={setSlot} aria-label="Details" className="max-h-[62%] shrink-0 overflow-y-auto [scrollbar-width:thin] empty:hidden" />}
-      {!slot && !assistant && summary && (
+      {!slot && summary && (
         <section aria-label="Details" className="rounded-card border border-line bg-surface-2/80 p-2.5 text-caption">
           <div className="flex items-center gap-1.5">
             <Icon name={summary.icon} className="size-3.5 text-brand-mist" />
@@ -154,9 +164,18 @@ export function SideColumn({ a, assistant, summary, notes, slot = false }: { a: 
       <section aria-label="Assistant" className="relative flex min-h-0 flex-1 flex-col">
         <div className="flex items-center gap-1 px-0.5 pb-1 text-micro text-ink-faint">
           <Icon name="sparkles" className="size-3 shrink-0" />
-          <span className="min-w-0 flex-1 truncate" title={a.session?.title}>
-            {a.session?.title ?? "Assistant"}
-          </span>
+          <button
+            type="button"
+            aria-haspopup="listbox"
+            aria-label={`Chat: ${a.session?.title ?? "New chat"}`}
+            title={a.session?.title ?? "Chats"}
+            disabled={a.busy}
+            onClick={(e) => menu.toggle("chats", e.currentTarget)}
+            className="flex min-w-0 flex-1 items-center gap-1 rounded-chip px-1 py-0.5 text-left enabled:hover:bg-surface-3 enabled:hover:text-ink"
+          >
+            <span className="truncate">{a.session?.title ?? "Assistant"}</span>
+            <Icon name="chevronDown" className="size-3 shrink-0" />
+          </button>
           {a.session && !a.busy && (
             <>
               <button type="button" title="New chat" aria-label="New chat" onClick={() => a.setSession(null)} className="flex size-5 items-center justify-center rounded-chip hover:bg-surface-3 hover:text-ink">
@@ -186,12 +205,32 @@ export function SideColumn({ a, assistant, summary, notes, slot = false }: { a: 
             end={a.setBottom}
             empty={
               <p className="pt-2 text-micro leading-relaxed text-ink-faint">
-                Turn on the assistant (<Icon name="sparkles" className="inline size-3" />) in the chat box to plan work, compare prices or start jobs by asking.
+                Ask below to plan work, compare prices or start jobs.
               </p>
             }
           />
         </div>
+        <AssistantBox a={a} onNote={onNote} />
       </section>
+      {menu.open?.key === "chats" && (
+        <Menu
+          anchor={menu.open.el}
+          dir="down"
+          title="Chats"
+          onClose={menu.close}
+          items={[
+            { key: "new", label: "New chat", icon: <Icon name="plus" className="size-3.5 text-brand-mist" />, active: !a.session, onSelect: () => a.setSession(null) },
+            ...(a.sessions.length ? [{ heading: "Recent" }] : []),
+            ...a.sessions.map((s) => ({
+              key: s.id,
+              label: s.title.length > 42 ? `${s.title.slice(0, 41)}…` : s.title,
+              note: ago(s.updatedAt),
+              active: a.session?.id === s.id,
+              onSelect: () => void a.openSession(s.id),
+            })),
+          ]}
+        />
+      )}
     </div>
   );
 }

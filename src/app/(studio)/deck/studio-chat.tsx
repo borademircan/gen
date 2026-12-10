@@ -34,7 +34,6 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
   const path = usePathname();
   const router = useRouter();
   const wide = useWide();
-  const [assistant, setAssistant] = useState(false);
   const a = useAssistant(true);
   const [side, setSide] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -56,21 +55,12 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
   // In the studio on a wide screen the column is part of the page, so its button isn't needed.
   const pinned = docked && wide;
 
-  function ask(text: string) {
-    if (!pinned) setSide(true);
-    void a.send(text);
-  }
-
   const roundBtn = "relative flex size-9 items-center justify-center rounded-full border border-line bg-surface-2/90 shadow-float backdrop-blur";
   const box = (
     <div className="flex w-full max-w-[568px] items-end gap-1.5">
       <div className="min-w-0 flex-1">
         <ChatBox
           data={data}
-          assistant={assistant}
-          setAssistant={setAssistant}
-          onAsk={ask}
-          chat={a}
           onCreated={() => {
             onNote("Started. It shows on Home while it runs.", "sparkles");
             router.refresh();
@@ -104,7 +94,7 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
     </div>
   );
 
-  const column = <SideColumn a={a} assistant={assistant} summary={summary} notes={notes} slot={docked} />;
+  const column = <SideColumn a={a} summary={summary} notes={notes} onNote={onNote} slot={docked} />;
   const overlay = side && !pinned && (
     <aside aria-label="Details and assistant" style={{ width: `min(${sideWidth}px, 88vw)` }} className="fixed inset-y-0 right-0 z-50 flex flex-col border-l border-line bg-surface-1/95 shadow-float backdrop-blur-xl">
       <SideResizer width={sideWidth} />

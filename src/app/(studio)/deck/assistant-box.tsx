@@ -1,0 +1,178 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Icon, cn, type IconName } from "@/components/ui";
+import type { AssetView } from "@/lib/generations";
+import type { AssistantState } from "../assistant";
+import { useDictation } from "./use-dictation";
+
+const MAX_FILES = 4;
+const ACCEPT = "image/png,image/jpeg,image/webp,audio/mpeg,audio/wav,.mp3,.wav";
+const toolBtn = "flex size-[30px] shrink-0 items-center justify-center rounded-control text-ink-muted transition-colors hover:bg-white/[0.07] hover:text-ink disabled:opacity-50";
+
+/** The assistant's own chat box, at the bottom of the side column: type, dictate, or attach pictures and audio. */
+export function AssistantBox({ a, onNote }: { a: AssistantState; onNote: (text: string, icon: IconName) => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const dictation = useDictation({
+    onWords: (words) => a.setText((t) => (t ? `${t.trimEnd()} ` : "") + words),
+    onError: setError,
+    onNote,
+  });
+
+  // Grow with the text, up to 120 px.
+  useEffect(() => {
+    const t = input.current;
+    if (!t) return;
+    t.style.height = "auto";
+    t.style.height = `${Math.min(120, t.scrollHeight)}px`;
+  }, [a.text]);
+
+  async function upload(files: File[]) {
+    setError(null);
+    const room = MAX_FILES - a.files.length;
+    setUploading(true);
+    for (const file of files.slice(0, room)) {
+      try {
+        const body = new FormData();
+        body.append("file", file);
+        const audio = file.type.startsWith("audio/") || /\.(mp3|wav)$/i.test(file.name);
+        const res = await fetch(`/api/uploads${audio ? "?kind=audio" : ""}`, { method: "POST", body });
+        const d = (await res.json().catch(() => ({}))) as { asset?: AssetView; error?: string };
+        if (!d.asset) throw new Error(d.error ?? "Upload failed");
+        const asset = d.asset;
+        a.setFiles((list) => [...list, asset]);
+        onNote(`Uploaded ${file.name}`, "upload");
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Upload failed");
+      }
+    }
+    setUploading(false);
+    if (files.length > room) setError(`Up to ${MAX_FILES} files per message`);
+  }
+
+  async function send() {
+    if (a.busy || uploading || dictation.transcribing) return;
+    const spoken = await dictation.stop();
+    const text = [a.text.trim(), spoken].filter(Boolean).join(" ");
+    if (!text) return setError("Type a message first");
+    const files = a.files;
+    setError(null);
+    a.setText("");
+    a.setFiles([]);
+    // The chat couldn't be started: put the message back.
+    if (!(await a.send(text, files))) {
+      a.setText(text);
+      a.setFiles(files);
+    }
+  }
+
+  return (
+    <div className="shrink-0 rounded-[14px] border border-line-strong bg-surface-2/95 p-1.5">
+      <input
+        ref={fileInput}
+        type="file"
+        hidden
+        multiple
+        accept={ACCEPT}
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = "";
+          if (files.length) void upload(files);
+        }}
+      />
+      {a.files.length > 0 && (
+        <ul aria-label="Attached" className="flex flex-wrap gap-1.5 px-1 pt-0.5 pb-1.5">
+          {a.files.map((f) => (
+            <li key={f.id} className="relative size-10 overflow-hidden rounded-control border border-line bg-surface-3">
+              {f.type === "image" ? (
+                // eslint-disable-next-line @next/next/no-img-element -- small preview from our /media route
+                <img src={f.url.startsWith("/media/") ? `${f.url}?w=120` : f.url} alt="Attached picture" className="size-full object-cover" />
+              ) : (
+                <span className="flex size-full items-center justify-center" title="Attached audio">
+                  <Icon name="music" className="size-4 text-brand-mist" />
+                </span>
+              )}
+              <button
+                type="button"
+                aria-label="Remove this file"
+                title="Remove"
+                onClick={() => a.setFiles((list) => list.filter((x) => x.id !== f.id))}
+                className="absolute top-0 right-0 flex size-4 items-center justify-center rounded-bl-chip bg-black/70 text-ink hover:text-danger"
+              >
+                <Icon name="x" className="size-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <textarea
+        ref={input}
+        rows={1}
+        aria-label="Message the assistant"
+        maxLength={4000}
+        placeholder={dictation.recording ? "Listening…" : "Ask Gen anything"}
+        value={a.text}
+        onChange={(e) => {
+          a.setText(e.target.value);
+          setError(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+        className="block max-h-[120px] w-full resize-none bg-transparent px-1.5 py-[5px] text-caption leading-relaxed text-ink outline-none placeholder:text-ink-faint"
+      />
+      {error && (
+        <p role="alert" className="px-1.5 py-0.5 text-micro text-danger">
+          {error}
+        </p>
+      )}
+      <div className="mt-1 flex items-center gap-0.5">
+        <button
+          type="button"
+          aria-label="Upload pictures or audio"
+          data-tip={uploading ? "Uploading…" : "Upload pictures or audio"}
+          disabled={uploading || a.files.length >= MAX_FILES}
+          onClick={() => fileInput.current?.click()}
+          className={toolBtn}
+        >
+          <Icon name={uploading ? "refresh" : "upload"} className={cn("size-4", uploading && "animate-spin")} />
+        </button>
+        <button
+          type="button"
+          aria-pressed={dictation.recording}
+          aria-label={dictation.recording ? "Stop dictating" : "Dictate"}
+          data-tip={dictation.recording ? "Stop (Esc cancels)" : dictation.transcribing ? "Writing it down…" : "Dictate"}
+          disabled={dictation.transcribing}
+          onClick={() => void (dictation.recording ? dictation.stop() : dictation.start("chat"))}
+          className={cn(toolBtn, dictation.recording && "bg-danger-soft text-danger")}
+        >
+          <Icon name={dictation.recording ? "stop" : dictation.transcribing ? "refresh" : "mic"} className={cn("size-4", dictation.transcribing && "animate-spin")} />
+        </button>
+        {dictation.recording && (
+          <span className="ml-1 flex items-center gap-1.5 text-micro text-danger">
+            <span className="size-[7px] animate-pulse rounded-full bg-danger" />
+            {dictation.time}
+          </span>
+        )}
+        <span className="flex-1" />
+        <button
+          type="button"
+          aria-label="Send"
+          data-tip="Ask the assistant"
+          data-tip-pos="end"
+          disabled={a.busy || uploading || dictation.transcribing}
+          onClick={() => void send()}
+          className="flex size-[30px] shrink-0 items-center justify-center rounded-full bg-brand-mist text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
+        >
+          <Icon name="right" className="size-4 -rotate-90" />
+        </button>
+      </div>
+    </div>
+  );
+}

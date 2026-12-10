@@ -8,8 +8,8 @@ import { estimateImageMicros, estimateVideoMicros, formatUsd, IMAGE_ASPECT_LABEL
 import { animationSoundRequest, initialAnimationSound } from "../video/animation-sound";
 import { postGeneration } from "../use-generation-streams";
 import { Menu, useMenu, type MenuItem } from "./menu";
-import type { AssistantState } from "../assistant";
 import type { ChatData, DeckCharacter, DeckModel } from "./types";
+import { useDictation } from "./use-dictation";
 
 // ---------- Values and fields ----------
 
@@ -17,8 +17,6 @@ type Val = string | number | boolean | AssetView | null | undefined;
 type Vals = Record<string, Val>;
 const str = (v: Vals, k: string) => (typeof v[k] === "string" ? (v[k] as string) : "");
 const num = (v: Vals, k: string) => (typeof v[k] === "number" ? (v[k] as number) : Number(v[k]) || 0);
-/** Outside the component, so the React compiler sees no clock read during render. */
-const now = () => Date.now();
 const asset = (v: Vals, k: string) => (v[k] && typeof v[k] === "object" ? (v[k] as AssetView) : null);
 
 type Opt = { value: string; label: string; short?: string; glyph?: ReactNode; note?: string };
@@ -58,13 +56,6 @@ const shortModel = (n: string) =>
     .replace(/ \(Claude\)$/, "")
     .replace(/ Standard$/, "")
     .replace(/ \[pro\]/, " Pro");
-
-function ago(iso: string) {
-  const s = Math.max(0, (now() - new Date(iso).getTime()) / 1000);
-  if (s < 3600) return `${Math.max(1, Math.floor(s / 60))} min`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h`;
-  return `${Math.floor(s / 86400)} d`;
-}
 
 const modelOpts = (ms: DeckModel[], note: (m: DeckModel) => string): Opt[] =>
   ms.map((m) => ({ value: m.id, label: m.name, short: shortModel(m.name), note: note(m) + (m.tier === "premium" ? " · premium" : "") }));
@@ -462,21 +453,12 @@ export type ChatSummary = { name: string; icon: IconName; desc: string; tip: str
 
 export function ChatBox({
   data,
-  assistant,
-  setAssistant,
-  onAsk,
-  chat,
   onCreated,
   onNote,
   onSummary,
   saveTo,
 }: {
   data: ChatData;
-  assistant: boolean;
-  setAssistant: (on: boolean) => void;
-  onAsk: (text: string) => void;
-  /** The assistant: its chats, for the chat picker, and whether it is answering. */
-  chat: AssistantState;
   onCreated: (g: GenerationView) => void;
   onNote: (text: string, icon: IconName) => void;
   onSummary: (s: ChatSummary) => void;
@@ -488,7 +470,6 @@ export function ChatBox({
   const [lastInGroup, setLastInGroup] = useState<TypeKey[]>(GROUPS.map((g) => g.types[0]));
   const [vals, setVals] = useState<Vals>(() => normalize(typeOf("image"), {}, data));
   const [opened, setOpened] = useState<Set<string>>(new Set());
-  const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState<string | null>(null);
@@ -501,9 +482,9 @@ export function ChatBox({
   const [fade, setFade] = useState(false);
 
   const def = typeOf(cmd);
-  const fields = assistant ? [] : def.fields(vals, data);
+  const fields = def.fields(vals, data);
   const mainField = fields.find((f): f is TextField => f.t === "text" && Boolean(f.main));
-  const price = assistant ? null : (def.price?.(vals, data) ?? null);
+  const price = def.price?.(vals, data) ?? null;
 
   function set(id: string, value: Val) {
     setVals((v) => normalize(def, { ...v, [id]: value }, data));
@@ -515,7 +496,6 @@ export function ChatBox({
     setCmd(k);
     setVals(normalize(typeOf(k), {}, data));
     setOpened(new Set());
-    setAssistant(false);
     setError(null);
     const gi = GROUPS.findIndex((g) => g.types.includes(k));
     setLastInGroup((l) => l.map((x, i) => (i === gi ? k : x)));
@@ -544,7 +524,7 @@ export function ChatBox({
     const l = line.current;
      
     if (l) setFade(l.scrollWidth - l.clientWidth - l.scrollLeft > 2);
-  }, [vals, cmd, assistant]);
+  }, [vals, cmd]);
 
   async function onFile(file: File) {
     const f = fileTarget.current;
@@ -573,13 +553,7 @@ export function ChatBox({
   }
 
   async function send() {
-    if (rec) await stopRec(false);
-    if (assistant) {
-      if (!draft.trim()) return setError("Type a message first");
-      onAsk(draft);
-      setDraft("");
-      return;
-    }
+    await dictation.stop();
     const problem = validate();
     if (problem) return setError(problem);
     const m = [...data.models.image, ...data.models.video].find((x) => x.id === str(vals, "model"));
@@ -601,91 +575,25 @@ export function ChatBox({
     setOpened(new Set());
   }
 
-  // ---------- Dictation (Parakeet, on this server) ----------
-  const [rec, setRec] = useState<{ started: number; mr: MediaRecorder; target: string } | null>(null);
-  const [recSecs, setRecSecs] = useState(0);
-  const [transcribing, setTranscribing] = useState(false);
-  const chunks = useRef<Blob[]>([]);
-  const cancelled = useRef(false);
-
-  useEffect(() => {
-    if (!rec) return;
-    const t = setInterval(() => setRecSecs(Math.floor((now() - rec.started) / 1000)), 250);
-    return () => clearInterval(t);
-  }, [rec]);
+  // ---------- Dictation ----------
+  const dictation = useDictation({
+    onWords: (words, id) => setVals((v) => ({ ...v, [id]: (str(v, id) ? `${str(v, id).trimEnd()} ` : "") + words })),
+    onError: setError,
+    onNote,
+  });
 
   /** Which field the words go into: the one you were in, else the prompt. */
   function dictationTarget(): string | null {
-    if (assistant) return "__chat";
     if (focusField && fields.some((f) => f.t === "text" && f.id === focusField)) return focusField;
     return mainField?.id ?? fields.find((f) => f.t === "text")?.id ?? null;
   }
 
-  async function startRec() {
+  function dictate() {
+    if (dictation.recording) return void dictation.stop();
     const target = dictationTarget();
     if (!target) return setError("Nothing to type into here");
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") return setError("This browser can't record audio");
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream);
-      chunks.current = [];
-      cancelled.current = false;
-      mr.ondataavailable = (e) => {
-        if (e.data.size) chunks.current.push(e.data);
-      };
-      mr.start();
-      setRecSecs(0);
-      setError(null);
-      setRec({ started: now(), mr, target });
-    } catch {
-      setError("Allow the microphone to dictate");
-    }
+    void dictation.start(target);
   }
-
-  function stopRec(cancel: boolean): Promise<void> {
-    const r = rec;
-    if (!r) return Promise.resolve();
-    setRec(null);
-    cancelled.current = cancel;
-    return new Promise((resolve) => {
-      r.mr.onstop = async () => {
-        r.mr.stream.getTracks().forEach((t) => t.stop());
-        if (cancelled.current) return resolve();
-        const blob = new Blob(chunks.current, { type: r.mr.mimeType || "audio/webm" });
-        setTranscribing(true);
-        try {
-          const res = await fetch("/api/stt", { method: "POST", body: blob, headers: { "Content-Type": blob.type } });
-          const d = (await res.json().catch(() => ({}))) as { text?: string; seconds?: number; error?: string };
-          if (!res.ok || typeof d.text !== "string") throw new Error(d.error ?? "Dictation failed");
-          const words = d.text.trim();
-          if (words) {
-            if (r.target === "__chat") setDraft((t) => (t ? `${t.trimEnd()} ` : "") + words);
-            else setVals((v) => ({ ...v, [r.target]: (str(v, r.target) ? `${str(v, r.target).trimEnd()} ` : "") + words }));
-          }
-          onNote(`Dictated ${Math.max(1, Math.round(d.seconds ?? (now() - r.started) / 1000))} s · free · on this server`, "mic");
-        } catch (e) {
-          setError(e instanceof Error ? e.message : "Dictation failed");
-        }
-        setTranscribing(false);
-        resolve();
-      };
-      r.mr.stop();
-    });
-  }
-
-  // Esc cancels a recording.
-  useEffect(() => {
-    if (!rec) return;
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setRec(null);
-      cancelled.current = true;
-      rec.mr.onstop = () => rec.mr.stream.getTracks().forEach((t) => t.stop());
-      rec.mr.stop();
-    };
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [rec]);
 
   // ---------- Rendering ----------
 
@@ -694,7 +602,7 @@ export function ChatBox({
   const optionalClosed = fields.filter((f): f is TextField => f.t === "text" && !f.main && Boolean(f.optional) && !opened.has(f.id) && !str(vals, f.id));
   const extras = fields.filter((f): f is TextField => f.t === "text" && !f.main && (!f.optional || opened.has(f.id) || Boolean(str(vals, f.id))));
   const groupOf = GROUPS.findIndex((g) => g.types.includes(cmd));
-  const sendLabel = assistant ? "Ask the assistant" : `${def.action(vals)}${price ? ` · ${price}` : ""}${saveTo && def.key !== "character" && def.key !== "avatar" ? ` · saves to ${saveTo}` : ""}`;
+  const sendLabel = `${def.action(vals)}${price ? ` · ${price}` : ""}${saveTo && def.key !== "character" && def.key !== "avatar" ? ` · saves to ${saveTo}` : ""}`;
   const chip = "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-chip px-1.5 py-[3px] text-caption text-ink outline-none transition-colors hover:bg-surface-3 focus-visible:bg-surface-3";
   const slotCls =
     "inline-flex max-w-52 items-center gap-1.5 whitespace-nowrap rounded-control border border-dashed border-line-strong px-2 py-[3px] text-caption text-ink-muted outline-none hover:border-brand-mist hover:text-ink focus-visible:border-brand-mist";
@@ -720,7 +628,7 @@ export function ChatBox({
         }}
       />
 
-      {!assistant && (slots.length > 0 || optionalClosed.length > 0) && (
+      {(slots.length > 0 || optionalClosed.length > 0) && (
         <div className="flex flex-wrap gap-1.5 px-1 pt-0.5 pb-1.5">
           {slots.map((f) => {
             const a = asset(vals, f.id);
@@ -754,66 +662,65 @@ export function ChatBox({
         </div>
       )}
 
-      {!assistant &&
-        extras.map((f) => (
-          <div key={f.id} className="flex items-start gap-2 border-b border-line px-1.5 py-1">
-            <label htmlFor={`x_${f.id}`} className="w-[92px] shrink-0 pt-[3px] text-caption text-ink-faint">
-              {f.label}
-            </label>
-            {f.multi ? (
-              <textarea
-                id={`x_${f.id}`}
-                rows={2}
-                maxLength={f.max}
-                placeholder={f.ph}
-                value={str(vals, f.id)}
-                onFocus={() => setFocusField(f.id)}
-                onChange={(e) => set(f.id, e.target.value)}
-                className="min-w-0 flex-1 resize-none bg-transparent py-[3px] text-caption text-ink outline-none placeholder:text-ink-faint"
-              />
-            ) : (
-              <input
-                id={`x_${f.id}`}
-                maxLength={f.max}
-                placeholder={f.ph}
-                autoComplete="off"
-                value={str(vals, f.id)}
-                onFocus={() => setFocusField(f.id)}
-                onChange={(e) => set(f.id, e.target.value)}
-                className="min-w-0 flex-1 bg-transparent py-[3px] text-caption text-ink outline-none placeholder:text-ink-faint"
-              />
-            )}
-            {f.optional && (
-              <button
-                type="button"
-                aria-label={`Remove ${f.label.toLowerCase()}`}
-                title="Remove"
-                onClick={() => {
-                  setOpened((s) => {
-                    const n = new Set(s);
-                    n.delete(f.id);
-                    return n;
-                  });
-                  set(f.id, "");
-                }}
-                className="flex size-5 items-center justify-center rounded-chip text-ink-muted hover:bg-surface-3 hover:text-ink"
-              >
-                <Icon name="x" className="size-3" />
-              </button>
-            )}
-          </div>
-        ))}
+      {extras.map((f) => (
+        <div key={f.id} className="flex items-start gap-2 border-b border-line px-1.5 py-1">
+          <label htmlFor={`x_${f.id}`} className="w-[92px] shrink-0 pt-[3px] text-caption text-ink-faint">
+            {f.label}
+          </label>
+          {f.multi ? (
+            <textarea
+              id={`x_${f.id}`}
+              rows={2}
+              maxLength={f.max}
+              placeholder={f.ph}
+              value={str(vals, f.id)}
+              onFocus={() => setFocusField(f.id)}
+              onChange={(e) => set(f.id, e.target.value)}
+              className="min-w-0 flex-1 resize-none bg-transparent py-[3px] text-caption text-ink outline-none placeholder:text-ink-faint"
+            />
+          ) : (
+            <input
+              id={`x_${f.id}`}
+              maxLength={f.max}
+              placeholder={f.ph}
+              autoComplete="off"
+              value={str(vals, f.id)}
+              onFocus={() => setFocusField(f.id)}
+              onChange={(e) => set(f.id, e.target.value)}
+              className="min-w-0 flex-1 bg-transparent py-[3px] text-caption text-ink outline-none placeholder:text-ink-faint"
+            />
+          )}
+          {f.optional && (
+            <button
+              type="button"
+              aria-label={`Remove ${f.label.toLowerCase()}`}
+              title="Remove"
+              onClick={() => {
+                setOpened((s) => {
+                  const n = new Set(s);
+                  n.delete(f.id);
+                  return n;
+                });
+                set(f.id, "");
+              }}
+              className="flex size-5 items-center justify-center rounded-chip text-ink-muted hover:bg-surface-3 hover:text-ink"
+            >
+              <Icon name="x" className="size-3" />
+            </button>
+          )}
+        </div>
+      ))}
 
-      {assistant || mainField ? (
+      {mainField ? (
         <textarea
           ref={main}
           rows={1}
-          aria-label={assistant ? "Message the assistant" : mainField!.label}
-          maxLength={assistant ? 4000 : mainField!.max}
-          placeholder={rec ? "Listening…" : assistant ? "Ask Gen anything" : mainField!.ph}
-          value={assistant ? draft : str(vals, mainField!.id)}
+          aria-label={mainField.label}
+          maxLength={mainField.max}
+          placeholder={dictation.recording ? "Listening…" : mainField.ph}
+          value={str(vals, mainField.id)}
           onFocus={() => setFocusField(null)}
-          onChange={(e) => (assistant ? setDraft(e.target.value) : set(mainField!.id, e.target.value))}
+          onChange={(e) => set(mainField.id, e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
@@ -826,144 +733,107 @@ export function ChatBox({
         def.hint && <p className="px-1.5 py-[5px] text-caption text-ink-faint">{def.hint}</p>
       )}
 
-      {!assistant && (
-        <div
-          ref={line}
-          onScroll={(e) => setFade(e.currentTarget.scrollWidth - e.currentTarget.clientWidth - e.currentTarget.scrollLeft > 2)}
-          onWheel={(e) => {
-            const l = e.currentTarget;
-            if (l.scrollWidth > l.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) l.scrollLeft += e.deltaY;
-          }}
-          className={cn("flex flex-nowrap items-center gap-px overflow-x-auto px-0.5 pt-1 [scrollbar-width:none]", fade && "[mask-image:linear-gradient(to_right,#000_calc(100%-28px),transparent)]")}
-        >
-          <span className="inline-flex shrink-0 items-center gap-1 py-[3px] pr-1.5 pl-0.5 text-caption font-medium whitespace-nowrap text-brand-mist">
-            <Icon name={def.icon} className="size-3.5" />
-            {def.name}
-          </span>
-          {settings.length > 0 && <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-line-strong" />}
-          {settings.map((f) => {
-            if (f.t === "sel") {
-              const o = f.opts.find((x) => x.value === vals[f.id]);
-              const label = o?.label ?? "—";
-              const short = f.id === "char" && !vals[f.id] ? "" : (o?.short ?? label);
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  aria-haspopup="listbox"
-                  aria-label={`${f.label}: ${label}`}
-                  title={`${f.label}: ${label}${f.tip ? ` — ${f.tip}` : ""}`}
-                  onClick={(e) => menu.toggle(`sel:${f.id}`, e.currentTarget)}
-                  className={cn(chip, openMenu?.key === `sel:${f.id}` && "bg-surface-3")}
-                >
-                  {o?.glyph ?? <Icon name={f.id === "char" ? "user" : f.icon} className="size-3.5 text-ink-faint" />}
-                  {short && <span>{short}</span>}
-                </button>
-              );
-            }
-            if (f.t === "tog") {
-              const on = Boolean(vals[f.id]);
-              return (
-                <button key={f.id} type="button" role="switch" aria-checked={on} aria-label={f.label} title={`${f.label}: ${on ? "on" : "off"}${f.tip ? ` — ${f.tip}` : ""}`} onClick={() => set(f.id, !on)} className={cn(chip, "relative")}>
-                  <Icon name={f.icon} className={cn("size-[15px]", on ? "text-brand-mist" : "text-ink-faint")} />
-                  {!on && <span aria-hidden="true" className="absolute top-1/2 left-1/2 h-px w-4 -translate-x-1/2 -translate-y-1/2 -rotate-45 bg-ink-faint" />}
-                </button>
-              );
-            }
+      <div
+        ref={line}
+        onScroll={(e) => setFade(e.currentTarget.scrollWidth - e.currentTarget.clientWidth - e.currentTarget.scrollLeft > 2)}
+        onWheel={(e) => {
+          const l = e.currentTarget;
+          if (l.scrollWidth > l.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) l.scrollLeft += e.deltaY;
+        }}
+        className={cn("flex flex-nowrap items-center gap-px overflow-x-auto px-0.5 pt-1 [scrollbar-width:none]", fade && "[mask-image:linear-gradient(to_right,#000_calc(100%-28px),transparent)]")}
+      >
+        <span className="inline-flex shrink-0 items-center gap-1 py-[3px] pr-1.5 pl-0.5 text-caption font-medium whitespace-nowrap text-brand-mist">
+          <Icon name={def.icon} className="size-3.5" />
+          {def.name}
+        </span>
+        {settings.length > 0 && <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-line-strong" />}
+        {settings.map((f) => {
+          if (f.t === "sel") {
+            const o = f.opts.find((x) => x.value === vals[f.id]);
+            const label = o?.label ?? "—";
+            const short = f.id === "char" && !vals[f.id] ? "" : (o?.short ?? label);
             return (
-              <button key={f.id} type="button" aria-haspopup="dialog" aria-label={`${f.label}: ${f.fmt(num(vals, f.id))}`} title={`${f.label}: ${f.fmt(num(vals, f.id))}`} onClick={(e) => menu.toggle(`rng:${f.id}`, e.currentTarget)} className={chip}>
-                <Icon name={f.icon} className="size-3.5 text-ink-faint" />
-                <span>{f.fmt(num(vals, f.id))}</span>
+              <button
+                key={f.id}
+                type="button"
+                aria-haspopup="listbox"
+                aria-label={`${f.label}: ${label}`}
+                title={`${f.label}: ${label}${f.tip ? ` — ${f.tip}` : ""}`}
+                onClick={(e) => menu.toggle(`sel:${f.id}`, e.currentTarget)}
+                className={cn(chip, openMenu?.key === `sel:${f.id}` && "bg-surface-3")}
+              >
+                {o?.glyph ?? <Icon name={f.id === "char" ? "user" : f.icon} className="size-3.5 text-ink-faint" />}
+                {short && <span>{short}</span>}
+              </button>
+            );
+          }
+          if (f.t === "tog") {
+            const on = Boolean(vals[f.id]);
+            return (
+              <button key={f.id} type="button" role="switch" aria-checked={on} aria-label={f.label} title={`${f.label}: ${on ? "on" : "off"}${f.tip ? ` — ${f.tip}` : ""}`} onClick={() => set(f.id, !on)} className={cn(chip, "relative")}>
+                <Icon name={f.icon} className={cn("size-[15px]", on ? "text-brand-mist" : "text-ink-faint")} />
+                {!on && <span aria-hidden="true" className="absolute top-1/2 left-1/2 h-px w-4 -translate-x-1/2 -translate-y-1/2 -rotate-45 bg-ink-faint" />}
+              </button>
+            );
+          }
+          return (
+            <button key={f.id} type="button" aria-haspopup="dialog" aria-label={`${f.label}: ${f.fmt(num(vals, f.id))}`} title={`${f.label}: ${f.fmt(num(vals, f.id))}`} onClick={(e) => menu.toggle(`rng:${f.id}`, e.currentTarget)} className={chip}>
+              <Icon name={f.icon} className="size-3.5 text-ink-faint" />
+              <span>{f.fmt(num(vals, f.id))}</span>
+            </button>
+          );
+        })}
+        <span aria-hidden="true" className="w-4 shrink-0" />
+      </div>
+
+      <div className="mt-1 flex items-center gap-0.5">
+        {/* Wide screens: one button per group. Phones: one menu holding every type. */}
+        <div className="hidden items-center gap-0.5 sm:flex">
+          {GROUPS.map((g, gi) => {
+            const active = gi === groupOf;
+            const k = active ? cmd : lastInGroup[gi];
+            return (
+              <button key={g.name} type="button" aria-haspopup="listbox" aria-label={g.name} data-tip={g.name} onClick={(e) => menu.toggle(`grp:${gi}`, e.currentTarget)} className={cn(toolBtn, active && toolOn)}>
+                <Icon name={g.icon ?? typeOf(k).icon} className="size-4" />
               </button>
             );
           })}
-          <span aria-hidden="true" className="w-4 shrink-0" />
         </div>
-      )}
-
-      <div className="mt-1 flex items-center gap-0.5">
-        {/* Assistant on: which chat you are in, and the others. */}
-        {assistant && (
-          <button
-            type="button"
-            aria-haspopup="listbox"
-            aria-label={`Chat: ${chat.session?.title ?? "New chat"}`}
-            title={chat.session?.title ?? "New chat"}
-            onClick={(e) => menu.toggle("chats", e.currentTarget)}
-            className="inline-flex h-[30px] max-w-[46%] min-w-0 items-center gap-1.5 rounded-control px-2 text-caption text-ink-muted transition-colors hover:bg-white/[0.07] hover:text-ink"
-          >
-            <Icon name="list" className="size-3.5 shrink-0" />
-            <span className="truncate">{chat.session?.title ?? "New chat"}</span>
-            <Icon name="chevronDown" className="size-3 shrink-0" />
-          </button>
-        )}
-        {/* Wide screens: one button per group. Phones: one menu holding every type. */}
-        {!assistant && (
-          <>
-            <div className="hidden items-center gap-0.5 sm:flex">
-              {GROUPS.map((g, gi) => {
-                const active = gi === groupOf;
-                const k = active ? cmd : lastInGroup[gi];
-                return (
-                  <button key={g.name} type="button" aria-haspopup="listbox" aria-label={g.name} data-tip={g.name} onClick={(e) => menu.toggle(`grp:${gi}`, e.currentTarget)} className={cn(toolBtn, active && toolOn)}>
-                    <Icon name={g.icon ?? typeOf(k).icon} className="size-4" />
-                  </button>
-                );
-              })}
-            </div>
-            <button type="button" aria-haspopup="listbox" aria-label="Choose what to make" onClick={(e) => menu.toggle("all", e.currentTarget)} className="flex h-[30px] items-center gap-1 rounded-control bg-surface-3 px-2 text-brand-mist sm:hidden">
-              <Icon name={def.icon} className="size-4" />
-              <Icon name="chevronDown" className="size-3 rotate-180" />
-            </button>
-          </>
-        )}
+        <button type="button" aria-haspopup="listbox" aria-label="Choose what to make" onClick={(e) => menu.toggle("all", e.currentTarget)} className="flex h-[30px] items-center gap-1 rounded-control bg-surface-3 px-2 text-brand-mist sm:hidden">
+          <Icon name={def.icon} className="size-4" />
+          <Icon name="chevronDown" className="size-3 rotate-180" />
+        </button>
         <span className="flex-1" />
         {error && (
           <span role="alert" className="mr-1.5 truncate text-right text-micro text-danger">
             {error}
           </span>
         )}
-        {rec ? (
+        {dictation.recording ? (
           <span className="mr-1 flex items-center gap-1.5 text-micro text-danger">
             <span className="size-[7px] animate-pulse rounded-full bg-danger" />
-            {Math.floor(recSecs / 60)}:{String(recSecs % 60).padStart(2, "0")}
+            {dictation.time}
           </span>
         ) : (
           !error && price && <span className="mr-1 text-micro whitespace-nowrap text-ink-faint">{price}</span>
         )}
         <button
           type="button"
-          role="switch"
-          aria-checked={assistant}
-          aria-label="Assistant"
-          data-tip={assistant ? "Assistant on: chat only" : "Assistant off: settings"}
-          onClick={() => {
-            menu.close();
-            setError(null);
-            setAssistant(!assistant);
-            requestAnimationFrame(() => main.current?.focus());
-          }}
-          className={cn(toolBtn, assistant && toolOn)}
+          aria-pressed={dictation.recording}
+          aria-label={dictation.recording ? "Stop dictating" : "Dictate"}
+          data-tip={dictation.recording ? "Stop (Esc cancels)" : dictation.transcribing ? "Writing it down…" : "Dictate"}
+          disabled={dictation.transcribing}
+          onClick={dictate}
+          className={cn(toolBtn, "disabled:opacity-50", dictation.recording && "bg-danger-soft text-danger")}
         >
-          <Icon name="sparkles" className="size-4" />
+          <Icon name={dictation.recording ? "stop" : dictation.transcribing ? "refresh" : "mic"} className={cn("size-4", dictation.transcribing && "animate-spin")} />
         </button>
         <button
           type="button"
-          aria-pressed={Boolean(rec)}
-          aria-label={rec ? "Stop dictating" : "Dictate"}
-          data-tip={rec ? "Stop (Esc cancels)" : transcribing ? "Writing it down…" : "Dictate"}
-          disabled={transcribing}
-          onClick={() => void (rec ? stopRec(false) : startRec())}
-          className={cn(toolBtn, "disabled:opacity-50", rec && "bg-danger-soft text-danger")}
-        >
-          <Icon name={rec ? "stop" : transcribing ? "refresh" : "mic"} className={cn("size-4", transcribing && "animate-spin")} />
-        </button>
-        <button
-          type="button"
-          aria-label={assistant ? "Send" : def.action(vals)}
+          aria-label={def.action(vals)}
           data-tip={sendLabel}
           data-tip-pos="end"
-          disabled={busy || (assistant && chat.busy)}
+          disabled={busy}
           onClick={() => void send()}
           className="flex size-[30px] items-center justify-center rounded-full bg-brand-mist text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
         >
@@ -977,24 +847,6 @@ export function ChatBox({
           title={openGroup.name}
           onClose={menu.close}
           items={openGroup.types.map((k) => ({ key: k, label: typeOf(k).name, note: typeOf(k).sd, icon: <Icon name={typeOf(k).icon} className="size-4 text-brand-mist" />, active: k === cmd, onSelect: () => choose(k) }))}
-        />
-      )}
-      {openMenu?.key === "chats" && (
-        <Menu
-          anchor={openMenu.el}
-          title="Chats"
-          onClose={menu.close}
-          items={[
-            { key: "new", label: "New chat", icon: <Icon name="plus" className="size-3.5 text-brand-mist" />, active: !chat.session, onSelect: () => chat.setSession(null) },
-            ...(chat.sessions.length ? [{ heading: "Recent" }] : []),
-            ...chat.sessions.map((s) => ({
-              key: s.id,
-              label: s.title.length > 42 ? `${s.title.slice(0, 41)}…` : s.title,
-              note: ago(s.updatedAt),
-              active: chat.session?.id === s.id,
-              onSelect: () => void chat.openSession(s.id),
-            })),
-          ]}
         />
       )}
       {openMenu?.key === "all" && (

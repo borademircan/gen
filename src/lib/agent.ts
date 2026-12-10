@@ -1,5 +1,6 @@
 import { createSdkMcpServer, tool, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { and, asc, desc, eq, gte, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import sharp from "sharp";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
@@ -15,6 +16,7 @@ import { listCharacters } from "@/lib/characters";
 import { lookupLoraLink, searchLoras, type LoraHit } from "@/lib/loras";
 import { refreshSecrets } from "@/lib/secrets";
 import { runClaude } from "@/lib/claude-cli";
+import { publicUrl, readObject } from "@/lib/storage";
 import {
   cancelGeneration,
   createAnimationEdit,
@@ -1186,16 +1188,36 @@ function displayBlocks(m: SDKMessage): { role: "user" | "assistant"; content: un
   return null;
 }
 
+const MAX_ATTACHMENTS = 4;
+
+/** The person's own uploads attached to a message: pictures and audio, in the order they were sent. */
+async function ownAttachments(user: User, ids: string[]) {
+  const wanted = [...new Set(ids)];
+  if (!wanted.length) return [];
+  if (wanted.length > MAX_ATTACHMENTS) throw new InputError(`Attach up to ${MAX_ATTACHMENTS} files`);
+  if (!wanted.every((x) => z.string().uuid().safeParse(x).success)) throw new InputError("An attached file wasn't found");
+  const rows = await db()
+    .select()
+    .from(schema.assets)
+    .where(and(inArray(schema.assets.id, wanted), eq(schema.assets.uploadedBy, user.id)));
+  return wanted.map((x) => {
+    const asset = rows.find((r) => r.id === x);
+    if (!asset || (asset.type !== "image" && asset.type !== "audio")) throw new InputError("An attached file wasn't found");
+    return asset;
+  });
+}
+
 /**
  * One turn: saves your message, then runs Claude (through Claude Code) with this app's tools
  * until it answers. The conversation continues the chat's Claude Code session.
  */
-export async function runTurn(user: User, sessionId: string, text: string, onEvent: (e: AgentEvent) => void = () => {}, opts: { page?: string } = {}) {
+export async function runTurn(user: User, sessionId: string, text: string, onEvent: (e: AgentEvent) => void = () => {}, opts: { page?: string; attachments?: string[] } = {}) {
   const message = text.trim();
   if (!message) throw new InputError("Write a message");
   if (message.length > MAX_MESSAGE_CHARS) throw new InputError(`Keep messages under ${MAX_MESSAGE_CHARS} characters`);
   const session = await ownSession(user, sessionId);
   if (!session) throw new InputError("Chat not found");
+  const attached = await ownAttachments(user, opts.attachments ?? []);
   if (busy.has(sessionId)) throw new InputError("The assistant is still answering the last message");
   busy.add(sessionId);
 
@@ -1212,14 +1234,30 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
   });
 
   try {
-    onEvent({ type: "message", message: await saveMessage(sessionId, "user", [{ type: "text", text: message }]) });
+    const shown = attached.map((x) => ({ type: "attachment", assetId: x.id, media: x.type, url: publicUrl(x.storageKey) }));
+    onEvent({ type: "message", message: await saveMessage(sessionId, "user", [...shown, { type: "text", text: message }]) });
     if (session.title === "New chat") {
       await db().update(agentSessions).set({ title: clip(message, 57) }).where(eq(agentSessions.id, sessionId));
     }
     // Messages are saved as they arrive, so a turn that fails part-way still shows what happened.
+    // Where they are and what's attached is context for Claude, not part of the saved message.
+    const context = [
+      opts.page ? `[The person has this page open: ${opts.page}]` : "",
+      ...attached.map((x) =>
+        x.type === "image"
+          ? `[Attached picture, shown above: asset id ${x.id}${x.width && x.height ? `, ${x.width}×${x.height}` : ""}]`
+          : `[Attached audio (you can't hear it): asset id ${x.id}${x.durationS ? `, ${x.durationS} s` : ""}]`,
+      ),
+    ].filter(Boolean);
+    const images = await Promise.all(
+      attached
+        .filter((x) => x.type === "image")
+        // Small enough for Claude to take; the tools use the original.
+        .map(async (x) => ({ data: await sharp(await readObject(x.storageKey)).rotate().resize(1568, 1568, { fit: "inside", withoutEnlargement: true }).webp({ quality: 85 }).toBuffer(), contentType: "image/webp" })),
+    );
     const result = await runClaude({
-      // Where they are is context for Claude, not part of the saved message.
-      prompt: opts.page ? `[The person has this page open: ${opts.page}]\n\n${message}` : message,
+      prompt: [...context, message].join("\n\n"),
+      images,
       systemPrompt: SYSTEM,
       server: { name: SERVER, config: server, toolNames: Object.keys(TOOLS) },
       resume: session.cliSessionId,
