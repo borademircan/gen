@@ -1079,10 +1079,6 @@ export function StudioEditor({
               </label>
             ))}
           </div>
-          <p className="text-caption text-ink-faint">
-            <Kbd>Space</Kbd> play or pause · <Kbd>←</Kbd> <Kbd>→</Kbd> one frame · <Kbd>Shift</Kbd> + <Kbd>←</Kbd> <Kbd>→</Kbd> ten frames · <Kbd>S</Kbd> split · <Kbd>Delete</Kbd> remove ·{" "}
-            {view === "time" ? "drag a scene's edges to trim it · drag a sound to move it · Ctrl or ⌘ + scroll zooms" : view === "board" ? "each image is a shot's first frame: describe the shot, then Animate" : "click a transition to change it"}
-          </p>
         </div>
 
         {/* The selection's settings: in the side column's details, or beside the editor when that isn't on screen. */}
@@ -1384,10 +1380,6 @@ export function StudioEditor({
 }
 
 const TILE = "flex size-16 items-center justify-center rounded-card border border-line bg-surface-2 text-ink-soft transition-colors hover:border-accent/50 hover:bg-surface-3 hover:text-ink";
-
-function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="rounded-chip border border-line-strong bg-surface-2 px-1 font-mono text-micro text-ink-soft">{children}</kbd>;
-}
 
 function MenuTile({ icon, label, onClick }: { icon: IconName; label: string; onClick: () => void }) {
   return (
