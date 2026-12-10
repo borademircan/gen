@@ -14,6 +14,7 @@ import { uploadToFal } from "@/lib/providers/fal";
 import { needsRehost, singleLayoutLora } from "@/lib/loras";
 import { refreshSecrets, secret } from "@/lib/secrets";
 import { audioDurationSeconds } from "@/lib/audio";
+import { levelSpeech } from "@/lib/loudness";
 import { imageDimensions, imageTypeOf } from "@/lib/image-size";
 import type { ImageInputs, StartImage, TalkInputs, TrainingInputs, TtsInputs, VideoInputs } from "@/lib/providers/types";
 import { deleteObject, extForContentType, putObject, readObject } from "@/lib/storage";
@@ -387,8 +388,10 @@ async function finalize(gen: Generation, model: Model) {
       // Trust the bytes over the provider's label (fal calls some PNGs JPEG).
       const contentType = (o.contentType.startsWith("image/") && imageTypeOf(data)) || o.contentType;
       const key = `generations/${gen.id}/${i}.${extForContentType(contentType)}`;
-      await putObject(key, data, contentType);
       const isAudio = o.contentType.startsWith("audio/");
+      // Speech is saved at a normal level; music is left as it was mixed.
+      const speech = isAudio && gen.kind === "tts" && !gen.inputs.music;
+      await putObject(key, speech ? await levelSpeech(data, contentType) : data, contentType);
       const isText = o.contentType.startsWith("text/");
       // Speech outputs carry no length, so measure it (talking clips are billed by it).
       const measured = isAudio && o.durationS == null ? audioDurationSeconds(data, o.contentType) : null;

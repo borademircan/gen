@@ -8,6 +8,7 @@ import { db, schema } from "@/db";
 import type { Model } from "@/db/schema";
 import { audioDurationSeconds } from "@/lib/audio";
 import { runClaude } from "@/lib/claude-cli";
+import { levelSpeech } from "@/lib/loudness";
 import { MICROS } from "@/lib/pricing";
 import { refreshSecrets, secret } from "@/lib/secrets";
 import { makeSunoSong } from "@/lib/providers/suno";
@@ -159,7 +160,7 @@ async function speak(model: Model, voice: string, text: string): Promise<{ audio
     audio = Buffer.from(await res.arrayBuffer());
   }
   const seconds = audioDurationSeconds(audio, o.contentType) ?? (await probeSeconds(audio));
-  return { audio, contentType: o.contentType, seconds };
+  return { audio: await levelSpeech(audio, o.contentType), contentType: o.contentType, seconds };
 }
 
 async function probeSeconds(audio: Buffer): Promise<number> {
