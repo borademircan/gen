@@ -40,6 +40,7 @@ import type { ModelOption } from "../create-image";
 import { postGeneration, useGenerationStreams } from "../use-generation-streams";
 import { VoicePreview } from "../voice-preview";
 import { useClipCache } from "./clip-cache";
+import { recordChange, startHistory, stepBack, stepForward, type ChangeStamp } from "./history";
 import { LoudnessMeter, loudnessAt, setLoudness, SoundShape, useLoudness } from "./sound-shape";
 import { STUDIO_CHANGED } from "./studio-events";
 import { Icon, IconButton, TransitionIcon, tipAt, type IconName } from "./studio-icons";
@@ -107,6 +108,8 @@ function Level({ icon, label, value, onChange }: { icon: IconName; label: string
 
 const isTyping = (el: EventTarget | null) => el instanceof HTMLElement && !!el.closest("input, textarea, select, [contenteditable=true]");
 const assetOf = (s: Scene) => (s.type === "video" || s.type === "image" ? s.assetId : undefined);
+/** The shortest piece a sound can be trimmed or split to. */
+const MIN_SOUND_S = 0.1;
 const SOUND_LABEL: Record<Sound["kind"], string> = { voice: "Voice-over", music: "Music" };
 const SOUND_COLOR: Record<Sound["kind"], string> = { voice: tint("var(--color-port-audio)"), music: tint("var(--color-port-text)") };
 // Where the sound lanes sit on the timeline, under the scenes.
@@ -136,7 +139,26 @@ export function StudioEditor({
 }) {
   const router = useRouter();
   const [name, setName] = useState(project.name);
-  const [tl, setTl] = useState<Timeline>(project.timeline);
+  const [history, setHistory] = useState(() => startHistory(project.timeline));
+  const tl = history.now;
+  // One press of the mouse (a drag, a click) is one step to undo; so is a burst of typing.
+  const press = useRef({ id: 0, held: false });
+  useEffect(() => {
+    const down = () => (press.current = { id: press.current.id + 1, held: true });
+    const up = () => (press.current = { ...press.current, held: false });
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
+  }, []);
+  const setTl = useCallback((next: Timeline | ((prev: Timeline) => Timeline)) => {
+    const stamp: ChangeStamp = { press: press.current.id, held: press.current.held, at: performance.now() };
+    setHistory((h) => recordChange(h, typeof next === "function" ? next(h.now) : next, stamp));
+  }, []);
   const [uploaded, setUploaded] = useState<MediaItem[]>([]);
   const [uploadedAudio, setUploadedAudio] = useState<SoundItem[]>([]);
   const [t, setT] = useState(0);
@@ -191,26 +213,42 @@ export function StudioEditor({
 
   // A generated scene's clip is ready: it becomes an ordinary video scene (the server does the same on load).
   // Adjusted while rendering, once per newly finished job.
+  const withFinished = (t: Timeline): Timeline => ({
+    ...t,
+    scenes: t.scenes.map((sc): Scene => {
+      const clip = sc.type === "gen" ? readyClips.get(sc.generationId) : undefined;
+      return clip ? { id: sc.id, type: "video", name: sc.name, d: sc.d, assetId: clip.id, inS: 0, ...(sc.prompt ? { prompt: sc.prompt } : {}), ...(sc.levels ? { levels: sc.levels } : {}) } : sc;
+    }),
+    sounds: t.sounds.map((so): Sound => {
+      const a = !so.assetId && so.generationId ? readyVoices.get(so.generationId) : undefined;
+      return a ? { ...so, assetId: a.id, d: a.durationS ?? so.d } : so;
+    }),
+  });
   const readyKey = [...readyClips.keys(), ...readyVoices.keys()].sort().join(",");
   const [appliedKey, setAppliedKey] = useState("");
   if (readyKey !== appliedKey) {
     setAppliedKey(readyKey);
-    if (tl.scenes.some((sc) => sc.type === "gen" && readyClips.has(sc.generationId))) {
-      setTl({
-        ...tl,
-        scenes: tl.scenes.map((sc): Scene => (sc.type === "gen" && readyClips.has(sc.generationId) ? { id: sc.id, type: "video", name: sc.name, d: sc.d, assetId: readyClips.get(sc.generationId)!.id, inS: 0, ...(sc.prompt ? { prompt: sc.prompt } : {}), ...(sc.levels ? { levels: sc.levels } : {}) } : sc)),
-      });
-    }
-    if (tl.sounds.some((so) => !so.assetId && so.generationId && readyVoices.has(so.generationId))) {
-      setTl((prev) => ({
-        ...prev,
-        sounds: prev.sounds.map((so): Sound => {
-          const a = !so.assetId && so.generationId ? readyVoices.get(so.generationId) : undefined;
-          return a ? { ...so, assetId: a.id, d: a.durationS ?? so.d } : so;
-        }),
-      }));
-    }
+    setHistory((h) => ({ ...h, now: withFinished(h.now) }));
   }
+
+  // ---------- Undo and redo ----------
+  function travel(step: typeof stepBack) {
+    const next = step(history);
+    if (next === history) return;
+    // A step from before a clip or voice was finished gets it filled in too.
+    const now = withFinished(next.now);
+    setHistory({ ...next, now });
+    setPlaying(false);
+    if (!sel) return;
+    if (sel.k === "t") return setSel(sel.i < now.transitions.length ? sel : null);
+    // Keep the same thing selected, or the one before it when it's gone (the first half of an undone split).
+    const ids = (t: Timeline) => (sel.k === "s" ? t.scenes : sel.k === "a" ? t.sounds : t.overlays).map((x) => x.id);
+    const still = ids(now);
+    const keep = ids(tl).slice(0, sel.i + 1).findLast((id) => still.includes(id));
+    setSel(keep ? { k: sel.k, i: still.indexOf(keep) } : null);
+  }
+  const undo = () => travel(stepBack);
+  const redo = () => travel(stepForward);
 
   // ---------- Saving: shortly after each change, and right before a render ----------
   const latest = useRef({ name, tl });
@@ -259,7 +297,7 @@ export function StudioEditor({
     };
     window.addEventListener(STUDIO_CHANGED, reload);
     return () => window.removeEventListener(STUDIO_CHANGED, reload);
-  }, [project.id, router, addGen]);
+  }, [project.id, router, addGen, setTl]);
 
   // ---------- Time ----------
   const tRef = useRef(t);
@@ -416,7 +454,10 @@ export function StudioEditor({
     setSel({ k: "s", i: j });
   }
 
+  /** Cuts what's selected at the playhead: a voice-over or music track, else the scene there. */
   function split() {
+    if (sel?.k === "a" && tl.sounds[sel.i]) return splitSound(sel.i);
+    if (sel?.k === "o" && tl.overlays[sel.i]) return setNote("An overlay can't be split. Select a scene, voice-over or music track first.");
     if (!tl.scenes.length) return;
     const i = sceneAt(tl, tRef.current);
     const s = tl.scenes[i];
@@ -466,6 +507,23 @@ export function StudioEditor({
     apply((d) => {
       d.sounds[k] = { ...d.sounds[k], ...patch };
     });
+  }
+
+  function splitSound(k: number) {
+    const x = tl.sounds[k];
+    const what = x.kind === "voice" ? "voice-over" : "music";
+    if (!x.assetId) return setNote(`Wait for the ${what} to finish before splitting it.`);
+    if (tl.sounds.length >= MAX_SOUNDS) return setNote(`A video can have at most ${MAX_SOUNDS} sounds.`);
+    const local = snapToFrame(tRef.current - x.start);
+    if (local < MIN_SOUND_S || x.d - local < MIN_SOUND_S) return setNote(`To split the ${what}, put the playhead inside it.`);
+    setNote(null);
+    apply((d) => {
+      // The fades stay at the outer ends, so the two halves play on without a dip.
+      const a: Sound = { ...x, d: local, fadeIn: Math.min(x.fadeIn, local), fadeOut: 0 };
+      const b: Sound = { ...x, id: newId(), name: `${x.name} (2)`.slice(0, 80), start: snapToFrame(x.start + local), inS: snapToFrame(x.inS + local), d: snapToFrame(x.d - local), fadeIn: 0, fadeOut: Math.min(x.fadeOut, x.d - local) };
+      d.sounds.splice(k, 1, a, b);
+    });
+    setSel({ k: "a", i: k + 1 });
   }
 
   function removeSound(k: number) {
@@ -581,10 +639,19 @@ export function StudioEditor({
     else setNote("Couldn't delete the project");
   }
 
-  // ---------- Keys: Space play/pause, ←/→ a frame (Shift: 10), S split, Delete removes the scene, Esc closes the picker ----------
+  // ---------- Keys: Space play/pause, ←/→ a frame (Shift: 10), S split, ⌘/Ctrl+Z undo (Shift: redo), Delete removes the scene, Esc closes the picker ----------
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     keys.current = (e: KeyboardEvent) => {
+      const z = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (z === "z" || (z === "y" && e.ctrlKey)) && !modal) {
+        // In a text box, undo is the browser's own.
+        if (e.target instanceof HTMLElement && e.target.closest("textarea, [contenteditable=true], input:not([type=range], [type=checkbox], [type=color])")) return;
+        e.preventDefault();
+        if (z === "y" || e.shiftKey) redo();
+        else undo();
+        return;
+      }
       if (isTyping(e.target)) return;
       if (modal) {
         if (e.key === "Escape") setModal(null);
@@ -661,7 +728,11 @@ export function StudioEditor({
       const x0 = e.clientX;
       setSel({ k: "a", i: k });
       setPlaying(false);
+      let dragged = false;
       const mv = (ev: PointerEvent) => {
+        // A click with a slightly unsteady hand isn't a drag.
+        if (!dragged && Math.abs(ev.clientX - x0) < 3) return;
+        dragged = true;
         const dx = (ev.clientX - x0) / px;
         setTl((prev) => {
           const d = structuredClone(prev);
@@ -680,6 +751,9 @@ export function StudioEditor({
       const up = () => {
         window.removeEventListener("pointermove", mv);
         window.removeEventListener("pointerup", up);
+        // Just a click: the playhead goes there, ready to split, unless it's already placed inside this sound.
+        const inside = tRef.current > o.start && tRef.current < o.start + o.d;
+        if (!dragged && !edge && !inside) seek((x0 - rect.left) / px);
       };
       window.addEventListener("pointermove", mv);
       window.addEventListener("pointerup", up);
@@ -912,6 +986,8 @@ export function StudioEditor({
                 </div>
               )}
               <div className="flex items-center gap-0.5">
+                <UiButton icon="undo" label="Undo (⌘Z)" variant="ghost" onClick={undo} disabled={!history.past.length} />
+                <UiButton icon="redo" label="Redo (⇧⌘Z)" variant="ghost" onClick={redo} disabled={!history.future.length} />
                 <UiButton icon="music" label="Add a voice-over or music at the playhead" variant="ghost" onClick={() => setModal({ step: "sound" })} />
                 <UiButton icon="layers" label="Add animated text or graphics over the video at the playhead" variant="ghost" onClick={() => setModal({ step: "overlay" })} disabled={tl.overlays.length >= MAX_OVERLAYS} />
                 <UiButton icon="cut" label="Split at playhead (S)" variant="ghost" onClick={split} disabled={!tl.scenes.length} />
@@ -1219,6 +1295,7 @@ export function StudioEditor({
               <Seconds word="fade in" label="Fade in" max={10} value={so.fadeIn} onChange={(v) => updateSound(sel.i, { fadeIn: Math.min(10, Math.max(0, v)) })} />
               <Seconds word="out" label="Fade out" max={10} value={so.fadeOut} onChange={(v) => updateSound(sel.i, { fadeOut: Math.min(10, Math.max(0, v)) })} />
               <div className="flex shrink-0 items-center">
+                <IconButton icon="cut" label="Split at playhead (S)" variant="ghost" onClick={split} />
                 <IconButton icon={so.kind === "voice" ? "music" : "mic"} label={so.kind === "voice" ? "Move to the music lane" : "Move to the voice-over lane"} variant="ghost" onClick={() => updateSound(sel.i, { kind: so.kind === "voice" ? "music" : "voice" })} />
                 <IconButton icon="playhead" label="Start it at the playhead" variant="ghost" onClick={() => updateSound(sel.i, { start: snapToFrame(shownT) })} />
                 <IconButton icon="copy" label="Duplicate" variant="ghost" onClick={() => apply((d) => void d.sounds.splice(sel.i + 1, 0, { ...d.sounds[sel.i], id: newId(), start: snapToFrame(d.sounds[sel.i].start + d.sounds[sel.i].d) }))} disabled={tl.sounds.length >= MAX_SOUNDS} />
