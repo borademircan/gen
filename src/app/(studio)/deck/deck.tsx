@@ -9,6 +9,7 @@ import { useAssistant } from "../assistant";
 import { AssetPreview, PendingState } from "../generation-card";
 import { useGenerationStreams } from "../use-generation-streams";
 import { ChatBox, type ChatSummary } from "./chat-box";
+import { PLACES } from "./deck-sidebar";
 import { Menu, useMenu, type MenuItem } from "./menu";
 import { SideColumn, SideResizer, useSideWidth, type Note } from "./side-column";
 import type { DeckData } from "./types";
@@ -21,13 +22,6 @@ const TYPES: { value: string | null; label: string; icon: IconName; kind: string
   { value: "lipsync", label: "Talking clips", icon: "talk", kind: "lipsync" },
   { value: "voice", label: "Voice", icon: "voice", kind: "tts" },
   { value: "music", label: "Music", icon: "music", kind: "tts" },
-];
-const OPEN: { href: string; label: string; icon: IconName }[] = [
-  { href: "/characters", label: "Characters", icon: "character" },
-  { href: "/avatars", label: "Avatars", icon: "avatar" },
-  { href: "/studio", label: "Video studio", icon: "studio" },
-  { href: "/canvas", label: "Canvas", icon: "canvas" },
-  { href: "/apps", label: "Apps", icon: "apps" },
 ];
 const STATUS = [
   { value: null, label: "Any status" },
@@ -117,7 +111,7 @@ export function Deck({ data }: { data: DeckData }) {
       onSelect: () => go({ type: t.value, model: null }),
     })),
     { heading: "Open" },
-    ...OPEN.map((o) => ({ key: o.href, label: o.label, icon: <Icon name={o.icon} className="size-4 text-ink-muted" />, onSelect: () => router.push(o.href) })),
+    ...PLACES.map((o) => ({ key: o.href, label: o.label, icon: <Icon name={o.icon} className="size-4 text-ink-muted" />, onSelect: () => router.push(o.href) })),
   ];
   const filterItems: MenuItem[] = [
     ...(modelChoices.length > 1

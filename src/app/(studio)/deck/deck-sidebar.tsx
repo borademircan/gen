@@ -10,8 +10,17 @@ import { CollapseButton } from "../collapse-button";
 
 const NAV_COOKIE = "gen-nav";
 
+/** The other screens: listed here and under "Open" in the gallery's type menu. */
+export const PLACES: { href: string; label: string; icon: IconName }[] = [
+  { href: "/characters", label: "Characters", icon: "character" },
+  { href: "/avatars", label: "Avatars", icon: "avatar" },
+  { href: "/studio", label: "Video studio", icon: "studio" },
+  { href: "/canvas", label: "Canvas", icon: "canvas" },
+  { href: "/apps", label: "Apps", icon: "apps" },
+];
+
 /**
- * The menu: the three views, projects with their folders (made right here), and spending,
+ * The menu: the three views, the other screens, projects with their folders (made right here), and spending,
  * settings and your account at the bottom. Collapses to icons on wide screens; a slide-over on phones.
  */
 export function DeckSidebar({
@@ -150,6 +159,18 @@ export function DeckSidebar({
         {viewLink("/", "all", "grid", "All work")}
         {viewLink("/?view=private", "private", "lock", "Private")}
         {viewLink("/?view=uploads", "uploads", "upload", "Uploads")}
+      </nav>
+
+      <nav aria-label="Open" className="flex flex-col gap-0.5">
+        {PLACES.map((p) => {
+          const active = path === p.href || path.startsWith(`${p.href}/`);
+          return (
+            <Link key={p.href} href={p.href} aria-current={active ? "page" : undefined} data-tip={collapsed ? p.label : undefined} data-tip-pos="end" className={row(active)}>
+              <Icon name={p.icon} className="size-4 shrink-0" />
+              <span className={label}>{p.label}</span>
+            </Link>
+          );
+        })}
       </nav>
 
       <div className="flex flex-col gap-0.5">
