@@ -50,6 +50,8 @@ export type ModelCapabilities = {
   aspectRatios?: string[]; // image models that take aspect_ratio instead of image_size
   maxImages?: number;
   supportsAudio?: boolean;
+  /** Clips always come with sound: the provider has no switch for it. */
+  alwaysAudio?: boolean;
   /** Animation: sound is a voice-over (which can take your own lines) and background music, switched separately. */
   supportsVoiceScript?: boolean;
   // Video models

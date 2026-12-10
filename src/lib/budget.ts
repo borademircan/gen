@@ -66,7 +66,7 @@ export async function chargeDirect<T>(
 
 // ---------- Dry runs (the assistant's quotes) ----------
 
-export type QuotePart = { modelId: string; modelName: string; kind: Generation["kind"]; estCostMicros: number };
+export type QuotePart = { modelId: string; modelName: string; kind: Generation["kind"]; estCostMicros: number; /** Video jobs: the clip comes with sound. */ sound?: boolean };
 const dryRun = new AsyncLocalStorage<QuotePart[]>();
 
 /** True inside quoteDryRun: nothing is written or queued. */
@@ -98,7 +98,7 @@ export async function reserveAndCreateGeneration(args: {
 }): Promise<Generation> {
   const parts = dryRun.getStore();
   if (parts) {
-    parts.push({ modelId: args.model.id, modelName: args.model.name, kind: args.kind, estCostMicros: args.estCostMicros });
+    parts.push({ modelId: args.model.id, modelName: args.model.name, kind: args.kind, estCostMicros: args.estCostMicros, sound: args.inputs.generateAudio === true });
     const now = new Date();
     return {
       id: randomUUID(),

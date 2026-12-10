@@ -60,6 +60,9 @@ type Family =
   | "kling"
   | "veo"
   | "wan"
+  | "kling-4"
+  | "happy-wan"
+  | "minimax-h3"
   | "kokoro"
   | "elevenlabs"
   | "heygen-avatar"
@@ -85,6 +88,9 @@ function family(model: Model): Family {
   if (e.startsWith("fal-ai/kling-video")) return "kling";
   if (e.startsWith("fal-ai/veo")) return "veo";
   if (e.startsWith("wan/")) return "wan";
+  if (e.startsWith("kling/v4/")) return "kling-4";
+  if (e.startsWith("alibaba/happy-wan/")) return "happy-wan";
+  if (e.startsWith("minimax/h3/")) return "minimax-h3";
   throw new Error(`No fal input mapping for ${e}`);
 }
 
@@ -201,6 +207,33 @@ export function toFalInput(
         duration: String(v.duration),
         resolution: v.resolution,
         ...(i2v ? { image_url: startImageUrl } : { aspect_ratio: v.ratio }),
+      };
+    // The three below: schemas fetched 2026-12-10. Duration is a whole number of seconds, not a string.
+    case "kling-4": // no audio toggle; no aspect_ratio on image-to-video
+      return {
+        prompt: v.prompt,
+        duration: v.duration,
+        resolution: v.resolution,
+        ...(i2v ? { start_image_url: startImageUrl } : { aspect_ratio: v.ratio }),
+        ...(i2v && endImageUrl ? { end_image_url: endImageUrl } : {}),
+      };
+    case "happy-wan": // aspect_ratio "adaptive" follows the start image
+      return {
+        prompt: v.prompt,
+        duration: v.duration,
+        resolution: v.resolution,
+        audio: v.generateAudio,
+        aspect_ratio: i2v ? "adaptive" : v.ratio,
+        ...(i2v ? { start_image_url: startImageUrl } : {}),
+        ...(i2v && endImageUrl ? { end_image_url: endImageUrl } : {}),
+      };
+    case "minimax-h3": // no audio toggle; no aspect_ratio on image-to-video
+      return {
+        prompt: v.prompt,
+        duration: v.duration,
+        resolution: v.resolution,
+        ...(i2v ? { image_url: startImageUrl } : { aspect_ratio: v.ratio }),
+        ...(i2v && endImageUrl ? { end_image_url: endImageUrl } : {}),
       };
   }
 }

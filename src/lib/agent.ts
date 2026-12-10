@@ -539,6 +539,7 @@ function summarizeModel(m: Awaited<ReturnType<typeof listModels>>[number]) {
       minDuration: c.minDuration,
       maxDuration: c.maxDuration,
       supportsAudio: c.supportsAudio,
+      alwaysHasSound: c.alwaysAudio,
       supportsStartImage: c.supportsStartImage,
       takesCharacter: c.supportsReferences || c.supportsLora || undefined,
       takesLoras: c.supportsLora,
@@ -607,13 +608,13 @@ function describe(tool: QuoteTool, a: Record<string, unknown>, parts: QuotePart[
     case "quote_image":
       return `${a.numImages} image${a.numImages === 1 ? "" : "s"} with ${main.modelName}: "${clip(a.prompt)}"`;
     case "quote_video":
-      return `${a.duration} s video with ${main.modelName}, ${a.generateAudio ? "with sound" : "no sound"}: "${clip(a.prompt)}"`;
+      return `${a.duration} s video with ${main.modelName}, ${main.sound ? "with sound" : "no sound"}: "${clip(a.prompt)}"`;
     case "quote_talking_clip":
       return `Talking clip with ${main.modelName}: "${clip(a.script)}"`;
     case "quote_app":
       return `App "${a.appName ?? a.slug}" (${parts.length} job${parts.length === 1 ? "" : "s"})`;
     case "quote_studio_clip":
-      return `${a.duration} s clip for Studio ${a.mode === "bridge" ? `between scenes ${Number(a.index) + 1} and ${Number(a.index) + 2}` : a.mode === "animate" ? `scene ${Number(a.index) + 1} (from its image)` : a.index == null ? "(new scene at the end)" : `(new scene after scene ${Number(a.index) + 1})`} with ${main.modelName}, ${a.generateAudio ? "with sound" : "no sound"}: "${clip(a.prompt)}"`;
+      return `${a.duration} s clip for Studio ${a.mode === "bridge" ? `between scenes ${Number(a.index) + 1} and ${Number(a.index) + 2}` : a.mode === "animate" ? `scene ${Number(a.index) + 1} (from its image)` : a.index == null ? "(new scene at the end)" : `(new scene after scene ${Number(a.index) + 1})`} with ${main.modelName}, ${main.sound ? "with sound" : "no sound"}: "${clip(a.prompt)}"`;
     case "quote_speech":
       return `Speech with ${main.modelName}: "${clip(a.text)}"`;
     case "quote_song":

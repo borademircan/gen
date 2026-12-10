@@ -606,8 +606,8 @@ export async function createVideoGeneration(
   const split = Boolean(caps.supportsVoiceScript);
   const voiceOver = split ? (parsed.data.voiceOver ?? parsed.data.generateAudio) : false;
   const music = split ? (parsed.data.music ?? parsed.data.generateAudio) : false;
-  const generateAudio = split ? voiceOver || music : parsed.data.generateAudio;
-  if (generateAudio && !caps.supportsAudio) throw new InputError("This model can't generate audio");
+  const generateAudio = split ? voiceOver || music : caps.alwaysAudio || parsed.data.generateAudio;
+  if (generateAudio && !caps.supportsAudio && !caps.alwaysAudio) throw new InputError("This model can't generate audio");
   if (voiceScript && !caps.supportsVoiceScript) throw new InputError(`${model.name} doesn't take a voice-over script`);
   if (voiceScript && !voiceOver) throw new InputError("Turn the voice on to use a voice-over script");
   const sound = split ? await animationSound(parsed.data, { voiceOver, music, duration }) : {};
