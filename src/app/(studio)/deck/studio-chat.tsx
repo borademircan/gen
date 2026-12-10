@@ -28,7 +28,7 @@ function useWide() {
  * The frame around every page: the home screen's chat box on every other page, docked at the
  * bottom (behind a ✨ button in canvas and image editors), with the details and assistant column
  * sliding in from the right. The video studio has no chat box: the column stays beside the editor
- * and holds the selected scene's settings above the assistant. Home has its own chat box and column (deck.tsx).
+ * and holds a selected sound's, overlay's or transition's settings above the assistant. Home has its own chat box and column (deck.tsx).
  */
 export function StudioChat({ data, children }: { data: ChatData; children: ReactNode }) {
   const path = usePathname();
