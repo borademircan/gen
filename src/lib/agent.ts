@@ -1,5 +1,5 @@
 import { createSdkMcpServer, tool, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import sharp from "sharp";
 import { z } from "zod";
 import { db, schema } from "@/db";
@@ -37,7 +37,7 @@ import {
 } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
 import { importStock, searchStock } from "@/lib/stock";
-import { IMAGE_EFFECTS } from "@/lib/studio-timeline";
+import { IMAGE_EFFECTS, indexToPlaceAfter } from "@/lib/studio-timeline";
 import {
   addLibrarySound,
   addOverlay,
@@ -50,6 +50,7 @@ import {
   createStudioProject,
   deleteStudioProject,
   generateProjectScene,
+  getStudioProject,
   listStudioProjects,
   placeInProject,
   renderStudioProject,
@@ -73,6 +74,8 @@ const { agentSessions, agentMessages, agentQuotes } = schema;
 const MAX_STEPS = 8;
 /** A quote older than this has to be made again (models or prices may have changed). */
 const QUOTE_TTL_MS = 60 * 60 * 1000;
+/** Most quotes one "Approve all" can start. */
+const MAX_BATCH = 50;
 export const MAX_MESSAGE_CHARS = 4000;
 const SERVER = "gen";
 
@@ -87,7 +90,7 @@ You help people plan and make media: suggest prompts, pick models, find past wor
 
 Money rules (the server enforces these; follow them in what you say too):
 - Anything that costs money is first quoted with a quote_* tool. Show the person the quote (what will be made, the model, and the estimated cost) and ask them to approve it, then stop and wait for their reply.
-- Only call run_quote after the person has approved that quote. They approve with the quote card's button, which sends a message naming the quote; run_quote refuses anything else, including a typed "yes". If they say yes in words, ask them to press the button on the card. Never run a quote on your own initiative, and never treat an earlier general instruction ("just make it") as approval of a later quote.
+- Only call run_quote after the person has approved that quote. They approve with the quote card's button, or with Approve all when several wait, which sends a message naming each approved quote (more than one: start them with a single run_quotes call); run_quote refuses anything else, including a typed "yes". If they say yes in words, ask them to press the button on the card. Never run a quote on your own initiative, and never treat an earlier general instruction ("just make it") as approval of a later quote.
 - Estimates are the providers' list prices; the final charge can differ a little.
 
 Working rules:
@@ -129,8 +132,8 @@ Studio (video projects: scenes on a timeline): see them with list_studio_project
 Making a whole video from a script (in a Studio project: the open one, or create_studio_project with the right shape):
 1. Plan first: split the script into scenes, and for each give its picture (stock, a library item, a title card, or a generated clip), its length, and its voice-over line. Show the plan as a short table and agree it with the person.
 2. Lay out the free parts: add_studio_scene for title cards, library items and placeholders (a dark color screen with the scene's description, to be replaced), stock via search_stock choices + add_stock_to_studio. Set lengths, order (moveTo), transitions and image camera moves (Ken Burns keeps stills alive) with update_studio_scene.
-3. Paid parts go one at a time, each quoted and approved on its own: quote_studio_clip for a generated clip (mode "animate" on an image scene, or "new"; to replace a placeholder, make it "new" after it, then remove the placeholder), then wait for approval, run_quote, and only then quote the next. Never bundle several paid parts into one approval.
-4. Voice-over: one quote_studio_voice per line, placed at its scene's startS (get_studio_project), each approved on its own. Use one voice for the whole video. Keep each line shorter than its scene; lengthen the scene if needed.
+3. Paid parts each get their own quote: quote_studio_clip for a generated clip (mode "animate" on an image scene, or "new"; to replace a placeholder, make it "new" after it, and remove the placeholder only once the clip has started). Quote the parts that don't depend on each other together, so the person can approve them one by one or all at once; a part that needs another's result (a bridge next to a new clip) waits until that one is done. Scene indexes are the ones in the timeline now: give clips that follow each other the same index, in order.
+4. Voice-over: one quote_studio_voice per line, placed at its scene's startS (get_studio_project); quote them together too. Use one voice for the whole video. Keep each line shorter than its scene; lengthen the scene if needed.
 5. Music: library audio with add_studio_sound (free), or quote_studio_music for the whole length (volume ~0.35 under a voice-over). Use engine \"suno\" when the person asks for Suno or for a song with singing.
 6. Text and graphics over the picture (titles, lower thirds, captions, callouts): add_studio_overlay, free, over any scene (stock, library or generated). Describe the text exactly, the look and the motion.
 7. When everything is made (get_studio_project shows no pending parts), offer render_studio_project (free). Link the project as [name](/studio/<id>).`;
@@ -390,7 +393,7 @@ const TOOLS = {
   },
   quote_studio_clip: {
     description:
-      'Prices one generated video clip for a Studio scene without starting it. mode "animate": turns image scene index into a clip that starts on that image. mode "new": a new clip from the prompt alone, placed after scene index or at the end ("end"). mode "bridge": a new clip between scene index and the next one that starts on the last frame of the first and ends on the first frame of the second (needs a model with supportsEndImage; neither scene may still be generating). Returns a quote_id for run_quote; once run, the clip waits in the timeline until it is ready.',
+      'Prices one generated video clip for a Studio scene without starting it. mode "animate": turns image scene index into a clip that starts on that image. mode "new": a new clip from the prompt alone, placed after scene index or at the end (several quoted for the same index land in the order they were quoted). mode "bridge": a new clip between scene index and the next one that starts on the last frame of the first and ends on the first frame of the second (needs a model with supportsEndImage; neither scene may still be generating). Returns a quote_id for run_quote; once run, the clip waits in the timeline until it is ready.',
     shape: {
       projectId: id,
       mode: z.enum(["animate", "new", "bridge"]),
@@ -509,6 +512,10 @@ const TOOLS = {
   run_quote: {
     description: "Starts a quoted job or a confirmed delete. Only allowed after the person has pressed that quote's button (its message names the quote). Each quote runs once.",
     shape: { quote_id: id },
+  },
+  run_quotes: {
+    description: "Starts several quoted jobs at once, in the order they were quoted. Use it when the person pressed Approve all: pass every quote id their message names. Says for each whether it started.",
+    shape: { quote_ids: z.array(id).min(1).max(MAX_BATCH) },
   },
 };
 
@@ -659,6 +666,15 @@ async function quote(ctx: Ctx, tool: QuoteTool, input: Record<string, unknown>):
     if (!app) return fail("App not found");
     args = { ...args, appName: app.name };
   }
+  if (tool === "quote_studio_clip" && args.index != null) {
+    // Remember the scenes themselves: their numbers change as other clips are added.
+    const project = await getStudioProject(ctx.user, String(args.projectId));
+    if (!project) return fail("Studio project not found");
+    const scenes = project.timeline.scenes;
+    const scene = scenes[Number(args.index)];
+    if (!scene) return fail(`There are only ${scenes.length} scenes (numbered from 0)`);
+    args = { ...args, anchorId: scene.id, ...(args.mode === "bridge" ? { nextId: scenes[Number(args.index) + 1]?.id } : {}) };
+  }
   let parts: QuotePart[];
   if (tool === "quote_board") {
     const board = await getCanvas(ctx.user, String(args.boardId));
@@ -735,6 +751,26 @@ async function approvedSince(sessionId: string, since: Date, quoteId: string): P
   );
 }
 
+type QuoteRow = typeof agentQuotes.$inferSelect;
+
+/** A Studio clip's scene number now, from the scene it was quoted for (see quote). Other quotes run as they were made. */
+async function argsNow(ctx: Ctx, q: QuoteRow): Promise<Record<string, unknown>> {
+  const { anchorId, nextId, projectId, mode } = q.args;
+  if (q.tool !== "quote_studio_clip" || typeof anchorId !== "string") return q.args;
+  const scenes = (await getStudioProject(ctx.user, String(projectId)))?.timeline.scenes ?? [];
+  // Clips quoted before this one for the same place, if they've been added.
+  const earlier =
+    mode === "new"
+      ? (await db().select().from(agentQuotes).where(and(eq(agentQuotes.sessionId, ctx.sessionId), lt(agentQuotes.createdAt, q.createdAt)))).flatMap((o) =>
+          o.args.anchorId === anchorId && typeof o.args.sceneId === "string" ? [o.args.sceneId] : [],
+        )
+      : [];
+  const index = indexToPlaceAfter(scenes, anchorId, new Set(earlier));
+  if (index === null) throw new InputError("The scene this clip was quoted for is no longer in the project. Make a new quote.");
+  if (mode === "bridge" && scenes[index + 1]?.id !== nextId) throw new InputError("The two scenes this clip joins are no longer next to each other. Make a new quote.");
+  return { ...q.args, index };
+}
+
 async function runQuote(ctx: Ctx, quoteId: string): Promise<ToolResult> {
   if (!z.string().uuid().safeParse(quoteId).success) return fail("Unknown quote_id");
   const [q] = await db()
@@ -765,13 +801,52 @@ async function runQuote(ctx: Ctx, quoteId: string): Promise<ToolResult> {
   }
   let ids: string[];
   try {
-    ids = await ACTIONS[q.tool as QuoteTool](ctx.user, q.args, { agentSessionId: ctx.sessionId });
+    ids = await ACTIONS[q.tool as QuoteTool](ctx.user, await argsNow(ctx, q), { agentSessionId: ctx.sessionId });
   } catch (e) {
     await db().update(agentQuotes).set({ usedAt: null }).where(eq(agentQuotes.id, q.id));
     throw e;
   }
   await db().update(agentQuotes).set({ generationIds: ids }).where(eq(agentQuotes.id, q.id));
+  if (q.tool === "quote_studio_clip" && q.args.mode === "new" && q.args.anchorId) {
+    // Which scene it became, so a later clip for the same place goes after it.
+    const scenes = (await getStudioProject(ctx.user, String(q.args.projectId)))?.timeline.scenes ?? [];
+    const scene = scenes.find((s) => s.type === "gen" && s.generationId === ids[0]);
+    if (scene) await db().update(agentQuotes).set({ args: { ...q.args, sceneId: scene.id } }).where(eq(agentQuotes.id, q.id));
+  }
   return json({ started: true, summary: q.summary, generation_ids: ids, estimated_total: formatUsd(q.estMicros) });
+}
+
+/** "Approve all": runs each quote in the order they were made. Every one still needs its own approval, and one failing doesn't stop the rest. */
+async function runQuotes(ctx: Ctx, quoteIds: string[]): Promise<ToolResult> {
+  const wanted = [...new Set(quoteIds)];
+  if (!wanted.length || wanted.length > MAX_BATCH) return fail(`Pass 1 to ${MAX_BATCH} quote ids`);
+  if (!wanted.every((x) => z.string().uuid().safeParse(x).success)) return fail("Unknown quote_id");
+  const rows = await db()
+    .select({ id: agentQuotes.id })
+    .from(agentQuotes)
+    .where(and(eq(agentQuotes.sessionId, ctx.sessionId), inArray(agentQuotes.id, wanted)))
+    .orderBy(asc(agentQuotes.createdAt));
+  const order = [...rows.map((r) => r.id), ...wanted.filter((x) => !rows.some((r) => r.id === x))];
+  const results: Record<string, unknown>[] = [];
+  let started = 0;
+  for (const quoteId of order) {
+    const out = await runTool(ctx, "run_quote", { quote_id: quoteId });
+    if (out.isError) results.push({ quote: quoteId, started: false, problem: out.content });
+    else {
+      started++;
+      results.push({ quote: quoteId, ...(JSON.parse(out.content) as Record<string, unknown>) });
+    }
+  }
+  return json({ started, not_started: order.length - started, results });
+}
+
+/** Takes a quote that hasn't run off the chat, so it can't be approved (by mistake, or with Approve all). */
+export async function dismissQuote(user: User, sessionId: string, quoteId: string): Promise<void> {
+  if (!(await ownSession(user, sessionId))) throw new InputError("Chat not found");
+  if (!z.string().uuid().safeParse(quoteId).success) throw new InputError("Quote not found");
+  await db()
+    .delete(agentQuotes)
+    .where(and(eq(agentQuotes.id, quoteId), eq(agentQuotes.sessionId, sessionId), isNull(agentQuotes.usedAt)));
 }
 
 export async function runTool(ctx: Ctx, name: string, input: Record<string, unknown>): Promise<ToolResult> {
@@ -1081,6 +1156,8 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         return await quote(ctx, name, input);
       case "run_quote":
         return await runQuote(ctx, String(input.quote_id ?? ""));
+      case "run_quotes":
+        return await runQuotes(ctx, Array.isArray(input.quote_ids) ? input.quote_ids.map(String) : []);
       default:
         return fail(`Unknown tool ${name}`);
     }

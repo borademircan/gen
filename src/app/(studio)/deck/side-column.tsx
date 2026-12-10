@@ -2,7 +2,7 @@
 
 import { useState, useSyncExternalStore } from "react";
 import { Icon, type IconName } from "@/components/ui";
-import { AssistantMessages, type AssistantState } from "../assistant";
+import { AssistantMessages, PendingQuotes, type AssistantState } from "../assistant";
 import { AssistantBox } from "./assistant-box";
 import type { ChatSummary } from "./chat-box";
 import { Menu, useMenu } from "./menu";
@@ -210,6 +210,7 @@ export function SideColumn({ a, summary, notes, onNote, slot = false }: { a: Ass
             }
           />
         </div>
+        <PendingQuotes a={a} />
         <AssistantBox a={a} onNote={onNote} />
       </section>
       {menu.open?.key === "chats" && (

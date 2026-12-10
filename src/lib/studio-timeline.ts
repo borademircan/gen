@@ -234,3 +234,15 @@ export function overlayDoc(html: string, add: { head?: string; body?: string } =
   if (!body) return withHead;
   return /<\/body>/i.test(withHead) ? withHead.replace(/<\/body>/i, () => body + "</body>") : withHead + body;
 }
+
+/**
+ * Where a clip quoted to go after scene `anchorId` goes now (scene numbers shift as clips are added):
+ * after that scene, and after any clips quoted earlier for the same place (`earlier`, their scene ids),
+ * so clips land in the order they were quoted. Null if the scene is gone.
+ */
+export function indexToPlaceAfter(scenes: { id: string }[], anchorId: string, earlier: ReadonlySet<string>): number | null {
+  let i = scenes.findIndex((s) => s.id === anchorId);
+  if (i < 0) return null;
+  while (i + 1 < scenes.length && earlier.has(scenes[i + 1].id)) i++;
+  return i;
+}

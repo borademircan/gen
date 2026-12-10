@@ -33,6 +33,7 @@ const TOOL_LABELS: Record<string, string> = {
   get_board: "Read a board",
   create_board: "Built a board",
   run_quote: "Started a job",
+  run_quotes: "Started the approved jobs",
 };
 
 /** Shown while a tool is running. */
@@ -54,6 +55,7 @@ const ACTIVE_LABELS: Record<string, string> = {
   get_board: "Reading the board",
   create_board: "Building a board",
   run_quote: "Starting the job",
+  run_quotes: "Starting the jobs",
   list_studio_projects: "Looking up Studio projects",
   get_studio_project: "Reading the Studio project",
   search_stock: "Searching stock on Pexels",
@@ -71,7 +73,7 @@ const ACTIVE_LABELS: Record<string, string> = {
   render_studio_project: "Starting the render",
 };
 /** Tools that change a Studio project; the open editor reloads it after the turn. */
-const STUDIO_EDITS = new Set(["add_stock_to_studio", "add_studio_scene", "update_studio_scene", "add_studio_sound", "add_studio_overlay", "change_studio_overlay", "run_quote", "render_studio_project"]);
+const STUDIO_EDITS = new Set(["add_stock_to_studio", "add_studio_scene", "update_studio_scene", "add_studio_sound", "add_studio_overlay", "change_studio_overlay", "run_quote", "run_quotes", "render_studio_project"]);
 
 function resultText(b: AnyBlock): string {
   if (typeof b.content === "string") return b.content;
@@ -99,7 +101,14 @@ function galleryTarget(m: AgentMessageView): string | null {
   return null;
 }
 
-function QuoteCard({ q, onApprove, busy }: { q: AgentQuoteView; onApprove: (q: AgentQuoteView) => void; busy: boolean }) {
+/** An approval's message names its quotes (that's how the server checks it); the chat says it in words. */
+function shownText(text: string): string {
+  const ids = /^Yes, run quotes? [\da-f-]{36}/.test(text) ? (text.match(/[\da-f-]{36}/g) ?? []) : [];
+  return ids.length > 1 ? `Approved all ${ids.length}` : ids.length ? "Approved" : text;
+}
+
+/** A quote where it was made in the chat. While it waits, its buttons are in PendingQuotes, under the chat. */
+function QuoteCard({ q }: { q: AgentQuoteView }) {
   const del = q.kind === "delete";
   return (
     <div className={cn("space-y-3 rounded-card border p-4 text-body shadow-card", del ? "border-danger/25 bg-danger-soft" : "border-warning/25 bg-warning-soft")}>
@@ -116,10 +125,6 @@ function QuoteCard({ q, onApprove, busy }: { q: AgentQuoteView; onApprove: (q: A
         <Badge tone="neutral">Deleted</Badge>
       ) : q.expired && del ? (
         <p className="text-caption text-ink-faint">Expired. Ask again to delete it.</p>
-      ) : del ? (
-        <Button variant="danger" size="sm" icon="trash" onClick={() => onApprove(q)} disabled={busy} className="bg-danger! text-canvas!">
-          Delete for good
-        </Button>
       ) : q.usedAt ? (
         <div className="space-y-1.5 text-caption text-success">
           <Badge tone="success" dot>
@@ -135,28 +140,70 @@ function QuoteCard({ q, onApprove, busy }: { q: AgentQuoteView; onApprove: (q: A
       ) : q.expired ? (
         <p className="text-caption text-ink-faint">Expired. Ask for a new quote.</p>
       ) : (
-        <Button variant="flare" size="sm" icon="play" onClick={() => onApprove(q)} disabled={busy}>
-          Approve and run ({formatUsd(q.estMicros)})
-        </Button>
+        <p className="text-caption text-ink-muted">Waiting for you, at the bottom of the chat.</p>
       )}
     </div>
   );
 }
 
-function Message({ blocks, role, quotes, onApprove, busy }: {
-  blocks: AnyBlock[];
-  role: "user" | "assistant";
-  quotes: Map<string, AgentQuoteView>;
-  onApprove: (q: AgentQuoteView) => void;
-  busy: boolean;
-}) {
+/** Quotes waiting for an answer, always in view between the chat and its box: approve one, or every job at once. */
+export function PendingQuotes({ a }: { a: AssistantState }) {
+  const waiting = (a.session?.quotes ?? []).filter((q) => !q.usedAt && !q.expired);
+  if (!waiting.length) return null;
+  // Deletes are always confirmed one by one.
+  const jobs = waiting.filter((q) => q.kind === "job");
+  return (
+    <section aria-label="Waiting for your approval" className="mb-2 flex max-h-[60%] min-h-0 shrink-0 flex-col gap-1.5">
+      <ul className="min-h-0 space-y-1.5 overflow-y-auto [scrollbar-width:thin]">
+        {waiting.map((q) => {
+          const del = q.kind === "delete";
+          return (
+            <li key={q.id} className={cn("space-y-2 rounded-card border p-2.5 text-caption", del ? "border-danger/25 bg-danger-soft" : "border-warning/25 bg-warning-soft")}>
+              <div className="flex items-start gap-2">
+                <p className="line-clamp-2 min-w-0 flex-1 text-ink" title={q.summary}>
+                  {q.summary}
+                </p>
+                <button
+                  type="button"
+                  aria-label={`Don't run this: ${q.summary}`}
+                  title="Don't run this"
+                  disabled={a.busy}
+                  onClick={() => void a.dismiss(q.id)}
+                  className="flex size-5 shrink-0 items-center justify-center rounded-chip text-ink-muted enabled:hover:bg-surface-3 enabled:hover:text-ink disabled:opacity-50"
+                >
+                  <Icon name="x" className="size-3" />
+                </button>
+              </div>
+              {del ? (
+                <Button variant="danger" size="sm" icon="trash" onClick={() => a.approve([q])} disabled={a.busy} className="bg-danger! text-canvas!">
+                  Delete for good
+                </Button>
+              ) : (
+                <Button variant={jobs.length > 1 ? "outline" : "flare"} size="sm" icon="play" onClick={() => a.approve([q])} disabled={a.busy}>
+                  Approve and run ({formatUsd(q.estMicros)})
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {jobs.length > 1 && (
+        <Button variant="flare" size="sm" icon="play" onClick={() => a.approve(jobs)} disabled={a.busy} className="w-full shrink-0">
+          Approve all {jobs.length} ({formatUsd(jobs.reduce((s, q) => s + q.estMicros, 0))})
+        </Button>
+      )}
+    </section>
+  );
+}
+
+function Message({ blocks, role, quotes }: { blocks: AnyBlock[]; role: "user" | "assistant"; quotes: Map<string, AgentQuoteView> }) {
   const out: React.ReactNode[] = [];
   blocks.forEach((b, i) => {
     if (b.type === "text" && b.text) {
       out.push(
         role === "user" ? (
           <p key={i} className="ml-auto w-fit max-w-[calc(100%-2.5rem)] self-end whitespace-pre-wrap rounded-card rounded-br-chip border border-accent/20 bg-accent-soft px-3.5 py-2.5 text-body text-ink">
-            {b.text}
+            {shownText(b.text)}
           </p>
         ) : (
           <ChatMarkdown key={i} text={b.text} />
@@ -193,7 +240,7 @@ function Message({ blocks, role, quotes, onApprove, busy }: {
       }
       const data = parse(text);
       const q = typeof data?.quote_id === "string" ? quotes.get(data.quote_id) : undefined;
-      if (q) out.push(<QuoteCard key={i} q={q} onApprove={onApprove} busy={busy} />);
+      if (q) out.push(<QuoteCard key={i} q={q} />);
     }
   });
   return <>{out}</>;
@@ -345,7 +392,7 @@ export function useAssistant(open: boolean) {
           setLive((t) => t + payload.text);
         } else if (event === "tool" && payload.type === "tool") {
           setActivity(ACTIVE_LABELS[payload.name] ?? payload.name);
-          if (payload.name === "run_quote") startingJob = true;
+          if (payload.name === "run_quote" || payload.name === "run_quotes") startingJob = true;
           if (STUDIO_EDITS.has(payload.name)) editedStudio = true;
         } else if (event === "message" && payload.type === "message") {
           addMessage(payload.message);
@@ -371,9 +418,22 @@ export function useAssistant(open: boolean) {
     }
   }
 
+  /** Approves quotes: the message names each one, which is what lets the server run it. */
+  function approve(qs: AgentQuoteView[]) {
+    void send(qs.length === 1 ? `Yes, run quote ${qs[0].id}.` : `Yes, run quotes ${qs.map((q) => q.id).join(", ")}.`);
+  }
+
+  /** Takes a waiting quote away, so it can't be approved any more. */
+  async function dismiss(quoteId: string) {
+    if (!session) return;
+    const res = await fetch(`/api/agent/sessions/${session.id}/quotes/${quoteId}`, { method: "DELETE" });
+    if (!res.ok) return setError("Couldn't remove that quote");
+    setSession((s) => s && { ...s, quotes: s.quotes.filter((q) => q.id !== quoteId) });
+  }
+
   const quotes = new Map((session?.quotes ?? []).map((q) => [q.id, q]));
 
-  return { sessions, setSessions, session, setSession, text, setText, files, setFiles, busy, error, setError, live, activity, setBottom, send, openSession, quotes };
+  return { sessions, setSessions, session, setSession, text, setText, files, setFiles, busy, error, setError, live, activity, setBottom, send, approve, dismiss, openSession, quotes };
 }
 
 export type AssistantState = ReturnType<typeof useAssistant>;
@@ -384,7 +444,7 @@ export function AssistantMessages({ a, empty, end }: { a: AssistantState; empty?
     <>
       {!a.session?.messages.length && empty}
       {a.session?.messages.map((m) => (
-        <Message key={m.id} role={m.role} blocks={m.content as AnyBlock[]} quotes={a.quotes} busy={a.busy} onApprove={(q) => a.send(`Yes, run quote ${q.id}.`)} />
+        <Message key={m.id} role={m.role} blocks={m.content as AnyBlock[]} quotes={a.quotes} />
       ))}
       {a.live && <ChatMarkdown text={a.live} />}
       {a.busy && !a.live && (
