@@ -111,7 +111,7 @@ async function resolveGenerated(t: Timeline): Promise<{ timeline: Timeline; chan
     const out = outs.find((o) => o.generationId === s.generationId && o.type === "video");
     if (g?.status === "succeeded" && out) {
       changed = true;
-      return { id: s.id, type: "video", name: s.name, d: s.d, assetId: out.id, inS: 0, ...(s.prompt ? { prompt: s.prompt } : {}) };
+      return { id: s.id, type: "video", name: s.name, d: s.d, assetId: out.id, inS: 0, ...(s.prompt ? { prompt: s.prompt } : {}), ...(s.levels ? { levels: s.levels } : {}) };
     }
     pending.push({ what: `Scene ${i + 1}`, failed: failure(g) });
     return s;
@@ -311,7 +311,7 @@ export async function animateScene(user: User, id: string, raw: unknown): Promis
     { modelId, prompt, duration, resolution, ratio, generateAudio, startAssetId: scene.assetId },
     { meta: { studioBridgeOf: p.id } },
   );
-  const scenes = t.scenes.map((s, i): Scene => (i === index ? { id: s.id, type: "gen", name: s.name, d: duration, prompt, generationId: generation.id, startAssetId: scene.assetId } : s));
+  const scenes = t.scenes.map((s, i): Scene => (i === index ? { id: s.id, type: "gen", name: s.name, d: duration, prompt, generationId: generation.id, startAssetId: scene.assetId, ...(s.levels ? { levels: s.levels } : {}) } : s));
   return { project: await writeTimeline(p, { ...t, scenes }), generation };
 }
 
@@ -465,7 +465,7 @@ function insertScene(t: Timeline, scene: Scene, { mode, index }: Place): Timelin
   if (index == null || !d.scenes[index]) throw new InputError(`There's no scene ${index ?? ""} (scenes are numbered from 0)`);
   if (mode === "replace") {
     const old = d.scenes[index];
-    d.scenes[index] = { ...scene, id: old.id, name: old.name, d: old.d, ...(old.prompt && !scene.prompt ? { prompt: old.prompt } : {}) } as Scene;
+    d.scenes[index] = { ...scene, id: old.id, name: old.name, d: old.d, ...(old.prompt && !scene.prompt ? { prompt: old.prompt } : {}), ...(old.levels ? { levels: old.levels } : {}) } as Scene;
   } else {
     if (d.scenes.length >= MAX_SCENES) throw new InputError(`A video can have at most ${MAX_SCENES} scenes`);
     d.scenes.splice(index + 1, 0, scene);

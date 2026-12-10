@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createPortal } from "react-dom";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { estimateVideoMicros, formatUsd, MICROS } from "@/lib/pricing";
 import type { StockItem } from "@/lib/stock";
@@ -35,15 +34,16 @@ import {
   type Sound,
   type Timeline,
 } from "@/lib/studio-timeline";
+import { laneLevelAt, laneLevels } from "@/lib/studio-sound";
 import { CLOCK_JS } from "@/lib/animation/clock";
 import type { ModelOption } from "../create-image";
 import { postGeneration, useGenerationStreams } from "../use-generation-streams";
-import { useDetailsSlot } from "../deck/side-column";
 import { VoicePreview } from "../voice-preview";
 import { useClipCache } from "./clip-cache";
+import { LoudnessMeter, loudnessAt, setLoudness, SoundShape, useLoudness } from "./sound-shape";
 import { STUDIO_CHANGED } from "./studio-events";
 import { Icon, IconButton, TransitionIcon, tipAt, type IconName } from "./studio-icons";
-import { Chip, IconLink, Select, Slider, IconButton as UiButton } from "@/components/ui";
+import { IconLink, Select, Slider, IconButton as UiButton } from "@/components/ui";
 
 type Sel = { k: "s" | "t" | "a" | "o"; i: number } | null;
 type Modal = null | { step: "menu" } | { step: "pick"; type: "video" | "image"; replace?: number } | { step: "sound" } | { step: "overlay" };
@@ -63,7 +63,34 @@ const FIELD =
 /** The footer's small controls. */
 const MINI_FIELD = "h-7 shrink-0 rounded-chip border border-line-strong bg-surface-2/80 px-1.5 text-caption text-ink outline-none transition-colors focus:border-line-focus [&::-webkit-inner-spin-button]:appearance-none";
 const SWATCH = "h-7 w-9 shrink-0 cursor-pointer rounded-chip border border-line-strong bg-surface-2";
-const FOOTER_LINE = "flex min-w-0 items-center gap-2.5 overflow-x-auto [scrollbar-width:none] lg:flex-wrap lg:overflow-visible";
+/** A second line under the footer's settings. */
+const FOOTER_EXTRA = "mt-1.5 border-t border-line pt-1.5 text-caption text-ink-muted";
+const FOOTER_LINE = "flex min-w-0 items-center gap-2 overflow-x-auto [scrollbar-width:none] lg:flex-wrap lg:overflow-visible";
+
+/** A selection's name and the time it covers, at the start of the footer. */
+function FooterTitle({ icon, title, hint, at, d }: { icon: IconName; title: string; hint?: string; at: number; d: number }) {
+  return (
+    <div className="shrink-0 text-micro leading-tight whitespace-nowrap" title={hint}>
+      <p className="flex items-center gap-1 font-medium text-ink">
+        <Icon name={icon} className="size-3 text-ink-faint" />
+        {title}
+      </p>
+      <p className="font-mono text-ink-faint tabular-nums">
+        {timecode(at)} – {timecode(at + d)}
+      </p>
+    </div>
+  );
+}
+
+/** A number of seconds in the footer, after a short word for it. */
+function Seconds({ word, label, value, onChange, min = 0, max }: { word: string; label: string; value: number; onChange: (v: number) => void; min?: number; max?: number }) {
+  return (
+    <label className="flex shrink-0 items-center gap-1 whitespace-nowrap" title={label}>
+      {word}
+      <input type="number" min={min} max={max} step={0.1} value={Number(value.toFixed(2))} onChange={(e) => onChange(Number(e.target.value) || 0)} aria-label={`${label}, in seconds`} className={`w-11 text-center ${MINI_FIELD}`} />s
+    </label>
+  );
+}
 
 /** A sound level in the footer: mute button, slider (double-click resets) and the percentage. */
 function Level({ icon, label, value, onChange }: { icon: IconName; label: string; value: number; onChange: (v: number) => void }) {
@@ -123,8 +150,8 @@ export function StudioEditor({
   const [renderBusy, setRenderBusy] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
-  // The selection's settings go in the side column's details when it's on screen; otherwise beside the editor.
-  const detailsSlot = useDetailsSlot();
+  // With a scene selected, the footer's levels are that scene's own, or the whole video's.
+  const [levelsFor, setLevelsFor] = useState<"scene" | "video">("scene");
   // Clips generated between two scenes: each waits in the timeline as a "gen" scene until it's ready.
   const { items: genItems, add: addGen } = useGenerationStreams(generating);
   const genById = useMemo(() => new Map(genItems.map((g) => [g.id, g])), [genItems]);
@@ -159,6 +186,7 @@ export function StudioEditor({
   const starts = useMemo(() => sceneStarts(tl), [tl]);
   const total = useMemo(() => totalLength(tl), [tl]);
   const clipVolume = (sc: Scene) => (sc.type === "video" ? (sc.volume ?? 1) * tl.mix.video : 0);
+  const lanes = useMemo(() => ({ voice: laneLevels(tl, "voice"), music: laneLevels(tl, "music") }), [tl]);
   const soundEnd = useMemo(() => tl.sounds.reduce((m, so) => Math.max(m, so.start + so.d), 0), [tl.sounds]);
   const overlayEnd = useMemo(() => tl.overlays.reduce((m, o) => Math.max(m, o.start + o.d), 0), [tl.overlays]);
   const [W, H] = outputSize(tl);
@@ -172,7 +200,7 @@ export function StudioEditor({
     if (tl.scenes.some((sc) => sc.type === "gen" && readyClips.has(sc.generationId))) {
       setTl({
         ...tl,
-        scenes: tl.scenes.map((sc): Scene => (sc.type === "gen" && readyClips.has(sc.generationId) ? { id: sc.id, type: "video", name: sc.name, d: sc.d, assetId: readyClips.get(sc.generationId)!.id, inS: 0, ...(sc.prompt ? { prompt: sc.prompt } : {}) } : sc)),
+        scenes: tl.scenes.map((sc): Scene => (sc.type === "gen" && readyClips.has(sc.generationId) ? { id: sc.id, type: "video", name: sc.name, d: sc.d, assetId: readyClips.get(sc.generationId)!.id, inS: 0, ...(sc.prompt ? { prompt: sc.prompt } : {}), ...(sc.levels ? { levels: sc.levels } : {}) } : sc)),
       });
     }
     if (tl.sounds.some((so) => !so.assetId && so.generationId && readyVoices.has(so.generationId))) {
@@ -356,8 +384,8 @@ export function StudioEditor({
       apply((d) => {
         const old = d.scenes[i];
         const next = sceneFor(m, part);
-        // Replacing keeps the scene's place and, for whole clips and images, its length.
-        d.scenes[i] = { ...next, id: old.id, d: part ? next.d : old.d } as Scene;
+        // Replacing keeps the scene's place, its lane levels and, for whole clips and images, its length.
+        d.scenes[i] = { ...next, id: old.id, d: part ? next.d : old.d, ...(old.levels ? { levels: old.levels } : {}) } as Scene;
       });
       setModal(null);
       return;
@@ -725,16 +753,21 @@ export function StudioEditor({
   const ov = sel?.k === "o" ? tl.overlays[sel.i] : undefined;
   const soGen = so?.generationId && !so.assetId ? genById.get(so.generationId) : undefined;
   const sMedia = s ? itemOf(s) : undefined;
-  const sidePanel = Boolean(so || ov || tr);
-  // What the footer says about the selected scene, when there's something to say.
+  // What the footer says about the selection, when there's something to say.
   const sGen = s?.type === "gen" ? genById.get(s.generationId) : undefined;
-  const sceneNote = ((): { text: string; tone: string } | null => {
+  const footNote = ((): { text: string; tone: string } | null => {
     if (s?.type === "gen") {
       if (sGen?.status === "failed")
         return { tone: "text-danger", text: `Couldn't be generated: ${sGen.error ?? "it failed"}. ${s.startAssetId ? "In the storyboard, go back to the image and try again." : "Remove it, or pick the transition and generate again."}` };
       return { tone: "text-ink-muted", text: s.startAssetId ? "Being animated from its storyboard image. It appears here when it's done." : "Being generated from the last frame before it and the first frame after it. It appears here when it's done." };
     }
     if (s?.type === "video" && sMedia?.durationS != null && s.inS + s.d > sMedia.durationS) return { tone: "text-warning", text: `The clip is ${sMedia.durationS} s long; its last frame holds after that.` };
+    if (so && !so.assetId)
+      return soGen?.status === "failed"
+        ? { tone: "text-danger", text: `It couldn't be made: ${soGen.error ?? "it failed"}. Remove it and try again.` }
+        : { tone: "text-ink-muted", text: "It's being made. It plays here when it's done." };
+    if (so && so.start >= total) return { tone: "text-warning", text: "It starts after the video ends, so it won't be heard." };
+    if (ov && ov.start >= total) return { tone: "text-warning", text: "It starts after the video ends, so it won't be seen." };
     return null;
   })();
 
@@ -754,7 +787,29 @@ export function StudioEditor({
   const localUrl = useClipCache([...new Set(clipUrls)]);
   const playable = (m: MediaItem | undefined) => (m && m.type === "video" ? { ...m, url: localUrl(m.url) } : m);
 
-  const inDetails = (node: ReactNode) => (detailsSlot ? createPortal(node, detailsSlot) : node);
+  // Each file's loudness, for the shapes and decibels on the timeline, and all of it at the playhead.
+  const loudnessOf = useLoudness([...new Set(clipUrls)].map((url) => ({ url, local: localUrl(url) })));
+  const loudnessOfSound = (x: Sound) => {
+    const a = x.assetId ? audioById.get(x.assetId) : undefined;
+    return a ? loudnessOf(a.url) : undefined;
+  };
+  const atPlayhead = (() => {
+    let sum = 0;
+    for (const i of [current, nextIn]) {
+      const sc = tl.scenes[i];
+      const m = sc?.type === "video" ? itemOf(sc) : undefined;
+      if (sc?.type !== "video" || !m) continue;
+      const blend = nextIn < 0 ? 1 : i === nextIn ? nextOpacity : 1 - nextOpacity;
+      sum += loudnessAt(loudnessOf(m.url), sc.inS + shownT - starts[i]) * (clipVolume(sc) * blend) ** 2;
+    }
+    for (const x of tl.sounds) {
+      const at = shownT - x.start;
+      if (at < 0 || at >= x.d) continue;
+      const fade = Math.min(1, x.fadeIn > 0 ? at / x.fadeIn : 1, x.fadeOut > 0 ? (x.d - at) / x.fadeOut : 1);
+      sum += loudnessAt(loudnessOfSound(x), x.inS + at) * (x.volume * tl.mix[x.kind] * laneLevelAt(lanes[x.kind], shownT) * fade) ** 2;
+    }
+    return sum;
+  })();
 
   // Wide screens: the editor is exactly as tall as the window. Every bar keeps its size and the
   // preview takes what's left, at the video's own shape. Narrower ones scroll.
@@ -799,8 +854,7 @@ export function StudioEditor({
         </p>
       )}
 
-      <div className={`grid items-start gap-4 lg:min-h-0 lg:flex-1 lg:grid-rows-[minmax(0,1fr)] ${detailsSlot || !sidePanel ? "" : "lg:grid-cols-[minmax(0,1fr)_16rem]"}`}>
-        <div className="min-w-0 space-y-3 lg:flex lg:h-full lg:flex-col">
+      <div className="min-w-0 space-y-3 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
           {/* Preview */}
           <div className="lg:flex lg:min-h-36 lg:flex-1 lg:items-center lg:justify-center lg:[container-type:size]">
           <div
@@ -829,7 +883,7 @@ export function StudioEditor({
                 <span className="glass-2 absolute right-3 bottom-3 rounded-full px-2.5 py-0.5 font-mono text-caption text-ink tabular-nums">{timecode(shownT)}</span>
                 {tl.sounds.map((x) => {
                   const a = x.assetId ? audioById.get(x.assetId) : undefined;
-                  return a && x.start < total ? <SoundPlayer key={x.id} sound={x} url={localUrl(a.url)} t={shownT} playing={playing} end={total} lane={tl.mix[x.kind]} /> : null;
+                  return a && x.start < total ? <SoundPlayer key={x.id} sound={x} url={localUrl(a.url)} t={shownT} playing={playing} end={total} lane={tl.mix[x.kind] * laneLevelAt(lanes[x.kind], shownT)} /> : null;
                 })}
               </>
             )}
@@ -848,6 +902,7 @@ export function StudioEditor({
                   scene {current + 1}, frame {Math.round((shownT - starts[current]) * FPS)}
                 </span>
               )}
+              {clipUrls.length > 0 && <LoudnessMeter meanSquare={atPlayhead} />}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {view === "time" && (
@@ -912,8 +967,20 @@ export function StudioEditor({
                       className={`absolute flex h-[24px] cursor-grab items-center overflow-hidden rounded-chip ${on ? "z-20 ring-2 ring-accent" : "z-10 ring-1 ring-canvas/60"} ${x.start >= total ? "opacity-40" : ""}`}
                       style={{ top: LANE_TOP[x.kind], left: x.start * px, width: Math.max(6, x.d * px - 1), background: x.assetId ? SOUND_COLOR[x.kind] : STRIPES }}
                     >
-                      <Icon name={x.kind === "voice" ? "mic" : "music"} className="ml-2 size-3 shrink-0 text-ink-soft" />
-                      <span className="truncate px-1.5 text-micro text-ink-soft">{x.assetId ? x.name : g?.status === "failed" ? `${SOUND_LABEL[x.kind]} failed` : x.kind === "music" ? "Making the music…" : "Making the voice…"}</span>
+                      <SoundShape
+                        loudness={loudnessOfSound(x)}
+                        inS={x.inS}
+                        d={x.d}
+                        gain={x.volume * tl.mix[x.kind]}
+                        lane={lanes[x.kind]}
+                        at={x.start}
+                        fadeIn={x.fadeIn}
+                        fadeOut={x.fadeOut}
+                        className="h-full text-ink/30"
+                        label={x.d * px > 90}
+                      />
+                      <Icon name={x.kind === "voice" ? "mic" : "music"} className="relative ml-2 size-3 shrink-0 text-ink-soft" />
+                      <span className="relative truncate pr-16 pl-1.5 text-micro text-ink-soft">{x.assetId ? x.name : g?.status === "failed" ? `${SOUND_LABEL[x.kind]} failed` : x.kind === "music" ? "Making the music…" : "Making the voice…"}</span>
                       <span data-shandle="l" title="Drag to trim the start" className={`absolute inset-y-0 left-0 w-1.5 cursor-ew-resize ${on ? "bg-ink/80" : "bg-ink/25"}`} />
                       <span data-shandle="r" title="Drag to make shorter or longer" className={`absolute inset-y-0 right-0 w-1.5 cursor-ew-resize ${on ? "bg-ink/80" : "bg-ink/25"}`} />
                     </div>
@@ -931,7 +998,8 @@ export function StudioEditor({
                   const oOut = i < tl.transitions.length ? overlap(tl, i) : 0;
                   const left = (starts[i] + oIn / 2) * px;
                   const w = (sc.d - oIn / 2 - oOut / 2) * px;
-                  const img = thumb(itemOf(sc));
+                  const clip = itemOf(sc);
+                  const img = thumb(clip);
                   const on = sel?.k === "s" && sel.i === i;
                   const bg: CSSProperties =
                     sc.type === "gen"
@@ -949,6 +1017,9 @@ export function StudioEditor({
                         className={`absolute top-[20px] flex h-[52px] items-center overflow-hidden rounded-control shadow-card ${on ? "ring-2 ring-accent" : "ring-1 ring-canvas/60"}`}
                         style={{ left, width: Math.max(4, w - 1), zIndex: on ? 20 : i + 1, ...bg }}
                       >
+                        {sc.type === "video" && clip && (
+                          <SoundShape loudness={loudnessOf(clip.url)} inS={sc.inS + oIn / 2} d={sc.d - oIn / 2 - oOut / 2} gain={clipVolume(sc)} className="h-5 bg-canvas/45 text-brand-mist/90" label={w > 64} />
+                        )}
                         {sc.type === "text" && (
                           <span className="truncate px-3 text-caption" style={{ color: sc.textColor }}>
                             {sc.text}
@@ -1023,7 +1094,7 @@ export function StudioEditor({
                 apply((d) => {
                   const g = d.scenes[i];
                   if (g?.type === "gen" && g.startAssetId)
-                    d.scenes[i] = { id: g.id, type: "image", name: g.name, d: g.d, assetId: g.startAssetId, ...(g.prompt ? { prompt: g.prompt } : {}) };
+                    d.scenes[i] = { id: g.id, type: "image", name: g.name, d: g.d, assetId: g.startAssetId, ...(g.prompt ? { prompt: g.prompt } : {}), ...(g.levels ? { levels: g.levels } : {}) };
                 })
               }
               onAdd={() => setModal({ step: "pick", type: "image" })}
@@ -1085,149 +1156,16 @@ export function StudioEditor({
               </button>
             </div>
           )}
-        </div>
-
-        {/* A sound's, overlay's or transition's settings: in the side column's details, or beside the
-            editor when that isn't on screen. A scene's are in the footer. */}
-        {sidePanel && inDetails(
-        <aside className={detailsSlot ? "rounded-card border border-line bg-surface-2/80 p-3" : "glass-2 rounded-card p-4 lg:max-h-full lg:overflow-y-auto"}>
-          {ov && sel ? (
-            <OverlayPanel
-              key={ov.id}
-              overlay={ov}
-              total={total}
-              canDuplicate={tl.overlays.length < MAX_OVERLAYS}
-              onUpdate={(patch) => updateOverlay(sel.i, patch)}
-              onPlayhead={() => updateOverlay(sel.i, { start: snapToFrame(shownT) })}
-              onDuplicate={() => apply((d) => void d.overlays.splice(sel.i + 1, 0, { ...d.overlays[sel.i], id: newId(), start: snapToFrame(d.overlays[sel.i].start + d.overlays[sel.i].d) }))}
-              onRemove={() => removeOverlay(sel.i)}
-              onChange={(change) => overlayRequest("PATCH", { index: sel.i, change })}
-            />
-          ) : so && sel ? (
-            <div className="space-y-3 text-body">
-              <div>
-                <p className="text-lead font-medium text-ink">{SOUND_LABEL[so.kind]}</p>
-                <p className="font-mono text-micro text-ink-faint tabular-nums">
-                  {timecode(so.start)} – {timecode(so.start + so.d)}
-                </p>
-                {!so.assetId && (
-                  <p className={`mt-1 text-caption ${soGen?.status === "failed" ? "text-danger" : "text-ink-muted"}`}>
-                    {soGen?.status === "failed" ? `The voice couldn't be made: ${soGen.error ?? "it failed"}. Remove it and try again.` : "The voice is being made. It plays here when it's done."}
-                  </p>
-                )}
-                {so.start >= total && <p className="mt-1 text-caption text-warning">It starts after the video ends, so it won&apos;t be heard.</p>}
-              </div>
-              <label className="flex flex-col gap-1 text-caption text-ink-muted">
-                Name
-                <input value={so.name} onChange={(e) => updateSound(sel.i, { name: e.target.value.slice(0, 80) })} className={FIELD} />
-              </label>
-              <div className="flex gap-1 rounded-full bg-surface-1/60 p-0.5" role="group" aria-label="Kind of sound">
-                {(["voice", "music"] as const).map((kind) => (
-                  <Chip key={kind} icon={kind === "voice" ? "mic" : "music"} selected={so.kind === kind} onClick={() => updateSound(sel.i, { kind })} className="flex-1 justify-center">
-                    {SOUND_LABEL[kind]}
-                  </Chip>
-                ))}
-              </div>
-              <div className="grid grid-cols-2 gap-2 text-caption text-ink-muted">
-                <label className="flex flex-col gap-1">
-                  Starts at (s)
-                  <input type="number" min={0} step={0.1} value={Number(so.start.toFixed(2))} onChange={(e) => updateSound(sel.i, { start: snapToFrame(Math.max(0, Number(e.target.value) || 0)) })} className={FIELD} />
-                </label>
-                <label className="flex flex-col gap-1">
-                  Length (s)
-                  <input type="number" min={0.1} step={0.1} value={Number(so.d.toFixed(2))} onChange={(e) => Number(e.target.value) > 0 && updateSound(sel.i, { d: Math.max(0.1, snapToFrame(Number(e.target.value))) })} className={FIELD} />
-                </label>
-                <label className="col-span-2 flex flex-col gap-1">
-                  Starts this far into the audio (s)
-                  <input type="number" min={0} step={0.1} value={Number(so.inS.toFixed(2))} onChange={(e) => updateSound(sel.i, { inS: snapToFrame(Math.max(0, Number(e.target.value) || 0)) })} className={`w-24 ${FIELD}`} />
-                </label>
-              </div>
-              <label className="flex flex-col gap-1 text-caption text-ink-muted">
-                Volume: {Math.round(so.volume * 100)}%
-                <Slider min={0} max={2} step={0.05} value={so.volume} onChange={(e) => updateSound(sel.i, { volume: Number(e.target.value) })} />
-              </label>
-              <div className="grid grid-cols-2 gap-2 text-caption text-ink-muted">
-                <label className="flex flex-col gap-1">
-                  Fade in (s)
-                  <input type="number" min={0} max={10} step={0.1} value={so.fadeIn} onChange={(e) => updateSound(sel.i, { fadeIn: Math.min(10, Math.max(0, Number(e.target.value) || 0)) })} className={FIELD} />
-                </label>
-                <label className="flex flex-col gap-1">
-                  Fade out (s)
-                  <input type="number" min={0} max={10} step={0.1} value={so.fadeOut} onChange={(e) => updateSound(sel.i, { fadeOut: Math.min(10, Math.max(0, Number(e.target.value) || 0)) })} className={FIELD} />
-                </label>
-              </div>
-              <div className="flex flex-nowrap items-center justify-between gap-1 border-t border-line pt-3">
-                <IconButton icon="playhead" label="Start it at the playhead" onClick={() => updateSound(sel.i, { start: snapToFrame(shownT) })} />
-                <IconButton icon="copy" label="Duplicate" onClick={() => apply((d) => void d.sounds.splice(sel.i + 1, 0, { ...d.sounds[sel.i], id: newId(), start: snapToFrame(d.sounds[sel.i].start + d.sounds[sel.i].d) }))} disabled={tl.sounds.length >= MAX_SOUNDS} />
-                <IconButton icon="trash" label="Remove" tip="end" variant="danger" onClick={() => removeSound(sel.i)} />
-              </div>
-            </div>
-          ) : tr && sel ? (
-            <div className="space-y-3 text-body">
-              <div>
-                <p className="text-lead font-medium text-ink">
-                  Transition: scene {sel.i + 1} → {sel.i + 2}
-                </p>
-                <p className="text-caption text-ink-faint">{tr.name}</p>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {TRANSITIONS.map((x, k) => (
-                  <button
-                    key={x.name}
-                    type="button"
-                    aria-label={x.name}
-                    data-tip={x.name}
-                    onClick={() => apply((d) => void (d.transitions[sel.i] = { name: x.name, d: x.name === "Cut" ? 0 : d.transitions[sel.i].d || 0.8 }))}
-                    className={`${tipAt(k % 3 === 2 ? "end" : "top")} flex justify-center rounded-control border bg-surface-1 p-1 transition-colors ${x.name === tr.name ? "border-accent shadow-glow" : "border-line hover:border-accent/50"}`}
-                  >
-                    <TransitionIcon name={x.name} width={56} />
-                  </button>
-                ))}
-              </div>
-              {tr.name !== "Cut" && (
-                <label className="flex flex-col gap-1 text-caption text-ink-muted">
-                  Length: {tr.d.toFixed(1)} s{overlap(tl, sel.i) < tr.d && ` (${overlap(tl, sel.i).toFixed(1)} s fits these scenes)`}
-                  <Slider min={0.2} max={2} step={0.1} value={tr.d} onChange={(e) => apply((d) => void (d.transitions[sel.i].d = Number(e.target.value)))} />
-                </label>
-              )}
-              <BridgeForm
-                key={sel.i}
-                models={bridgeModels}
-                resolution={tl.resolution}
-                blocked={tl.scenes[sel.i]?.type === "gen" || tl.scenes[sel.i + 1]?.type === "gen" ? "Wait for the generated scene next to it to finish first." : null}
-                onSubmit={async (body) => {
-                  if (!(await saveNow())) return "Save failed, so nothing was generated. Try again.";
-                  const res = await fetch(`/api/studio/${project.id}/bridge`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ after: sel.i, ...body }) }).catch(() => null);
-                  const data = (await res?.json().catch(() => ({}))) as { project?: StudioProject; generation?: GenerationView; error?: string } | undefined;
-                  if (!res?.ok || !data?.project || !data.generation) return data?.error ?? "Couldn't start the scene. Check your connection.";
-                  addGen(data.generation);
-                  setTl(data.project.timeline);
-                  setSel({ k: "s", i: sel.i + 1 });
-                  return null;
-                }}
-              />
-            </div>
-          ) : null}
-        </aside>,
-        )}
       </div>
 
-      {/* Footer, always on screen: the selected scene's settings and the lane levels in one bar. One
-          line where it fits, two where it doesn't; on small screens each line scrolls sideways. */}
+      {/* Footer, always on screen: the selection's settings and the levels in one bar. One line where
+          it fits, two where it doesn't; on small screens each line scrolls sideways. */}
       <footer className="sticky bottom-0 z-[45] shrink-0 rounded-panel border border-line bg-surface-1/95 px-2.5 py-1.5 text-caption text-ink-muted shadow-float backdrop-blur-xl lg:static lg:shadow-none">
-        {sceneNote && <p className={`px-0.5 pb-1 ${sceneNote.tone}`}>{sceneNote.text}</p>}
+        {footNote && <p className={`px-0.5 pb-1 ${footNote.tone}`}>{footNote.text}</p>}
         <div className="flex flex-col gap-x-4 gap-y-1 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
           {s && sel ? (
             <div role="group" aria-label={`Scene ${sel.i + 1} settings`} className={FOOTER_LINE}>
-              <div className="shrink-0 text-micro leading-tight whitespace-nowrap" title={TYPE_LABEL[s.type]}>
-                <p className="flex items-center gap-1 font-medium text-ink">
-                  <Icon name={TYPE_ICON[s.type]} className="size-3 text-ink-faint" />
-                  Scene {sel.i + 1}
-                </p>
-                <p className="font-mono text-ink-faint tabular-nums">
-                  {timecode(starts[sel.i])} – {timecode(starts[sel.i] + s.d)}
-                </p>
-              </div>
+              <FooterTitle icon={TYPE_ICON[s.type]} title={`Scene ${sel.i + 1}`} hint={TYPE_LABEL[s.type]} at={starts[sel.i]} d={s.d} />
               <input value={s.name} onChange={(e) => update(sel.i, { name: e.target.value.slice(0, 80) })} aria-label="Scene name" title="Scene name" className={`w-28 ${MINI_FIELD}`} />
               <div role="group" aria-label="Length" className="flex shrink-0 items-center gap-0.5">
                 <IconButton icon="minus" label="Shorten by half a second" variant="ghost" onClick={() => setLength(sel.i, s.d - 0.5)} />
@@ -1246,22 +1184,7 @@ export function StudioEditor({
                 <IconButton icon="plus" label="Lengthen by half a second" variant="ghost" onClick={() => setLength(sel.i, s.d + 0.5)} />
               </div>
               {s.type === "video" && (
-                <>
-                  <label className="flex shrink-0 items-center gap-1" title="Starts this far into the clip (s)">
-                    from
-                    <input
-                      type="number"
-                      min={0}
-                      step={0.1}
-                      value={Number(s.inS.toFixed(2))}
-                      onChange={(e) => update(sel.i, { inS: snapToFrame(Math.max(0, Number(e.target.value) || 0)) })}
-                      aria-label="Starts this far into the clip, in seconds"
-                      className={`w-12 text-center ${MINI_FIELD}`}
-                    />
-                    s
-                  </label>
-                  <Level icon="volume" label="This clip's sound" value={s.volume ?? 1} onChange={(volume) => update(sel.i, { volume })} />
-                </>
+                <Seconds word="from" label="Starts this far into the clip" value={s.inS} onChange={(v) => update(sel.i, { inS: snapToFrame(Math.max(0, v)) })} />
               )}
               {s.type === "image" && (
                 <select value={s.effect ?? ""} onChange={(e) => update(sel.i, { effect: (e.target.value || undefined) as ImageEffect | undefined })} aria-label="Camera move" title="Camera move" className={MINI_FIELD}>
@@ -1287,21 +1210,119 @@ export function StudioEditor({
                 <IconButton icon="trash" label="Remove" variant="danger" onClick={() => remove(sel.i)} />
               </div>
             </div>
+          ) : so && sel ? (
+            <div role="group" aria-label={`${SOUND_LABEL[so.kind]} settings`} className={FOOTER_LINE}>
+              <FooterTitle icon={so.kind === "voice" ? "mic" : "music"} title={SOUND_LABEL[so.kind]} at={so.start} d={so.d} />
+              <input value={so.name} onChange={(e) => updateSound(sel.i, { name: e.target.value.slice(0, 80) })} aria-label="Sound name" title="Sound name" className={`w-20 ${MINI_FIELD}`} />
+              <Seconds word="at" label="Starts at" value={so.start} onChange={(v) => updateSound(sel.i, { start: snapToFrame(Math.max(0, v)) })} />
+              <Seconds word="for" label="Length" min={0.1} value={so.d} onChange={(v) => v > 0 && updateSound(sel.i, { d: Math.max(0.1, snapToFrame(v)) })} />
+              <Seconds word="from" label="Starts this far into the audio" value={so.inS} onChange={(v) => updateSound(sel.i, { inS: snapToFrame(Math.max(0, v)) })} />
+              <Level icon="volume" label="This sound" value={so.volume} onChange={(volume) => updateSound(sel.i, { volume })} />
+              <Seconds word="fade in" label="Fade in" max={10} value={so.fadeIn} onChange={(v) => updateSound(sel.i, { fadeIn: Math.min(10, Math.max(0, v)) })} />
+              <Seconds word="out" label="Fade out" max={10} value={so.fadeOut} onChange={(v) => updateSound(sel.i, { fadeOut: Math.min(10, Math.max(0, v)) })} />
+              <div className="flex shrink-0 items-center">
+                <IconButton icon={so.kind === "voice" ? "music" : "mic"} label={so.kind === "voice" ? "Move to the music lane" : "Move to the voice-over lane"} variant="ghost" onClick={() => updateSound(sel.i, { kind: so.kind === "voice" ? "music" : "voice" })} />
+                <IconButton icon="playhead" label="Start it at the playhead" variant="ghost" onClick={() => updateSound(sel.i, { start: snapToFrame(shownT) })} />
+                <IconButton icon="copy" label="Duplicate" variant="ghost" onClick={() => apply((d) => void d.sounds.splice(sel.i + 1, 0, { ...d.sounds[sel.i], id: newId(), start: snapToFrame(d.sounds[sel.i].start + d.sounds[sel.i].d) }))} disabled={tl.sounds.length >= MAX_SOUNDS} />
+                <IconButton icon="trash" label="Remove" variant="danger" onClick={() => removeSound(sel.i)} />
+              </div>
+            </div>
+          ) : ov && sel ? (
+            <div role="group" aria-label="Overlay settings" className={FOOTER_LINE}>
+              <FooterTitle icon="layers" title="Overlay" at={ov.start} d={ov.d} />
+              <input value={ov.name} onChange={(e) => updateOverlay(sel.i, { name: e.target.value.slice(0, 80) })} aria-label="Overlay name" title="Overlay name" className={`w-28 ${MINI_FIELD}`} />
+              <Seconds word="at" label="Starts at" value={ov.start} onChange={(v) => updateOverlay(sel.i, { start: snapToFrame(Math.max(0, v)) })} />
+              <Seconds word="for" label="Length (changing it? Ask Claude to retime it too)" min={0.5} max={MAX_SCENE_S} value={ov.d} onChange={(v) => v > 0 && updateOverlay(sel.i, { d: Math.min(MAX_SCENE_S, Math.max(0.5, snapToFrame(v))) })} />
+              <div className="flex shrink-0 items-center">
+                <IconButton icon="playhead" label="Start it at the playhead" variant="ghost" onClick={() => updateOverlay(sel.i, { start: snapToFrame(shownT) })} />
+                <IconButton icon="copy" label="Duplicate" variant="ghost" onClick={() => apply((d) => void d.overlays.splice(sel.i + 1, 0, { ...d.overlays[sel.i], id: newId(), start: snapToFrame(d.overlays[sel.i].start + d.overlays[sel.i].d) }))} disabled={tl.overlays.length >= MAX_OVERLAYS} />
+                <IconButton icon="trash" label="Remove" variant="danger" onClick={() => removeOverlay(sel.i)} />
+              </div>
+            </div>
+          ) : tr && sel ? (
+            <div role="group" aria-label="Transition settings" className={FOOTER_LINE}>
+              <div className="shrink-0 text-micro leading-tight whitespace-nowrap">
+                <p className="font-medium text-ink">
+                  Scene {sel.i + 1} → {sel.i + 2}
+                </p>
+                <p className="w-20 truncate text-ink-faint">{tr.name}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                {TRANSITIONS.map((x) => (
+                  <button
+                    key={x.name}
+                    type="button"
+                    aria-label={x.name}
+                    aria-pressed={x.name === tr.name}
+                    data-tip={x.name}
+                    onClick={() => apply((d) => void (d.transitions[sel.i] = { name: x.name, d: x.name === "Cut" ? 0 : d.transitions[sel.i].d || 0.8 }))}
+                    className={`${tipAt("top")} rounded-chip border p-0.5 transition-colors ${x.name === tr.name ? "border-accent shadow-glow" : "border-transparent hover:border-accent/50"}`}
+                  >
+                    <TransitionIcon name={x.name} width={28} />
+                  </button>
+                ))}
+              </div>
+              {tr.name !== "Cut" && (
+                <div className="flex shrink-0 items-center gap-1.5" title="How long the transition lasts">
+                  <span className="flex w-16">
+                    <Slider min={0.2} max={2} step={0.1} value={tr.d} onChange={(e) => apply((d) => void (d.transitions[sel.i].d = Number(e.target.value)))} aria-label="Transition length" />
+                  </span>
+                  <span className="font-mono text-micro tabular-nums">
+                    {tr.d.toFixed(1)} s{overlap(tl, sel.i) < tr.d && ` (${overlap(tl, sel.i).toFixed(1)} s fits)`}
+                  </span>
+                </div>
+              )}
+            </div>
           ) : (
-            <p className="px-0.5 text-ink-faint">{sidePanel ? "Lane levels" : "Select a scene, transition or sound to edit it."}</p>
+            <p className="px-0.5 text-ink-faint">Select a scene, transition, sound or overlay to edit it.</p>
           )}
-          <div role="group" aria-label="Lane levels" className={FOOTER_LINE}>
-            {(
-              [
-                ["video", "video", "All clips' own sound"],
-                ["voice", "mic", "Voice-over lane"],
-                ["music", "music", "Music lane"],
-              ] as const
-            ).map(([lane, icon, label]) => (
-              <Level key={lane} icon={icon} label={label} value={tl.mix[lane]} onChange={(v) => apply((d) => void (d.mix[lane] = v))} />
-            ))}
+          <div role="group" aria-label="Sound levels" className={FOOTER_LINE}>
+            {s && sel ? (
+              <select value={levelsFor} onChange={(e) => setLevelsFor(e.target.value as "scene" | "video")} aria-label="Levels for" title="Set the levels for this scene only, or for the whole video (both apply)" className={MINI_FIELD}>
+                <option value="scene">Sound in scene {sel.i + 1}</option>
+                <option value="video">Sound in whole video</option>
+              </select>
+            ) : (
+              <span className="shrink-0 text-micro text-ink-faint">Whole video</span>
+            )}
+            {s && sel && levelsFor === "scene" ? (
+              <>
+                {s.type === "video" && <Level icon="video" label="This clip's own sound" value={s.volume ?? 1} onChange={(volume) => update(sel.i, { volume })} />}
+                <Level icon="mic" label="Voice-over during this scene" value={s.levels?.voice ?? 1} onChange={(voice) => update(sel.i, { levels: { ...s.levels, voice } })} />
+                <Level icon="music" label="Music during this scene" value={s.levels?.music ?? 1} onChange={(music) => update(sel.i, { levels: { ...s.levels, music } })} />
+              </>
+            ) : (
+              (
+                [
+                  ["video", "video", "All clips' own sound, whole video"],
+                  ["voice", "mic", "Voice-over, whole video"],
+                  ["music", "music", "Music, whole video"],
+                ] as const
+              ).map(([lane, icon, label]) => <Level key={lane} icon={icon} label={label} value={tl.mix[lane]} onChange={(v) => apply((d) => void (d.mix[lane] = v))} />)
+            )}
           </div>
         </div>
+        {ov && sel && <OverlayChange key={ov.id} prompt={ov.prompt} onChange={(change) => overlayRequest("PATCH", { index: sel.i, change })} />}
+        {tr && sel && (
+          <BridgeForm
+            key={sel.i}
+            compact
+            models={bridgeModels}
+            resolution={tl.resolution}
+            blocked={tl.scenes[sel.i]?.type === "gen" || tl.scenes[sel.i + 1]?.type === "gen" ? "Wait for the generated scene next to it to finish first." : null}
+            placeholder="Generate a scene in between: what happens…"
+            onSubmit={async (body) => {
+              if (!(await saveNow())) return "Save failed, so nothing was generated. Try again.";
+              const res = await fetch(`/api/studio/${project.id}/bridge`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ after: sel.i, ...body }) }).catch(() => null);
+              const data = (await res?.json().catch(() => ({}))) as { project?: StudioProject; generation?: GenerationView; error?: string } | undefined;
+              if (!res?.ok || !data?.project || !data.generation) return data?.error ?? "Couldn't start the scene. Check your connection.";
+              addGen(data.generation);
+              setTl(data.project.timeline);
+              setSel({ k: "s", i: sel.i + 1 });
+              return null;
+            }}
+          />
+        )}
       </footer>
 
       {modal && (
@@ -1480,7 +1501,7 @@ function SceneLayer({ scene, gen, item, local, playing, volume }: { scene: Scene
   const inS = scene.type === "video" ? scene.inS : 0;
   // The browser plays at most full volume; the render goes up to 200%.
   useEffect(() => {
-    if (video.current) video.current.volume = Math.max(0, Math.min(1, volume));
+    if (video.current) setLoudness(video.current, volume);
   }, [volume, item?.url]);
   useEffect(() => {
     const v = video.current;
@@ -1550,6 +1571,7 @@ function BridgeForm({
   placeholder = "What happens in between…",
   promptValue,
   onPromptChange,
+  compact = false,
 }: {
   models: ModelOption[];
   resolution: string;
@@ -1563,6 +1585,8 @@ function BridgeForm({
   /** Controlled prompt (the storyboard keeps it on the scene); otherwise the form keeps its own. */
   promptValue?: string;
   onPromptChange?: (v: string) => void;
+  /** One line, for the footer. */
+  compact?: boolean;
 }) {
   const [modelId, setModelId] = useState(models[0]?.id ?? "");
   const model = models.find((m) => m.id === modelId) ?? models[0];
@@ -1573,7 +1597,7 @@ function BridgeForm({
   const [audio, setAudio] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!model) return <p className="border-t border-line pt-3 text-caption text-ink-faint">{empty}</p>;
+  if (!model) return <p className={compact ? FOOTER_EXTRA : "border-t border-line pt-3 text-caption text-ink-faint"}>{empty}</p>;
   const caps = model.capabilities;
   const options = durationOptions(model);
   const d = options.includes(duration) ? duration : (options.find((x) => x >= duration) ?? options[options.length - 1]);
@@ -1595,6 +1619,45 @@ function BridgeForm({
     else if (!onPromptChange) setOwnPrompt("");
   }
   const field = FIELD;
+  if (compact)
+    return (
+      <div role="group" aria-label={title} title={blurb} className={FOOTER_EXTRA}>
+        {blocked ? (
+          <p className="text-warning">{blocked}</p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <input value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={2000} placeholder={placeholder} aria-label="What happens in the new scene" className={`min-w-48 flex-1 ${MINI_FIELD}`} />
+            <select value={model.id} onChange={(e) => setModelId(e.target.value)} aria-label="Video model" title={caps.startImageNote ?? "Video model"} className={`max-w-44 ${MINI_FIELD}`}>
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                  {m.tier === "premium" ? " · premium" : ""}
+                </option>
+              ))}
+            </select>
+            <select value={d} onChange={(e) => setDuration(Number(e.target.value))} aria-label="Length" title="Length" className={MINI_FIELD}>
+              {options.map((x) => (
+                <option key={x} value={x}>
+                  {x} s
+                </option>
+              ))}
+            </select>
+            {caps.supportsAudio && (
+              <label className="flex items-center gap-1">
+                <input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} className="accent-(--color-accent)" /> Sound
+              </label>
+            )}
+            <span className="font-mono tabular-nums">≈ {formatUsd(estimate)}</span>
+            <IconButton icon="sparkles" label={busy ? "Starting…" : prompt.trim() ? `${action} (≈ ${formatUsd(estimate)})` : "Describe the scene first"} tip="end" variant="primary" onClick={go} disabled={busy || !prompt.trim()} />
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="pt-1 text-danger">
+            {error}
+          </p>
+        )}
+      </div>
+    );
   return (
     <div className="space-y-2 border-t border-line pt-3 text-caption text-ink-muted">
       <p className="text-body font-medium text-ink">{title}</p>
@@ -1874,7 +1937,7 @@ function SoundPlayer({ sound, url, t, playing, end, lane }: { sound: Sound; url:
       return;
     }
     const fade = Math.min(sound.fadeIn > 0 ? local / sound.fadeIn : 1, sound.fadeOut > 0 ? (sound.d - local) / sound.fadeOut : 1, 1);
-    a.volume = Math.max(0, Math.min(1, sound.volume * lane * fade));
+    setLoudness(a, sound.volume * lane * fade);
     const want = sound.inS + local;
     if (Math.abs(a.currentTime - want) > 0.3) a.currentTime = want;
     if (a.paused) void a.play().catch(() => {});
@@ -2240,25 +2303,8 @@ function OverlayForm({ at, onClose, onSubmit }: { at: number; onClose: () => voi
   );
 }
 
-function OverlayPanel({
-  overlay,
-  total,
-  canDuplicate,
-  onUpdate,
-  onPlayhead,
-  onDuplicate,
-  onRemove,
-  onChange,
-}: {
-  overlay: Overlay;
-  total: number;
-  canDuplicate: boolean;
-  onUpdate: (patch: Partial<Overlay>) => void;
-  onPlayhead: () => void;
-  onDuplicate: () => void;
-  onRemove: () => void;
-  onChange: (change: string) => Promise<string | null>;
-}) {
+/** Changing an overlay in words: Claude rewrites it. */
+function OverlayChange({ prompt, onChange }: { prompt: string; onChange: (change: string) => Promise<string | null> }) {
   const [change, setChange] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -2271,43 +2317,20 @@ function OverlayPanel({
     else setChange("");
   }
   return (
-    <div className="space-y-3 text-body">
-      <div>
-        <p className="text-lead font-medium text-ink">Overlay</p>
-        <p className="font-mono text-micro text-ink-faint tabular-nums">
-          {timecode(overlay.start)} – {timecode(overlay.start + overlay.d)}
+    <div className={FOOTER_EXTRA}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span title={prompt} className="max-w-72 min-w-0 truncate text-ink-faint">
+          {prompt}
+        </span>
+        <input value={change} onChange={(e) => setChange(e.target.value)} maxLength={2000} placeholder="Change it, e.g. make the bar red and the text larger" aria-label="Change it" className={`min-w-48 flex-1 ${MINI_FIELD}`} />
+        {busy && <span>Claude is changing it…</span>}
+        <IconButton icon="sparkles" label={busy ? "Changing the overlay…" : "Change with Claude"} tip="end" variant="primary" onClick={go} disabled={busy || change.trim().length < 3} />
+      </div>
+      {error && (
+        <p role="alert" className="pt-1 text-danger">
+          {error}
         </p>
-        {overlay.start >= total && <p className="mt-1 text-caption text-warning">It starts after the video ends, so it won&apos;t be seen.</p>}
-      </div>
-      <label className="flex flex-col gap-1 text-caption text-ink-muted">
-        Name
-        <input value={overlay.name} onChange={(e) => onUpdate({ name: e.target.value.slice(0, 80) })} className={FIELD} />
-      </label>
-      <div className="grid grid-cols-2 gap-2 text-caption text-ink-muted">
-        <label className="flex flex-col gap-1">
-          Starts at (s)
-          <input type="number" min={0} step={0.1} value={Number(overlay.start.toFixed(2))} onChange={(e) => onUpdate({ start: snapToFrame(Math.max(0, Number(e.target.value) || 0)) })} className={FIELD} />
-        </label>
-        <label className="flex flex-col gap-1">
-          Length (s)
-          <input type="number" min={0.5} max={MAX_SCENE_S} step={0.1} value={Number(overlay.d.toFixed(2))} onChange={(e) => Number(e.target.value) > 0 && onUpdate({ d: Math.min(MAX_SCENE_S, Math.max(0.5, snapToFrame(Number(e.target.value)))) })} className={FIELD} />
-        </label>
-      </div>
-      <p className="text-caption whitespace-pre-wrap text-ink-muted">{overlay.prompt}</p>
-      <label className="flex flex-col gap-1 text-caption text-ink-muted">
-        Change it
-        <textarea value={change} onChange={(e) => setChange(e.target.value)} rows={3} maxLength={2000} placeholder="e.g. Make the bar red and the text larger" className={FIELD} />
-      </label>
-      {error && <p role="alert" className="text-caption text-danger">{error}</p>}
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-caption text-ink-faint">{busy ? "Claude is changing it…" : "Changing the length? Ask Claude to retime it too."}</span>
-        <IconButton icon="sparkles" label={busy ? "Changing the overlay…" : "Change with Claude"} tip="end" onClick={go} disabled={busy || change.trim().length < 3} />
-      </div>
-      <div className="flex flex-nowrap items-center justify-between gap-1 border-t border-line pt-3">
-        <IconButton icon="playhead" label="Start it at the playhead" onClick={onPlayhead} />
-        <IconButton icon="copy" label="Duplicate" onClick={onDuplicate} disabled={!canDuplicate} />
-        <IconButton icon="trash" label="Remove" tip="end" variant="danger" onClick={onRemove} />
-      </div>
+      )}
     </div>
   );
 }

@@ -27,8 +27,8 @@ function useWide() {
 /**
  * The frame around every page: the home screen's chat box on every other page, docked at the
  * bottom (behind a ✨ button in canvas and image editors), with the details and assistant column
- * sliding in from the right. The video studio has no chat box: the column stays beside the editor
- * and holds a selected sound's, overlay's or transition's settings above the assistant. Home has its own chat box and column (deck.tsx).
+ * sliding in from the right. The video studio has no chat box: the column stays beside the
+ * editor with the assistant. Home has its own chat box and column (deck.tsx).
  */
 export function StudioChat({ data, children }: { data: ChatData; children: ReactNode }) {
   const path = usePathname();
@@ -92,7 +92,7 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
     </div>
   );
 
-  const column = <SideColumn a={a} summary={summary} notes={notes} onNote={onNote} slot={docked} />;
+  const column = <SideColumn a={a} summary={summary} notes={notes} onNote={onNote} />;
   const overlay = side && !pinned && (
     <aside aria-label="Details and assistant" style={{ width: `min(${sideWidth}px, 88vw)` }} className="fixed inset-y-0 right-0 z-50 flex flex-col border-l border-line bg-surface-1/95 shadow-float backdrop-blur-xl">
       <SideResizer width={sideWidth} />

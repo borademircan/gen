@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { renderTransparentFrames, snapshotHtml } from "@/lib/animation/render";
 import { effectCorners, FPS, outputSize, overlap, titleCardHtml, totalLength, xfadeName, type Scene, type Timeline } from "@/lib/studio-timeline";
+import { laneLevels, laneVolumeFilter } from "@/lib/studio-sound";
 
 // Renders a Studio timeline to MP4 with ffmpeg: every scene is scaled to the output size (fitted,
 // with black bars where the shape differs), given a sound track (its own, or silence), then joined
@@ -221,6 +222,7 @@ export async function renderStudio(
     // Sounds: each trimmed, faded and delayed to its place, then mixed over the scenes' own sound
     // (which sets the length; a sound running past the end is cut there).
     const mix: string[] = [];
+    const lanes = { voice: laneLevels(t, "voice"), music: laneLevels(t, "music") };
     for (const [k, snd] of t.sounds.entries()) {
       if (!snd.assetId || snd.start >= len) continue;
       const m = media.get(snd.assetId);
@@ -235,7 +237,7 @@ export async function renderStudio(
         [
           `[${input++}:a]${audio}`,
           "asetpts=PTS-STARTPTS",
-          `volume=${(snd.volume * t.mix[snd.kind]).toFixed(3)}`,
+          laneVolumeFilter(lanes[snd.kind], snd.start, snd.volume * t.mix[snd.kind]),
           ...(fi > 0 ? [`afade=t=in:st=0:d=${n(fi)}`] : []),
           ...(fo > 0 ? [`afade=t=out:st=${n(Math.max(0, snd.d - fo))}:d=${n(fo)}`] : []),
           ...(ms > 0 ? [`adelay=${ms}:all=1`] : []),

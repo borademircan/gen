@@ -82,8 +82,17 @@ export function effectCorners(effect: ImageEffect, p: string, W: number, H: numb
   return { x0: l, y0: t, x1: `(${l}+${w})`, y1: t, x2: l, y2: `(${t}+${h})`, x3: `(${l}+${w})`, y3: `(${t}+${h})` };
 }
 
-/** `prompt`: the storyboard's note for the shot (what happens in it), used when it's animated. */
-const base = { id: z.string().min(1).max(64), name: z.string().max(80), d: length, prompt: z.string().max(2000).optional() };
+/**
+ * `prompt`: the storyboard's note for the shot (what happens in it), used when it's animated.
+ * `levels`: how loud the voice-over and music lanes are while this scene shows (1 when not set).
+ */
+const base = {
+  id: z.string().min(1).max(64),
+  name: z.string().max(80),
+  d: length,
+  prompt: z.string().max(2000).optional(),
+  levels: z.object({ voice: level.optional(), music: level.optional() }).optional(),
+};
 
 export const sceneSchema = z.discriminatedUnion("type", [
   /** A library video, from `inS` seconds in. If it's shorter than the scene, its last frame holds. `volume`: its own sound. */
