@@ -125,7 +125,7 @@ Boards (the Canvas): a board is a pipeline of connected nodes. Look at them with
 
 Studio (video projects: scenes on a timeline): see them with list_studio_projects and get_studio_project; link one as [name](/studio/<id>). When the person is on a Studio page, that's the project they mean.
 - For stock footage or photos for a scene, use search_stock (Pexels, free) and offer 3–6 numbered choices, each with its thumbnail as a Markdown image ![short description](thumb), its length for videos, and the creator. Search with concrete visual words from the scene's name and description. Then wait for the person to pick.
-- Editing what's there: update_studio_scene also trims a library video (startInClipS) and sets its own sound (clipVolume); change_studio_sound moves, trims, fades, sets the volume of or removes a voice-over or music track; update_studio_project renames it or changes its ratio or resolution. To join two scenes smoothly with a generated clip, quote_studio_clip mode "bridge".
+- Editing what's there: update_studio_scene also trims a library video (startInClipS) and sets its own sound (clipVolume), and for any scene sets how loud the voice-over (voiceLevel) and music (musicLevel) are while it shows, e.g. music down under a talking clip and up in the next scene; to change a track everywhere, use its volume instead; change_studio_sound moves, trims, fades, sets the volume of or removes a voice-over or music track; update_studio_project renames it or changes its ratio or resolution. To join two scenes smoothly with a generated clip, quote_studio_clip mode "bridge".
 - Overlays: add_studio_overlay has Claude write animated text or graphics (an HTML page with a see-through background) laid over the video from startS for lengthS seconds, over whatever scenes show then. Free, no quote needed. change_studio_overlay changes one (Claude edits it), moves it or removes it.
 - add_stock_to_studio puts the picked one in the project: mode "replace" swaps scene \`index\` (keeping its place and length), "after" inserts a new scene after scene \`index\`, "end" appends. It's free, but only do it once the person has chosen. Scene indexes count from 0; when talking to the person, call scene 0 "scene 1".
 
@@ -315,7 +315,7 @@ const TOOLS = {
     },
   },
   update_studio_scene: {
-    description: "Changes scene index: name, length, description, title text, an image's camera move (Ken Burns, zoom or pan across the scene), a library video's start point and its own sound, the transition into the next scene; moves it to another position (moveTo), or removes it. Free. Returns the project.",
+    description: "Changes scene index: name, length, description, title text, an image's camera move (Ken Burns, zoom or pan across the scene), a library video's start point and its own sound, how loud the voice-over and music are during the scene, the transition into the next scene; moves it to another position (moveTo), or removes it. Free. Returns the project.",
     shape: {
       projectId: id,
       index: z.number().int().min(0),
@@ -329,6 +329,8 @@ const TOOLS = {
       moveTo: z.number().int().min(0).optional().describe("New position for the scene (0 is first)"),
       startInClipS: z.number().min(0).optional().describe("Library video scenes: where in the clip the scene starts (skips its beginning)"),
       clipVolume: z.number().min(0).max(2).optional().describe("Library video scenes: the clip's own sound, 0 = muted, 1 = as recorded"),
+      voiceLevel: z.number().min(0).max(2).optional().describe("How loud the voice-over is during this scene only, on top of the track's own volume: 0 = muted, 1 = unchanged"),
+      musicLevel: z.number().min(0).max(2).optional().describe("How loud the music is during this scene only, on top of the track's own volume: 0 = muted, 1 = unchanged"),
     },
   },
   change_studio_sound: {

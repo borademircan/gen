@@ -170,8 +170,8 @@ export async function renderStudio(
         args.push("-f", "lavfi", "-t", d, "-i", "anullsrc=r=48000:cl=stereo");
         a = input++;
       }
-      // A clip's own sound at its volume and the video lane's level.
-      const gain = s.type === "video" ? (s.volume ?? 1) * t.mix.video : 1;
+      // A clip's own sound at its volume.
+      const gain = s.type === "video" ? (s.volume ?? 1) : 1;
       filters.push(`[${a}:a]${audio}${gain !== 1 ? `,volume=${gain.toFixed(3)}` : ""},apad,atrim=duration=${d},asetpts=PTS-STARTPTS[a${i}]`);
     }
 
@@ -237,7 +237,7 @@ export async function renderStudio(
         [
           `[${input++}:a]${audio}`,
           "asetpts=PTS-STARTPTS",
-          laneVolumeFilter(lanes[snd.kind], snd.start, snd.volume * t.mix[snd.kind]),
+          laneVolumeFilter(lanes[snd.kind], snd.start, snd.volume),
           ...(fi > 0 ? [`afade=t=in:st=0:d=${n(fi)}`] : []),
           ...(fo > 0 ? [`afade=t=out:st=${n(Math.max(0, snd.d - fo))}:d=${n(fo)}`] : []),
           ...(ms > 0 ? [`adelay=${ms}:all=1`] : []),

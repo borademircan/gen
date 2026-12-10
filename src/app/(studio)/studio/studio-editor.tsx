@@ -150,8 +150,6 @@ export function StudioEditor({
   const [renderBusy, setRenderBusy] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
-  // With a scene selected, the footer's levels are that scene's own, or the whole video's.
-  const [levelsFor, setLevelsFor] = useState<"scene" | "video">("scene");
   // Clips generated between two scenes: each waits in the timeline as a "gen" scene until it's ready.
   const { items: genItems, add: addGen } = useGenerationStreams(generating);
   const genById = useMemo(() => new Map(genItems.map((g) => [g.id, g])), [genItems]);
@@ -185,7 +183,7 @@ export function StudioEditor({
   };
   const starts = useMemo(() => sceneStarts(tl), [tl]);
   const total = useMemo(() => totalLength(tl), [tl]);
-  const clipVolume = (sc: Scene) => (sc.type === "video" ? (sc.volume ?? 1) * tl.mix.video : 0);
+  const clipVolume = (sc: Scene) => (sc.type === "video" ? (sc.volume ?? 1) : 0);
   const lanes = useMemo(() => ({ voice: laneLevels(tl, "voice"), music: laneLevels(tl, "music") }), [tl]);
   const soundEnd = useMemo(() => tl.sounds.reduce((m, so) => Math.max(m, so.start + so.d), 0), [tl.sounds]);
   const overlayEnd = useMemo(() => tl.overlays.reduce((m, o) => Math.max(m, o.start + o.d), 0), [tl.overlays]);
@@ -806,7 +804,7 @@ export function StudioEditor({
       const at = shownT - x.start;
       if (at < 0 || at >= x.d) continue;
       const fade = Math.min(1, x.fadeIn > 0 ? at / x.fadeIn : 1, x.fadeOut > 0 ? (x.d - at) / x.fadeOut : 1);
-      sum += loudnessAt(loudnessOfSound(x), x.inS + at) * (x.volume * tl.mix[x.kind] * laneLevelAt(lanes[x.kind], shownT) * fade) ** 2;
+      sum += loudnessAt(loudnessOfSound(x), x.inS + at) * (x.volume * laneLevelAt(lanes[x.kind], shownT) * fade) ** 2;
     }
     return sum;
   })();
@@ -883,7 +881,7 @@ export function StudioEditor({
                 <span className="glass-2 absolute right-3 bottom-3 rounded-full px-2.5 py-0.5 font-mono text-caption text-ink tabular-nums">{timecode(shownT)}</span>
                 {tl.sounds.map((x) => {
                   const a = x.assetId ? audioById.get(x.assetId) : undefined;
-                  return a && x.start < total ? <SoundPlayer key={x.id} sound={x} url={localUrl(a.url)} t={shownT} playing={playing} end={total} lane={tl.mix[x.kind] * laneLevelAt(lanes[x.kind], shownT)} /> : null;
+                  return a && x.start < total ? <SoundPlayer key={x.id} sound={x} url={localUrl(a.url)} t={shownT} playing={playing} end={total} lane={laneLevelAt(lanes[x.kind], shownT)} /> : null;
                 })}
               </>
             )}
@@ -971,7 +969,7 @@ export function StudioEditor({
                         loudness={loudnessOfSound(x)}
                         inS={x.inS}
                         d={x.d}
-                        gain={x.volume * tl.mix[x.kind]}
+                        gain={x.volume}
                         lane={lanes[x.kind]}
                         at={x.start}
                         fadeIn={x.fadeIn}
@@ -1276,31 +1274,13 @@ export function StudioEditor({
           ) : (
             <p className="px-0.5 text-ink-faint">Select a scene, transition, sound or overlay to edit it.</p>
           )}
-          <div role="group" aria-label="Sound levels" className={FOOTER_LINE}>
-            {s && sel ? (
-              <select value={levelsFor} onChange={(e) => setLevelsFor(e.target.value as "scene" | "video")} aria-label="Levels for" title="Set the levels for this scene only, or for the whole video (both apply)" className={MINI_FIELD}>
-                <option value="scene">Sound in scene {sel.i + 1}</option>
-                <option value="video">Sound in whole video</option>
-              </select>
-            ) : (
-              <span className="shrink-0 text-micro text-ink-faint">Whole video</span>
-            )}
-            {s && sel && levelsFor === "scene" ? (
-              <>
-                {s.type === "video" && <Level icon="video" label="This clip's own sound" value={s.volume ?? 1} onChange={(volume) => update(sel.i, { volume })} />}
-                <Level icon="mic" label="Voice-over during this scene" value={s.levels?.voice ?? 1} onChange={(voice) => update(sel.i, { levels: { ...s.levels, voice } })} />
-                <Level icon="music" label="Music during this scene" value={s.levels?.music ?? 1} onChange={(music) => update(sel.i, { levels: { ...s.levels, music } })} />
-              </>
-            ) : (
-              (
-                [
-                  ["video", "video", "All clips' own sound, whole video"],
-                  ["voice", "mic", "Voice-over, whole video"],
-                  ["music", "music", "Music, whole video"],
-                ] as const
-              ).map(([lane, icon, label]) => <Level key={lane} icon={icon} label={label} value={tl.mix[lane]} onChange={(v) => apply((d) => void (d.mix[lane] = v))} />)
-            )}
-          </div>
+          {s && sel && (
+            <div role="group" aria-label={`Sound in scene ${sel.i + 1}`} className={FOOTER_LINE}>
+              {s.type === "video" && <Level icon="video" label="This clip's own sound" value={s.volume ?? 1} onChange={(volume) => update(sel.i, { volume })} />}
+              <Level icon="mic" label="Voice-over during this scene" value={s.levels?.voice ?? 1} onChange={(voice) => update(sel.i, { levels: { ...s.levels, voice } })} />
+              <Level icon="music" label="Music during this scene" value={s.levels?.music ?? 1} onChange={(music) => update(sel.i, { levels: { ...s.levels, music } })} />
+            </div>
+          )}
         </div>
         {ov && sel && <OverlayChange key={ov.id} prompt={ov.prompt} onChange={(change) => overlayRequest("PATCH", { index: sel.i, change })} />}
         {tr && sel && (

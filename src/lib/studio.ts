@@ -439,6 +439,8 @@ export async function studioProjectSummary(user: User, id: string) {
       ...(s.type === "text" ? { text: s.text } : {}),
       ...(s.type === "image" && s.effect ? { cameraMove: s.effect } : {}),
       ...(s.type === "video" ? { startInClipS: s.inS, clipVolume: s.volume ?? 1 } : {}),
+      voiceLevel: s.levels?.voice ?? 1,
+      musicLevel: s.levels?.music ?? 1,
       ...(s.type === "gen" ? { status: "being generated" } : {}),
     })),
     transitions: t.transitions.map((x, i) => `${i}→${i + 1}: ${x.name}${x.name === "Cut" ? "" : ` ${x.d}s`}`),
@@ -550,6 +552,9 @@ const updateSceneInput = z.object({
   /** A library video scene: where in the clip it starts (seconds), and the clip's own sound (0–2). */
   startInClipS: z.number().min(0).max(3600).optional(),
   clipVolume: z.number().min(0).max(2).optional(),
+  /** How loud the voice-over and music are while this scene shows (0–2), on top of each track's own volume. */
+  voiceLevel: z.number().min(0).max(2).optional(),
+  musicLevel: z.number().min(0).max(2).optional(),
 });
 
 /** Renames, retimes, describes or removes scene `index`, sets an image's camera move, or the transition after it. Free. */
@@ -579,6 +584,8 @@ export async function updateProjectScene(user: User, id: string, raw: unknown): 
     if (a.startInClipS != null) s.inS = a.startInClipS;
     if (a.clipVolume != null) s.volume = a.clipVolume;
   }
+  if (a.voiceLevel != null || a.musicLevel != null)
+    s.levels = { ...s.levels, ...(a.voiceLevel != null ? { voice: a.voiceLevel } : {}), ...(a.musicLevel != null ? { music: a.musicLevel } : {}) };
   if (a.transitionAfter) {
     if (a.index >= t.transitions.length) throw new InputError("The last scene has no transition after it");
     const name = a.transitionAfter.name as Timeline["transitions"][number]["name"];

@@ -34,6 +34,22 @@ describe("lane levels per scene", () => {
   });
 });
 
+describe("older projects' whole-video levels", () => {
+  const old = { ...t, mix: { video: 2, voice: 2, music: 0.05 }, scenes: [{ id: "v", name: "V", type: "video", assetId: "00000000-0000-4000-8000-000000000001", inS: 0, d: 4, volume: 1.2 }, t.scenes[1], t.scenes[2]] };
+
+  it("moves them into the scenes, once", () => {
+    const now = timelineSchema.parse(old);
+    expect(now).not.toHaveProperty("mix");
+    expect(now.scenes[0]).toMatchObject({ volume: 2.4, levels: { voice: 2, music: 0.05 } });
+    expect(now.scenes[1].levels).toEqual({ voice: 0, music: 0.025 });
+    expect(timelineSchema.parse(now)).toEqual(now);
+  });
+
+  it("leaves scenes alone when nothing was changed", () => {
+    expect(timelineSchema.parse({ ...t, mix: { video: 1, voice: 1, music: 1 } })).toEqual(t);
+  });
+});
+
 describe("decibels", () => {
   it("reads loudness against full scale", () => {
     expect(toDb(1)).toBe(0);

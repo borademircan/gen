@@ -33,8 +33,9 @@ const SIZES: Record<(typeof RESOLUTIONS)[number], Record<(typeof RATIOS)[number]
   "1080p": { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080] },
 };
 
-/** Loudness: 1 is as recorded, 0 silent, up to 2 (twice as loud). */
-const level = z.number().min(0).max(2);
+/** Loudness: 1 is as recorded, 0 silent. The controls go up to 2 (twice as loud); older projects can hold more. */
+const MAX_LEVEL = 4;
+const level = z.number().min(0).max(MAX_LEVEL);
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Colors are #rrggbb");
 const length = z.number().min(MIN_SCENE_S).max(MAX_SCENE_S);
 /**
@@ -151,6 +152,13 @@ export type Overlay = z.infer<typeof overlaySchema>;
 export const transitionSchema = z.object({ name: z.enum(TRANSITION_NAMES), d: z.number().min(0).max(2) });
 export type Transition = z.infer<typeof transitionSchema>;
 
+/** A scene with an older project's whole-video levels worked into its own, so it sounds the same. */
+function withMix(s: Scene, mix: { video: number; voice: number; music: number }): Scene {
+  const times = (own: number | undefined, lane: number) => Math.min(MAX_LEVEL, Math.round((own ?? 1) * lane * 1000) / 1000);
+  const levels = mix.voice === 1 && mix.music === 1 ? s.levels : { voice: times(s.levels?.voice, mix.voice), music: times(s.levels?.music, mix.music) };
+  return { ...s, ...(levels ? { levels } : {}), ...(s.type === "video" && mix.video !== 1 ? { volume: times(s.volume, mix.video) } : {}) };
+}
+
 export const timelineSchema = z
   .object({
     ratio: z.enum(RATIOS),
@@ -159,13 +167,14 @@ export const timelineSchema = z
     transitions: z.array(transitionSchema),
     sounds: z.array(soundSchema).max(MAX_SOUNDS, `A video can have at most ${MAX_SOUNDS} sounds`).default([]),
     overlays: z.array(overlaySchema).max(MAX_OVERLAYS, `A video can have at most ${MAX_OVERLAYS} overlays`).default([]),
-    /** A level for each lane, on top of each item's own: the clips' sound, voice-overs, music. */
-    mix: z.object({ video: level, voice: level, music: level }).default({ video: 1, voice: 1, music: 1 }),
+    /** Older projects: one level per lane for the whole video. Moved into the scenes' own levels below. */
+    mix: z.object({ video: level, voice: level, music: level }).optional(),
   })
-  .refine((t) => t.transitions.length === Math.max(0, t.scenes.length - 1), "There must be one transition between each pair of scenes");
+  .refine((t) => t.transitions.length === Math.max(0, t.scenes.length - 1), "There must be one transition between each pair of scenes")
+  .transform(({ mix, ...t }) => (mix ? { ...t, scenes: t.scenes.map((s) => withMix(s, mix)) } : t));
 export type Timeline = z.infer<typeof timelineSchema>;
 
-export const emptyTimeline = (): Timeline => ({ ratio: "16:9", resolution: "1080p", scenes: [], transitions: [], sounds: [], overlays: [], mix: { video: 1, voice: 1, music: 1 } });
+export const emptyTimeline = (): Timeline => ({ ratio: "16:9", resolution: "1080p", scenes: [], transitions: [], sounds: [], overlays: [] });
 
 export function outputSize(t: Pick<Timeline, "ratio" | "resolution">): [number, number] {
   return SIZES[t.resolution][t.ratio];

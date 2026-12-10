@@ -1,7 +1,7 @@
 import { overlap, sceneStarts, type Sound, type Timeline } from "./studio-timeline";
 
 // How loud the voice-over and music lanes are over time: each scene can set its own level for
-// them (on top of the sound's own volume and the lane's level for the whole video). The editor's
+// them (on top of the sound's own volume). The editor's
 // preview and the renderer both use this, so what you hear is what is rendered.
 
 /** The level at the start, and each change after it: `by` how much, from `at`, taking `d` seconds. */
