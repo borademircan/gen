@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Icon, cn, type IconName } from "@/components/ui";
 import type { GenerationView } from "@/lib/generations";
 import { useAssistant } from "../assistant";
@@ -221,22 +221,22 @@ export function Deck({ data }: { data: DeckData }) {
                   : "Nothing here yet. Make something below."}
             </div>
           ) : view.kind === "uploads" ? (
-            <ul className="columns-2 gap-2 md:columns-3">
+            <Masonry>
               {data.uploads.map((u) => (
-                <li key={u.id} className="mb-2 break-inside-avoid overflow-hidden rounded-card border border-line bg-surface-2">
+                <div key={u.id} className="overflow-hidden rounded-card border border-line bg-surface-2">
                   <Link href={`/edit/${u.id}`} title="Open in the editor" className="block">
                     <AssetPreview asset={u} alt="Upload" />
                   </Link>
-                </li>
+                </div>
               ))}
-            </ul>
+            </Masonry>
           ) : (
             <>
-              <ul className="columns-2 gap-2 md:columns-3">
+              <Masonry>
                 {streams.items.map((g) => (
                   <Tile key={g.id} g={g} />
                 ))}
-              </ul>
+              </Masonry>
               {data.more && (
                 <div className="flex justify-center py-4">
                   <Link href={`/?${morePages}`} scroll={false} className="rounded-control border border-line px-3 py-1.5 text-caption text-ink-muted hover:bg-white/[0.05] hover:text-ink">
@@ -306,11 +306,35 @@ export function Deck({ data }: { data: DeckData }) {
   );
 }
 
+const THREE = "(min-width: 768px)";
+const subscribeThree = (l: () => void) => {
+  const m = window.matchMedia(THREE);
+  m.addEventListener("change", l);
+  return () => m.removeEventListener("change", l);
+};
+
+/**
+ * Tiles of any height in columns (2 on phones, 3 wider), reading left to right: 1 2 3, then 4 5 6
+ * under them. CSS columns would fill the first column top to bottom before starting the next.
+ */
+function Masonry({ children }: { children: ReactNode[] }) {
+  const n = useSyncExternalStore(subscribeThree, () => (window.matchMedia(THREE).matches ? 3 : 2), () => 3);
+  return (
+    <div className="flex items-start gap-2">
+      {Array.from({ length: n }, (_, c) => (
+        <div key={c} className="flex min-w-0 flex-1 flex-col gap-2">
+          {children.filter((_, i) => i % n === c)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Tile({ g }: { g: GenerationView }) {
   const first = g.assets[0];
   const audio = first?.type === "audio";
   return (
-    <li className="group relative mb-2 break-inside-avoid overflow-hidden rounded-card border border-line bg-surface-2/80 transition-colors hover:border-line-strong">
+    <div className="group relative overflow-hidden rounded-card border border-line bg-surface-2/80 transition-colors hover:border-line-strong">
       <Link href={`/library/${g.id}`} title={g.prompt || g.modelName} className="block">
         {!first ? (
           <div className={cn("flex items-center justify-center bg-surface-1 bg-dots", g.kind === "video" || g.kind === "lipsync" ? "aspect-video" : "aspect-square")}>
@@ -334,6 +358,6 @@ function Tile({ g }: { g: GenerationView }) {
           {g.prompt || g.modelName}
         </p>
       )}
-    </li>
+    </div>
   );
 }
