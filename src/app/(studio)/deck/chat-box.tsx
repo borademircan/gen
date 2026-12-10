@@ -432,6 +432,9 @@ const GROUPS: { name: string; icon?: IconName; sd: string; types: TypeKey[] }[] 
   { name: "Apps", sd: "Run recipes, or build your own flows", types: ["apps", "canvas"] },
 ];
 
+/** Dictated words go after what's already written. */
+const withWords = (written: string, words: string) => (written ? `${written.trimEnd()} ` : "") + words;
+
 const typeOf = (k: TypeKey) => TYPES.find((t) => t.key === k)!;
 
 /** Fills in defaults and drops values the current settings no longer offer (repeated: fields depend on each other). */
@@ -544,23 +547,29 @@ export function ChatBox({
     setUploading(null);
   }
 
-  function validate(): string | null {
+  function validate(v: Vals): string | null {
     for (const f of fields) {
-      if (f.t === "text" && f.required && !str(vals, f.id).trim()) return f.main ? `Write the ${f.label.toLowerCase()} first` : `Add the ${f.label.toLowerCase()} first`;
-      if (f.t === "slot" && !f.optional && !asset(vals, f.id)) return `Add the ${f.label.toLowerCase()} first`;
+      if (f.t === "text" && f.required && !str(v, f.id).trim()) return f.main ? `Write the ${f.label.toLowerCase()} first` : `Add the ${f.label.toLowerCase()} first`;
+      if (f.t === "slot" && !f.optional && !asset(v, f.id)) return `Add the ${f.label.toLowerCase()} first`;
     }
     return null;
   }
 
   async function send() {
-    await dictation.stop();
-    const problem = validate();
+    if (busy || dictation.transcribing) return;
+    // Still dictating: wait for the words and send them too (this render's values don't have them yet).
+    const target = dictation.target;
+    const spoken = await dictation.stop();
+    if (spoken === null) return; // the dictation failed: its error shows, and nothing is sent without the words
+    const v = target && spoken ? { ...vals, [target]: withWords(str(vals, target), spoken) } : vals;
+    const price = def.price?.(v, data) ?? null;
+    const problem = validate(v);
     if (problem) return setError(problem);
-    const m = [...data.models.image, ...data.models.video].find((x) => x.id === str(vals, "model"));
+    const m = [...data.models.image, ...data.models.video].find((x) => x.id === str(v, "model"));
     if (m?.tier === "premium" && !window.confirm(`${m.name} is a premium model. This will cost about ${price}. Continue?`)) return;
     setBusy(true);
     setError(null);
-    const r = await def.submit(vals, { data });
+    const r = await def.submit(v, { data });
     setBusy(false);
     if (!r.ok) return setError(r.error);
     if (r.generation) onCreated(r.generation);
@@ -577,7 +586,7 @@ export function ChatBox({
 
   // ---------- Dictation ----------
   const dictation = useDictation({
-    onWords: (words, id) => setVals((v) => ({ ...v, [id]: (str(v, id) ? `${str(v, id).trimEnd()} ` : "") + words })),
+    onWords: (words, id) => setVals((v) => ({ ...v, [id]: withWords(str(v, id), words) })),
     onError: setError,
     onNote,
   });
@@ -833,7 +842,7 @@ export function ChatBox({
           aria-label={def.action(vals)}
           data-tip={sendLabel}
           data-tip-pos="end"
-          disabled={busy}
+          disabled={busy || dictation.transcribing}
           onClick={() => void send()}
           className="flex size-[30px] items-center justify-center rounded-full bg-brand-mist text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
         >

@@ -56,6 +56,7 @@ export function AssistantBox({ a, onNote }: { a: AssistantState; onNote: (text: 
   async function send() {
     if (a.busy || uploading || dictation.transcribing) return;
     const spoken = await dictation.stop();
+    if (spoken === null) return; // the dictation failed: its error shows, and nothing is sent without the words
     const text = [a.text.trim(), spoken].filter(Boolean).join(" ");
     if (!text) return setError("Type a message first");
     const files = a.files;

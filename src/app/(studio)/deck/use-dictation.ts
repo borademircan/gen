@@ -48,8 +48,8 @@ export function useDictation({
     }
   }
 
-  /** Stops recording and resolves with the words (already handed to onWords), or "" if there are none. */
-  function stop(): Promise<string> {
+  /** Stops recording and resolves with the words (already handed to onWords), "" if there are none, or null if it failed. */
+  function stop(): Promise<string | null> {
     const r = rec;
     if (!r) return Promise.resolve("");
     setRec(null);
@@ -57,7 +57,7 @@ export function useDictation({
       r.mr.onstop = async () => {
         r.mr.stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunks.current, { type: r.mr.mimeType || "audio/webm" });
-        let words = "";
+        let words: string | null = null;
         setTranscribing(true);
         try {
           const res = await fetch("/api/stt", { method: "POST", body: blob, headers: { "Content-Type": blob.type } });
@@ -67,6 +67,7 @@ export function useDictation({
           if (words) onWords(words, r.target);
           onNote(`Dictated ${Math.max(1, Math.round(d.seconds ?? (now() - r.started) / 1000))} s · free · on this server`, "mic");
         } catch (e) {
+          words = null;
           onError(e instanceof Error ? e.message : "Dictation failed");
         }
         setTranscribing(false);
@@ -89,5 +90,5 @@ export function useDictation({
     return () => window.removeEventListener("keydown", esc);
   }, [rec]);
 
-  return { recording: Boolean(rec), time: `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, transcribing, start, stop };
+  return { recording: Boolean(rec), target: rec?.target ?? null, time: `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, transcribing, start, stop };
 }
