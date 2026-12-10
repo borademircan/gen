@@ -33,7 +33,7 @@ export const SECRET_DEFS = {
   },
   REPLICATE_API_TOKEN: {
     label: "Replicate API token",
-    help: "FLUX with a character's LoRA and no safety filter. From replicate.com → Account settings → API tokens.",
+    help: "FLUX with a character's LoRA and no safety filter, and P-Video-Avatar talking clips. From replicate.com → Account settings → API tokens.",
   },
   CIVITAI_API_TOKEN: {
     label: "Civitai API key",

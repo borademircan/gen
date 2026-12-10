@@ -1,8 +1,10 @@
 import type { ImageSize } from "@/lib/pricing";
 import { secret } from "@/lib/secrets";
+import { extForContentType } from "@/lib/storage";
 import { promptWithCharacter, type ImageInputs, type ModelProvider, type ProviderResult, type StartImage } from "./types";
 
-// Replicate predictions API, used for FLUX dev with a character's LoRA weights.
+// Replicate predictions API, used for FLUX dev with a character's LoRA weights, and for talking
+// clips (replicate.com/prunaai/p-video-avatar, inputs checked 2026-12-10).
 // Model: replicate.com/black-forest-labs/flux-dev-lora (inputs checked 2026-12-04).
 // lora_weights takes any .safetensors URL, so weights trained on fal work as they are.
 // The owner asked for no safety filter: disable_safety_checker is sent on every request.
@@ -95,10 +97,17 @@ export const replicateProvider: ModelProvider = {
   name: "Replicate",
   configured: () => Boolean(secret("REPLICATE_API_TOKEN")),
 
-  async submit(model, inputs, { referenceImages, mask }) {
-    if (model.kind !== "image") throw new Error(`Replicate here only runs image models, not ${model.kind}`);
+  async submit(model, inputs, { referenceImages, mask, startImage, audio }) {
+    if (model.kind !== "image" && model.kind !== "lipsync") throw new Error(`Replicate here only runs image and talking-clip models, not ${model.kind}`);
     let input: Record<string, unknown>;
-    if (model.capabilities.requiresMask) {
+    if (model.kind === "lipsync") {
+      if (!startImage || !audio) throw new Error("A talking clip needs a face image and a voice track");
+      const [image, voice] = await Promise.all([
+        uploadFile(startImage, `face.${extForContentType(startImage.contentType)}`),
+        uploadFile(audio, `voice.${extForContentType(audio.contentType)}`),
+      ]);
+      input = { image, audio: voice, resolution: "720p" };
+    } else if (model.capabilities.requiresMask) {
       const image = referenceImages?.[0];
       if (!image || !mask) throw new Error("Inpainting needs the image and the painted area");
       const [imageUrl, maskUrl] = await Promise.all([uploadFile(image, "image"), uploadFile(mask, "mask")]);
@@ -120,10 +129,11 @@ export const replicateProvider: ModelProvider = {
     return { state: "pending" };
   },
 
-  async result(_model, jobId): Promise<ProviderResult> {
+  async result(model, jobId): Promise<ProviderResult> {
     const p = await call<Prediction>(`/predictions/${encodeURIComponent(jobId)}`);
     const urls = Array.isArray(p.output) ? p.output : p.output ? [p.output] : [];
-    if (!urls.length) throw new Error("Replicate returned no images");
-    return { outputs: urls.map((url) => ({ url, contentType: "image/png" })) };
+    const video = model.kind === "lipsync";
+    if (!urls.length) throw new Error(`Replicate returned no ${video ? "video" : "images"}`);
+    return { outputs: urls.map((url) => ({ url, contentType: video ? "video/mp4" : "image/png" })) };
   },
 };

@@ -321,6 +321,19 @@ const TALK_MODELS: NewModel[] = [
     sortOrder: 75,
   },
   {
+    id: "p-video-avatar",
+    provider: "replicate",
+    endpoint: "prunaai/p-video-avatar",
+    kind: "lipsync",
+    name: "P-Video-Avatar",
+    description: "Photo + voice → talking video, 720p. The cheapest and quick: $0.025 per second (20 s ≈ $0.50).",
+    tier: "budget",
+    pricing: { unit: "second", usd: 0.025 },
+    capabilities: { maxSeconds: 60 }, // our limit; Replicate states none
+    priceSource: "replicate.com/prunaai/p-video-avatar — $0.025/s at 720p, length follows the audio (checked 2026-12-10)",
+    sortOrder: 79, // first, so it's the default
+  },
+  {
     id: "heygen-avatar-6-turbo",
     provider: "fal",
     endpoint: "heygen/avatar-6/turbo/image-to-video",
