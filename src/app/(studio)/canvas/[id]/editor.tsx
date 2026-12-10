@@ -19,7 +19,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, fieldClass, IconButton, IconLink, Notice } from "@/components/ui";
+import { Button, fieldClass, Icon, IconButton, IconLink, Notice } from "@/components/ui";
 import type { QuotePart } from "@/lib/budget";
 import { fieldPutsOutText, INPUTS, OUTPUT, outputOf, SETTINGS, settingOf, type NodeType } from "@/lib/graph-ports";
 import type { AssetView, GenerationView } from "@/lib/generations";
@@ -66,6 +66,8 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
   const [results, setResults] = useState(initialResults);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
   const [busy, setBusy] = useState(false);
+  /** The list of nodes to add, behind its "Add" button until opened. */
+  const [adding, setAdding] = useState(false);
   const [dialog, setDialog] = useState<{ scope: Scope; quote: Quote | null; error: string | null } | null>(null);
   const [appDialog, setAppDialog] = useState<{ name: string; description: string; busy: boolean; error: string | null; slug: string | null } | null>(null);
   const wrapper = useRef<HTMLDivElement>(null);
@@ -291,9 +293,18 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
             />
             <MiniMap pannable zoomable bgColor="var(--color-surface-2)" maskColor="rgb(10 10 14 / 0.6)" nodeColor="rgb(255 255 255 / 0.18)" nodeBorderRadius={8} className="glass-2 overflow-hidden rounded-card" />
             <Panel position="top-left">
-              <div className="glass-3 w-48 space-y-0.5 rounded-card p-2">
-                <p className="px-2 pt-0.5 pb-1.5 text-micro font-medium tracking-wider text-ink-faint uppercase">Add (drag or click)</p>
-                {PALETTE.map((t) => (
+              <div className={`glass-3 space-y-0.5 rounded-card p-2 ${adding ? "w-48" : ""}`}>
+                <button
+                  type="button"
+                  aria-expanded={adding}
+                  aria-label={adding ? "Close the list of nodes" : "Add a node"}
+                  onClick={() => setAdding((o) => !o)}
+                  className="flex w-full items-center justify-between gap-2 rounded-control px-2 py-1 text-micro font-medium tracking-wider text-ink-faint uppercase transition-colors hover:bg-surface-3 hover:text-ink"
+                >
+                  {adding ? "Add (drag or click)" : "Add"}
+                  <Icon name={adding ? "chevronDown" : "chevronRight"} className="size-3.5 shrink-0" />
+                </button>
+                {adding && PALETTE.map((t) => (
                   <button
                     key={t}
                     draggable
@@ -305,7 +316,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
                     {NODE_LABELS[t]}
                   </button>
                 ))}
-                <p className="px-2 pt-1.5 pb-0.5 text-micro leading-snug text-ink-faint">Connect matching colours. Click × on a node or a hovered connection to remove it.</p>
+                {adding && <p className="px-2 pt-1.5 pb-0.5 text-micro leading-snug text-ink-faint">Connect matching colours. Click × on a node or a hovered connection to remove it.</p>}
               </div>
             </Panel>
           </ReactFlow>
