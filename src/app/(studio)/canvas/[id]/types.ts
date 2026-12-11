@@ -132,7 +132,9 @@ export function defaultData(type: NodeType, models: CanvasModels): NodeData {
     case "stock":
       return { kind: "photo", assetId: "" };
     case "bridge": {
-      const m = models.video.find((x) => x.capabilities.supportsEndImage && x.tier === "budget") ?? models.video.find((x) => x.capabilities.supportsEndImage);
+      const ends = models.video.filter((x) => x.capabilities.supportsEndImage);
+      // The frames often show people, so a model that refuses real faces isn't the first pick.
+      const m = ends.find((x) => x.tier === "budget" && !x.capabilities.rejectsFaces) ?? ends[0];
       const v = videoSettings(m);
       return { modelId: m?.id ?? "", prompt: "", duration: v.duration, resolution: v.resolution, ratio: "16:9", generateAudio: false };
     }

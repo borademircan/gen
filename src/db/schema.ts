@@ -336,6 +336,8 @@ export const agentSessions = pgTable("agent_sessions", {
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
   title: text("title").notNull().default("New chat"),
+  /** The page it was started on (a path in the app); that page opens it again. */
+  page: text("page"),
   /** The Claude Code session this chat resumes (the conversation itself lives with Claude Code). */
   cliSessionId: text("cli_session_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

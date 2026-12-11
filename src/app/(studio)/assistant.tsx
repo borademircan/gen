@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AgentEvent, AgentMessageView, AgentQuoteView, AgentSessionView } from "@/lib/agent";
 import type { AssetView } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
 import { Badge, Button, Icon, Notice, Spinner, cn } from "@/components/ui";
 import { ChatMarkdown } from "./chat-markdown";
+import { CANVAS_CHANGED } from "./canvas/canvas-events";
 import { STUDIO_CHANGED } from "./studio/studio-events";
 
 const LAST_CHAT_KEY = "gen-last-chat";
@@ -32,6 +33,7 @@ const TOOL_LABELS: Record<string, string> = {
   list_boards: "Looked up boards",
   get_board: "Read a board",
   create_board: "Built a board",
+  update_board: "Changed a board",
   run_quote: "Started a job",
   run_quotes: "Started the approved jobs",
 };
@@ -54,6 +56,7 @@ const ACTIVE_LABELS: Record<string, string> = {
   list_boards: "Looking up boards",
   get_board: "Reading the board",
   create_board: "Building a board",
+  update_board: "Changing the board",
   run_quote: "Starting the job",
   run_quotes: "Starting the jobs",
   list_studio_projects: "Looking up Studio projects",
@@ -246,11 +249,29 @@ function Message({ blocks, role, quotes }: { blocks: AnyBlock[]; role: "user" | 
   return <>{out}</>;
 }
 
-/** The Assistant's chat state (with the message being written), kept while the side column opens and closes. */
-export function useAssistant(open: boolean) {
+async function fetchSession(url: string): Promise<AgentSessionView | null> {
+  const res = await fetch(url).catch(() => null);
+  return res?.ok ? ((await res.json()) as { session: AgentSessionView | null }).session : null;
+}
+
+/**
+ * The Assistant's chat state (with the message being written), kept while the side column opens and closes.
+ * With `page` it follows you around: a page with its own chats (`ownChat`) opens the last one started
+ * there; where there's none, the chat you were in stays.
+ */
+export function useAssistant(open: boolean, page?: { path: string; ownChat: boolean }) {
   const router = useRouter();
   const [sessions, setSessions] = useState<SessionItem[]>([]);
-  const [session, setSession] = useState<AgentSessionView | null>(null);
+  const [session, showSession] = useState<AgentSessionView | null>(null);
+  /** Goes up each time the person picks a chat or sends a message, so a slower page lookup doesn't replace it. */
+  const picked = useRef(0);
+  const sending = useRef(false);
+  /** Home keeps its own chat state, so after a visit there the chat to carry on is the one saved by it. */
+  const cameFromHome = useRef(false);
+  function setSession(s: AgentSessionView | null) {
+    picked.current += 1;
+    showSession(s);
+  }
   const [text, setText] = useState("");
   /** Uploads attached to the message being written. */
   const [files, setFiles] = useState<AssetView[]>([]);
@@ -269,8 +290,10 @@ export function useAssistant(open: boolean) {
 
   async function openSession(id: string) {
     setError(null);
-    const res = await fetch(`/api/agent/sessions/${id}`);
-    if (res.ok) setSession(((await res.json()) as { session: AgentSessionView }).session);
+    picked.current += 1;
+    const pick = picked.current;
+    const s = await fetchSession(`/api/agent/sessions/${id}`);
+    if (s && picked.current === pick) showSession(s);
   }
 
   useEffect(() => {
@@ -286,21 +309,48 @@ export function useAssistant(open: boolean) {
     };
   }, [open, sessions.length]);
 
-  // The chat you were in follows you from page to page (and survives a reload).
+  // The chat you were in survives a reload.
   useEffect(() => {
     if (!open) return;
     const saved = window.localStorage.getItem(LAST_CHAT_KEY);
     if (!saved) return;
     let cancelled = false;
-    fetch(`/api/agent/sessions/${saved}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { session: AgentSessionView } | null) => {
-        if (!cancelled && d) setSession((s) => s ?? d.session);
-      });
+    void fetchSession(`/api/agent/sessions/${saved}`).then((found) => {
+      if (!cancelled && found) showSession((s) => s ?? found);
+    });
     return () => {
       cancelled = true;
     };
   }, [open]);
+
+  // A new page: its own last chat, else the one you were in. A reply still arriving is never swapped away.
+  const path = page?.path;
+  const ownChat = page?.ownChat;
+  useEffect(() => {
+    if (path === undefined) return;
+    if (path === "/") {
+      cameFromHome.current = true;
+      return;
+    }
+    if (sending.current) return;
+    const pick = picked.current;
+    let cancelled = false;
+    void (async () => {
+      let found = ownChat ? await fetchSession(`/api/agent/sessions?page=${encodeURIComponent(path)}`) : null;
+      const saved = cameFromHome.current ? window.localStorage.getItem(LAST_CHAT_KEY) : null;
+      if (!found && saved) found = await fetchSession(`/api/agent/sessions/${saved}`);
+      if (cancelled) return;
+      cameFromHome.current = false;
+      if (found && picked.current === pick) {
+        setError(null);
+        showSession(found);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [path, ownChat]);
+
   const sessionId = session?.id;
   useEffect(() => {
     if (sessionId) window.localStorage.setItem(LAST_CHAT_KEY, sessionId);
@@ -316,10 +366,13 @@ export function useAssistant(open: boolean) {
     if (!trimmed || busy) return false;
     setError(null);
     setBusy(true);
+    picked.current += 1;
+    sending.current = true;
     let id = session?.id;
     if (!id) {
-      const res = await fetch("/api/agent/sessions", { method: "POST" });
+      const res = await fetch("/api/agent/sessions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ page: window.location.pathname }) });
       if (!res.ok) {
+        sending.current = false;
         setBusy(false);
         setError("Couldn't start a chat");
         return false;
@@ -327,7 +380,7 @@ export function useAssistant(open: boolean) {
       id = ((await res.json()) as { session: { id: string } }).session.id;
     }
     // Show the message right away while the assistant works.
-    setSession((s) => ({
+    showSession((s) => ({
       id: id!,
       title: s?.title ?? "New chat",
       quotes: s?.quotes ?? [],
@@ -343,12 +396,13 @@ export function useAssistant(open: boolean) {
     setLive("");
     setActivity(null);
     setBusy(false);
+    sending.current = false;
     loadSessions();
     return true;
   }
 
   function addMessage(m: AgentMessageView) {
-    setSession((s) =>
+    showSession((s) =>
       s && {
         ...s,
         // The saved copy of your own message replaces the one shown while sending.
@@ -374,6 +428,7 @@ export function useAssistant(open: boolean) {
     // Set while a job is being started, so the page behind the chat shows it once it exists.
     let startingJob = false;
     let editedStudio = false;
+    let editedBoard = false;
     let openGallery: string | null = null;
     for (;;) {
       const { value, done } = await reader.read();
@@ -394,6 +449,7 @@ export function useAssistant(open: boolean) {
           setActivity(ACTIVE_LABELS[payload.name] ?? payload.name);
           if (payload.name === "run_quote" || payload.name === "run_quotes") startingJob = true;
           if (STUDIO_EDITS.has(payload.name)) editedStudio = true;
+          if (payload.name === "update_board") editedBoard = true;
         } else if (event === "message" && payload.type === "message") {
           addMessage(payload.message);
           // The assistant filtered the gallery: on home the gallery follows now; elsewhere home opens
@@ -409,8 +465,9 @@ export function useAssistant(open: boolean) {
           // A finished text block is now in the saved messages, so the live copy goes.
           if (payload.message.role === "assistant" && (payload.message.content as AnyBlock[]).some((b) => b.type === "text")) setLive("");
         } else if (event === "done" || event === "error") {
-          if (payload.session) setSession(payload.session);
+          if (payload.session) showSession(payload.session);
           if (editedStudio) window.dispatchEvent(new Event(STUDIO_CHANGED));
+          if (editedBoard) window.dispatchEvent(new Event(CANVAS_CHANGED));
           if (openGallery) router.push(openGallery);
           if (event === "error") setError(payload.error ?? "Something went wrong");
         }
@@ -428,7 +485,7 @@ export function useAssistant(open: boolean) {
     if (!session) return;
     const res = await fetch(`/api/agent/sessions/${session.id}/quotes/${quoteId}`, { method: "DELETE" });
     if (!res.ok) return setError("Couldn't remove that quote");
-    setSession((s) => s && { ...s, quotes: s.quotes.filter((q) => q.id !== quoteId) });
+    showSession((s) => s && { ...s, quotes: s.quotes.filter((q) => q.id !== quoteId) });
   }
 
   const quotes = new Map((session?.quotes ?? []).map((q) => [q.id, q]));

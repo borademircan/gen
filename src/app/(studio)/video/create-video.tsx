@@ -160,6 +160,7 @@ export function CreateVideo({
     e.preventDefault();
     if (!model) return;
     setError(null);
+    if (end && !useStart && caps.supportsEndImage && !characterId) return setError("An end frame needs a start frame too. Add one, or remove the end frame.");
     if (model.tier === "premium" && !window.confirm(`${model.name} is a premium model. This will cost about ${formatUsd(estimate)}. Continue?`)) {
       return;
     }
@@ -318,16 +319,13 @@ export function CreateVideo({
             <FramePicker
               label="Start frame (optional)"
               frame={start}
-              onChange={(a) => {
-                setStart(a);
-                if (!a) setEnd(null);
-              }}
+              onChange={setStart}
               library={libraryImages}
               uploading={uploading === "start"}
               onUpload={(f) => upload(f, "start")}
             />
             {caps.startImageNote && <p className="text-caption text-ink-muted">{caps.startImageNote}</p>}
-            {caps.supportsEndImage && start && (
+            {caps.supportsEndImage && (
               <FramePicker label="End frame (optional)" frame={end} onChange={setEnd} library={libraryImages} uploading={uploading === "end"} onUpload={(f) => upload(f, "end")} />
             )}
           </Card>

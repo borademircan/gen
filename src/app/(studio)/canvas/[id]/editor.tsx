@@ -24,6 +24,7 @@ import type { QuotePart } from "@/lib/budget";
 import { fieldPutsOutText, INPUTS, OUTPUT, outputOf, SETTINGS, settingOf, type NodeType } from "@/lib/graph-ports";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
+import { CANVAS_CHANGED } from "../canvas-events";
 import { DeleteBoardButton } from "../delete-board-button";
 import { EDGE_TYPES } from "./edges";
 import { CanvasContext, NODE_TYPES, PORT_COLORS, type RunMode } from "./nodes";
@@ -99,6 +100,23 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
     const t = setTimeout(() => void save(), 800);
     return () => clearTimeout(t);
   }, [nodes, edges, save]);
+
+  // The Assistant changed the board: load it, so the next save doesn't put the old copy back.
+  useEffect(() => {
+    const reload = async () => {
+      const res = await fetch(`/api/canvases/${id}`).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as { canvas?: { name: string; graph: Saved }; results?: Record<string, GenerationView> } | null;
+      if (!res?.ok || !data?.canvas) return;
+      const { name, graph } = data.canvas;
+      lastSaved.current = JSON.stringify({ nodes: graph.nodes.map(strip), edges: graph.edges.map(stripEdge) });
+      setNodes(graph.nodes);
+      setEdges(graph.edges.map((e) => ({ ...e, type: "removable", style: edgeStyle(e.sourceHandle) })));
+      setName(name);
+      setResults(data.results ?? {});
+    };
+    window.addEventListener(CANVAS_CHANGED, reload);
+    return () => window.removeEventListener(CANVAS_CHANGED, reload);
+  }, [id, setNodes, setEdges]);
 
   async function rename(next: string) {
     const trimmed = next.trim();
@@ -240,7 +258,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
 
   return (
     <CanvasContext.Provider value={ctx}>
-      <div className="-m-6 flex h-[calc(100vh-0px)] flex-col md:h-screen">
+      <div className="-mx-6 -mb-6 flex h-[calc(100dvh-3.5rem)] flex-col lg:-mt-6 lg:h-dvh">
         <header className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-1/80 px-3 py-2 backdrop-blur-xl">
           <IconLink href="/canvas" icon="back" label="Boards" variant="ghost" tip="bottom" />
           <input

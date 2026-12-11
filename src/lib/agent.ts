@@ -12,7 +12,7 @@ import { addToFolder, createFolder, listFolders, removeFromFolder } from "@/lib/
 import { trainCharacterFromAssets } from "@/lib/graph";
 import { createSong } from "@/lib/music";
 import { createBoxMask } from "@/lib/uploads";
-import { listCharacters } from "@/lib/characters";
+import { getCharacter, listCharacters } from "@/lib/characters";
 import { lookupLoraLink, searchLoras, type LoraHit } from "@/lib/loras";
 import { refreshSecrets } from "@/lib/secrets";
 import { runClaude } from "@/lib/claude-cli";
@@ -97,6 +97,7 @@ Working rules:
 - Look up ids with the list/search tools; never guess a model, character, avatar, app or asset id.
 - If a quote tool returns an error, fix the inputs (or explain the problem) rather than repeating the same call.
 - After run_quote succeeds, say what was started; the results appear in the Library as they finish.
+- Each message starts with the page the person has open. "This character", "this avatar", "this app", "this board" or "this project" is the one on that page, and a request that names nothing is usually about it. They can move between messages in one chat, so go by the latest.
 - Be brief. Write prompts for image and video models as concrete visual descriptions.
 - The gallery behind the chat shows the person's work. When they ask to see, show, find or list work, call show_in_gallery with matching filters as well as answering, so the gallery shows the same things.
 - The chat renders Markdown (GitHub style: lists, bold, tables, links, code). Use it where it helps, e.g. a table to compare models; keep it compact. Link generations as [label](/library/<id>).
@@ -543,6 +544,7 @@ function summarizeModel(m: Awaited<ReturnType<typeof listModels>>[number]) {
       supportsAudio: c.supportsAudio,
       alwaysHasSound: c.alwaysAudio,
       supportsStartImage: c.supportsStartImage,
+      supportsEndImage: c.supportsEndImage,
       takesCharacter: c.supportsReferences || c.supportsLora || undefined,
       takesLoras: c.supportsLora,
       editsImages: c.supportsReferences,
@@ -1198,9 +1200,39 @@ export async function listSessions(user: User) {
   return rows.map((r) => ({ ...r, updatedAt: r.updatedAt.toISOString() }));
 }
 
-export async function createSession(user: User) {
-  const [s] = await db().insert(agentSessions).values({ userId: user.id }).returning();
+/** `page` is where it's started, so that page can open it again (latestSessionOn). */
+export async function createSession(user: User, page?: string) {
+  const [s] = await db().insert(agentSessions).values({ userId: user.id, page }).returning();
   return s;
+}
+
+/** The last chat a person started on this page. */
+export async function latestSessionOn(user: User, page: string): Promise<AgentSessionView | null> {
+  const [s] = await db()
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(and(eq(agentSessions.userId, user.id), eq(agentSessions.page, page)))
+    .orderBy(desc(agentSessions.createdAt))
+    .limit(1);
+  return s ? getSession(user, s.id) : null;
+}
+
+/** A path in this app sent by the browser, if it looks like one. */
+export function appPage(raw: unknown): string | undefined {
+  return typeof raw === "string" && /^\/[\w\-/]{0,200}$/.test(raw) ? raw : undefined;
+}
+
+/** What the open page shows, by name, so "this app" or "her" means something. */
+async function pageSubject(user: User, page: string): Promise<string | null> {
+  const [, section, id] = page.split("/");
+  if (!id) return null;
+  const named = (what: string, x: { name: string } | null) => x && `the ${what} "${x.name}"`;
+  if (section === "characters") return named("character", await getCharacter(id));
+  if (section === "avatars") return named("avatar", await getAvatar(id));
+  if (section === "studio") return named("Studio project", await getStudioProject(user, id));
+  if (section === "canvas") return named("board", await getCanvas(user, id));
+  if (section === "apps") return named("app", await getApp(id));
+  return null;
 }
 
 /** A person's own chat (chats are private to whoever started them). */
@@ -1321,8 +1353,9 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
     }
     // Messages are saved as they arrive, so a turn that fails part-way still shows what happened.
     // Where they are and what's attached is context for Claude, not part of the saved message.
+    const subject = opts.page ? await pageSubject(user, opts.page) : null;
     const context = [
-      opts.page ? `[The person has this page open: ${opts.page}]` : "",
+      opts.page ? `[The person has this page open: ${opts.page}${subject ? `, ${subject}` : ""}]` : "",
       ...attached.map((x) =>
         x.type === "image"
           ? `[Attached picture, shown above: asset id ${x.id}${x.width && x.height ? `, ${x.width}×${x.height}` : ""}]`

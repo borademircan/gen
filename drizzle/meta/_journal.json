@@ -148,6 +148,13 @@
       "when": 1796824294482,
       "tag": "0020_folder_parents",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796972585151,
+      "tag": "0021_chat_page",
+      "breakpoints": true
     }
   ]
 }

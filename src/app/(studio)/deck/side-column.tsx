@@ -4,7 +4,6 @@ import { useState, useSyncExternalStore } from "react";
 import { Icon, type IconName } from "@/components/ui";
 import { AssistantMessages, PendingQuotes, type AssistantState } from "../assistant";
 import { AssistantBox } from "./assistant-box";
-import type { ChatSummary } from "./chat-box";
 import { Menu, useMenu } from "./menu";
 
 export type Note = { id: number; text: string; icon: IconName };
@@ -78,9 +77,8 @@ function ago(iso: string) {
   return `${Math.floor(s / 86400)} d`;
 }
 
-/** The column beside the page: what the chosen type does, recent activity, and the assistant's chat with its own chat box. */
-export function SideColumn({ a, summary, notes, onNote }: { a: AssistantState; summary: ChatSummary | null; notes: Note[]; onNote: (text: string, icon: IconName) => void }) {
-  const [cardOpen, setCardOpen] = useState(true);
+/** The column beside the page: recent activity and the assistant's chat with its own chat box. */
+export function SideColumn({ a, notes, onNote }: { a: AssistantState; notes: Note[]; onNote: (text: string, icon: IconName) => void }) {
   const [confirming, setConfirming] = useState(false);
   const menu = useMenu();
 
@@ -97,40 +95,6 @@ export function SideColumn({ a, summary, notes, onNote }: { a: AssistantState; s
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 p-2">
-      {summary && (
-        <section aria-label="Details" className="rounded-card border border-line bg-surface-2/80 p-2.5 text-caption">
-          <div className="flex items-center gap-1.5">
-            <Icon name={summary.icon} className="size-3.5 text-brand-mist" />
-            <h2 className="flex-1 font-medium text-ink">{summary.name}</h2>
-            <button
-              type="button"
-              aria-label={cardOpen ? "Hide details" : "Show details"}
-              title={cardOpen ? "Hide details" : "Show details"}
-              onClick={() => setCardOpen((o) => !o)}
-              className="flex size-5 items-center justify-center rounded-chip text-ink-muted hover:bg-surface-3 hover:text-ink"
-            >
-              <Icon name={cardOpen ? "minus" : "plus"} className="size-3" />
-            </button>
-          </div>
-          {cardOpen && (
-            <>
-              <p className="mt-1.5 text-micro leading-relaxed text-ink-muted">{summary.desc}</p>
-              {summary.rows.length > 0 && (
-                <dl className="mt-2 space-y-0.5 text-micro">
-                  {summary.rows.map(([k, v]) => (
-                    <div key={k} className="flex justify-between gap-2">
-                      <dt className="text-ink-faint">{k}</dt>
-                      <dd className="truncate text-right text-ink-soft">{v}</dd>
-                    </div>
-                  ))}
-                </dl>
-              )}
-              {summary.price && <p className="mt-2 font-mono text-micro text-ink">{summary.price}</p>}
-              <p className="mt-2 border-t border-line pt-1.5 text-micro text-ink-faint">{summary.tip}</p>
-            </>
-          )}
-        </section>
-      )}
       {notes.length > 0 && (
         <ul aria-label="Activity" className="space-y-1 px-0.5">
           {notes.map((n) => (

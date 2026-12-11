@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSession, runTurn } from "@/lib/agent";
+import { appPage, getSession, runTurn } from "@/lib/agent";
 import { getCurrentUser } from "@/lib/auth";
 import { InputError } from "@/lib/generations";
 
@@ -17,7 +17,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/agent/sessions/
   const body = (await req.json().catch(() => null)) as { text?: unknown; page?: unknown; attachments?: unknown } | null;
   const text = typeof body?.text === "string" ? body.text : "";
   // The page the person has open (a path in this app), so "this project" means something.
-  const page = typeof body?.page === "string" && /^\/[\w\-/]{0,200}$/.test(body.page) ? body.page : undefined;
+  const page = appPage(body?.page);
 
   const attachments = Array.isArray(body?.attachments) ? body.attachments.filter((x): x is string => typeof x === "string") : [];
 

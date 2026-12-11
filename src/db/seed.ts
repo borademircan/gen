@@ -688,8 +688,9 @@ const SEEDANCE_MODELS: NewModel[] = SEEDANCE.map(([id, endpoint, name, rates, [m
     sizeTable: table,
     supportsStartImage: true,
     startImageForcesRatio: true,
-    // First and last frame: documented for Seedance 2.0, 2.0 Fast and 2.5 (not found for Mini or 2.5 Flash).
-    ...(["seedance-2-0", "seedance-2-0-fast", "seedance-2-5"].includes(id) ? { supportsEndImage: true } : {}),
+    // First and last frame: documented by BytePlus for Seedance 2.0, 2.0 Fast and 2.5. For Mini, by the hosts
+    // that serve it (fal.ai, Cloudflare, Atlas Cloud; checked 2026-12-11). Not found for 2.5 Flash.
+    ...(["seedance-2-0", "seedance-2-0-mini", "seedance-2-0-fast", "seedance-2-5"].includes(id) ? { supportsEndImage: true } : {}),
     startImageNote: FACE_NOTE,
     rejectsFaces: true,
   },

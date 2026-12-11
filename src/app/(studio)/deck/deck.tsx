@@ -8,7 +8,7 @@ import type { GenerationView } from "@/lib/generations";
 import { useAssistant } from "../assistant";
 import { AssetPreview, PendingState } from "../generation-card";
 import { useGenerationStreams } from "../use-generation-streams";
-import { ChatBox, type ChatSummary } from "./chat-box";
+import { ChatBox } from "./chat-box";
 import { PLACES } from "./deck-sidebar";
 import { Menu, useMenu, type MenuItem } from "./menu";
 import { SideColumn, SideResizer, useSideWidth, type Note } from "./side-column";
@@ -36,7 +36,7 @@ const RANGES = [
 ];
 
 
-/** The home screen: filter bar, gallery, the chat box, and the details and assistant column. */
+/** The home screen: filter bar, gallery, the chat box, and the assistant's column. */
 export function Deck({ data }: { data: DeckData }) {
   const router = useRouter();
   const sp = useSearchParams();
@@ -46,7 +46,6 @@ export function Deck({ data }: { data: DeckData }) {
   const [sideOpen, setSideOpen] = useState(true);
   const sideWidth = useSideWidth(196);
   const [phoneSide, setPhoneSide] = useState(false);
-  const [summary, setSummary] = useState<ChatSummary | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const [searching, setSearching] = useState(Boolean(data.filters.q));
   const [q, setQ] = useState(data.filters.q ?? "");
@@ -128,7 +127,7 @@ export function Deck({ data }: { data: DeckData }) {
   const morePages = new URLSearchParams(sp.toString());
   morePages.set("pages", String((Number(sp.get("pages")) || 1) + 1));
 
-  const side = <SideColumn a={a} summary={summary} notes={notes} onNote={onNote} />;
+  const side = <SideColumn a={a} notes={notes} onNote={onNote} />;
 
   return (
     <div className="flex h-dvh min-w-0 flex-1">
@@ -200,8 +199,8 @@ export function Deck({ data }: { data: DeckData }) {
           )}
           <button
             type="button"
-            aria-label={sideOpen ? "Hide side column" : "Show side column"}
-            data-tip={sideOpen ? "Hide details and assistant" : "Show details and assistant"}
+            aria-label={sideOpen ? "Hide the assistant" : "Show the assistant"}
+            data-tip={sideOpen ? "Hide the assistant" : "Show the assistant"}
             data-tip-pos="end"
             onClick={() => setSideOpen((o) => !o)}
             className={cn(barBtn, "hidden lg:inline-flex")}
@@ -254,7 +253,6 @@ export function Deck({ data }: { data: DeckData }) {
               data={data}
               onCreated={(g) => void onCreated(g)}
               onNote={onNote}
-              onSummary={setSummary}
               saveTo={saveTo}
             />
           </div>
@@ -263,8 +261,8 @@ export function Deck({ data }: { data: DeckData }) {
         {/* Narrow screens, or the column hidden: a button opens it. */}
         <button
           type="button"
-          aria-label="Details and assistant"
-          data-tip="Details and assistant"
+          aria-label="Assistant"
+          data-tip="Assistant"
           data-tip-pos="end"
           onClick={() => {
             setSideOpen(true);

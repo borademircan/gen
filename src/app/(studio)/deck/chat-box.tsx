@@ -71,8 +71,6 @@ type TypeDef = {
   name: string;
   icon: IconName;
   sd: string;
-  desc: string;
-  tip: string;
   fields: (v: Vals, d: ChatData) => Field[];
   price?: (v: Vals, d: ChatData) => string | null;
   action: (v: Vals) => string;
@@ -116,8 +114,6 @@ const TYPES: TypeDef[] = [
     name: "Image",
     icon: "image",
     sd: "Make pictures from a text prompt",
-    desc: "Pictures from a prompt, with or without a character.",
-    tip: "Pick a character to keep the same face. Trained characters unlock their LoRA model.",
     action: () => "Generate",
     fields: (v, d) => {
       const ch = d.characters.find((c) => c.id === str(v, "char"));
@@ -169,8 +165,6 @@ const TYPES: TypeDef[] = [
     name: "Video",
     icon: "video",
     sd: "Make a clip from text or a picture",
-    desc: "Clips from text, or from a start frame. Animation is drawn by Claude, with voice-over and music.",
-    tip: "With a character, Gen first makes a keyframe picture, then animates it.",
     action: () => "Generate",
     fields: (v, d) => {
       const s = videoState(v, d);
@@ -187,7 +181,7 @@ const TYPES: TypeDef[] = [
         f.push({ t: "tog", id: "music", label: "Music", icon: "music", def: true, tip: "Add a music track" });
       }
       if (!s.ch && s.caps.supportsStartImage) f.push({ t: "slot", id: "start", label: "Start frame", media: "image", optional: true, tip: "The clip starts from this picture" });
-      if (s.useStart && s.caps.supportsEndImage) f.push({ t: "slot", id: "end", label: "End frame", media: "image", optional: true, tip: "The clip ends on this picture" });
+      if (!s.ch && s.caps.supportsEndImage) f.push({ t: "slot", id: "end", label: "End frame", media: "image", optional: true, tip: "The clip ends on this picture. Needs a start frame too" });
       if (s.split && s.voiceOn) f.push(text("vscript", "Voice-over script", "One spoken line per line. Leave empty and Claude writes it.", 3000, { optional: true, multi: true }));
       f.push(text("prompt", "Prompt", s.useStart ? "Describe the motion and what happens next…" : "Describe the video…", 2000, { main: true, required: true }));
       return f;
@@ -208,6 +202,7 @@ const TYPES: TypeDef[] = [
     submit: async (v, { data }) => {
       const s = videoState(v, data);
       if (!s.m) return { ok: false, error: "No video model is set up yet. Add a key in Settings." };
+      if (!s.ch && s.caps.supportsEndImage && asset(v, "end") && !s.useStart) return { ok: false, error: "An end frame needs a start frame too. Add one, or remove the end frame." };
       const sound = { ...initialAnimationSound(data.models.tts.map(asOption)), script: str(v, "vscript") };
       const r = await postGeneration("/api/generations", {
         kind: "video",
@@ -230,8 +225,6 @@ const TYPES: TypeDef[] = [
     name: "Talking clip",
     icon: "talk",
     sd: "A face speaks your script",
-    desc: "A face photo or one of your avatars speaks a script, or your own voice track.",
-    tip: "Avatars speak in their own voice. For a script written by Claude, use the Talk page.",
     action: () => "Make clip",
     fields: (v, d) => {
       const f: Field[] = [];
@@ -282,8 +275,6 @@ const TYPES: TypeDef[] = [
     name: "Voice",
     icon: "voice",
     sd: "Turn text into speech",
-    desc: "Speech from a script, in any voice your models offer.",
-    tip: "Voice settings such as stability are on the Voice page.",
     action: () => "Make voice",
     fields: (v, d) => {
       const m = d.models.tts.find((x) => x.id === str(v, "model"));
@@ -311,8 +302,6 @@ const TYPES: TypeDef[] = [
     name: "Music",
     icon: "music",
     sd: "Make songs or instrumentals",
-    desc: "Songs with Suno: describe it simply, or write your own lyrics and style.",
-    tip: "Each request makes two takes.",
     action: () => "Make song",
     fields: (v) => {
       const custom = str(v, "mode") === "custom";
@@ -347,8 +336,6 @@ const TYPES: TypeDef[] = [
     name: "Character",
     icon: "character",
     sd: "Save a person to reuse in any work",
-    desc: "A saved person, from 3 to 20 photos. Train it later for the strongest likeness.",
-    tip: "Training is on the character's page, with its cost shown before you start.",
     hint: "Characters need 3 to 20 photos. Send opens the form.",
     action: () => "Open character form",
     fields: () => [],
@@ -359,8 +346,6 @@ const TYPES: TypeDef[] = [
     name: "Avatar",
     icon: "avatar",
     sd: "A face, voice and personality that posts",
-    desc: "Faces that talk, a voice, and a bio, tone and style that shape their scripts.",
-    tip: "Open an avatar to make a new post as a talking clip.",
     hint: "Avatars need a face and a voice. Send opens the form.",
     action: () => "Open avatar form",
     fields: () => [],
@@ -371,8 +356,6 @@ const TYPES: TypeDef[] = [
     name: "Edit image",
     icon: "edit",
     sd: "Change, extend or upscale a picture",
-    desc: "Revise, paint over, extend, swap a face, upscale or remove the background.",
-    tip: "Edits are saved as new versions; the original stays.",
     hint: "Pick the picture, then Send opens it in the editor.",
     action: () => "Open in editor",
     fields: () => [{ t: "slot", id: "img", label: "Image", media: "image", tip: "The picture to edit" }],
@@ -386,8 +369,6 @@ const TYPES: TypeDef[] = [
     name: "Video studio",
     icon: "studio",
     sd: "Put clips, pictures, sound and titles on a timeline",
-    desc: "A timeline editor: scenes, transitions, voice-over, music, overlays, then render.",
-    tip: "Creating a project opens the editor, where you add scenes and sound.",
     action: () => "Create and open",
     fields: () => [text("name", "Video name", "Name the video (optional)", 80, { main: true })],
     submit: async (v) => {
@@ -401,8 +382,6 @@ const TYPES: TypeDef[] = [
     name: "Apps",
     icon: "apps",
     sd: "Ready-made recipes with a simple form",
-    desc: "Recipes that chain steps: pick one, fill its few fields and run.",
-    tip: "Any canvas can be saved as an app.",
     hint: "Pick an app. Send opens it with its form.",
     action: () => "Open app",
     fields: (_v, d) => (d.apps.length ? [sel("app", "App", "apps", d.apps.map((a) => ({ value: a.slug, label: a.name })))] : []),
@@ -413,8 +392,6 @@ const TYPES: TypeDef[] = [
     name: "Canvas",
     icon: "canvas",
     sd: "Chain steps into a reusable flow",
-    desc: "A board of connected steps: text, pictures, models, voice, music and more.",
-    tip: "Each step shows its price before the run.",
     action: () => "Create board",
     fields: () => [text("name", "Board name", "Name the board (optional)", 80, { main: true })],
     submit: async (v) => {
@@ -450,21 +427,17 @@ function normalize(def: TypeDef, v0: Vals, d: ChatData): Vals {
   return v;
 }
 
-export type ChatSummary = { name: string; icon: IconName; desc: string; tip: string; price: string | null; rows: [string, string][] };
-
 // ---------- The chat box ----------
 
 export function ChatBox({
   data,
   onCreated,
   onNote,
-  onSummary,
   saveTo,
 }: {
   data: ChatData;
   onCreated: (g: GenerationView) => void;
   onNote: (text: string, icon: IconName) => void;
-  onSummary: (s: ChatSummary) => void;
   /** Where new work lands, for the Send button's tooltip ("Lighthouse › Stills"). */
   saveTo: string | null;
 }) {
@@ -504,16 +477,6 @@ export function ChatBox({
     setLastInGroup((l) => l.map((x, i) => (i === gi ? k : x)));
     requestAnimationFrame(() => main.current?.focus());
   }
-
-  // The side column's details card follows the settings.
-  useEffect(() => {
-    const rows: [string, string][] = def
-      .fields(vals, data)
-      .filter((f): f is SelField | TogField | RangeField => f.t === "sel" || f.t === "tog" || f.t === "range")
-      .slice(0, 6)
-      .map((f) => [f.label, f.t === "sel" ? (f.opts.find((o) => o.value === vals[f.id])?.label ?? "—") : f.t === "tog" ? (vals[f.id] ? "On" : "Off") : f.fmt(num(vals, f.id))]);
-    onSummary({ name: def.name, icon: def.icon, desc: def.desc, tip: def.tip, price: def.price?.(vals, data) ?? null, rows });
-  }, [vals, def, data, onSummary]);
 
   // Grow the prompt with its text, up to 120 px.
   useEffect(() => {

@@ -4,14 +4,16 @@ import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Icon, cn, type IconName } from "@/components/ui";
 import { useAssistant } from "../assistant";
-import { ChatBox, type ChatSummary } from "./chat-box";
+import { ChatBox } from "./chat-box";
 import { SideColumn, SideResizer, useSideWidth, type Note } from "./side-column";
 import type { ChatData } from "./types";
 
-/** Canvas and the image editor, where a docked chat box would cover the work: it waits behind a button there. */
-const EDITOR = /^\/(canvas|edit)\/[^/]+|^\/library\/[^/]+\/edit/;
-/** The video studio: no chat box, so the editor gets the whole height; the side column (selection settings, assistant) stays beside it. */
-const DOCKED = /^\/studio\/[^/]+/;
+/** Pages with no generation box: the chat stays beside them, and opens the last one started there. */
+const CHAT_PAGE = /^\/(characters|avatars|studio|canvas|apps)(\/|$)/;
+/** The video studio's editor and a board fill the whole height; the other pages scroll. */
+const FULL = /^\/(studio|canvas)\/[^/]+/;
+/** The image editor, where a docked generation box would cover the work: it waits behind a button there. */
+const EDITOR = /^\/edit\/[^/]+|^\/library\/[^/]+\/edit/;
 
 const WIDE = "(min-width: 1024px)";
 const subscribeWide = (l: () => void) => {
@@ -25,22 +27,21 @@ function useWide() {
 }
 
 /**
- * The frame around every page: the home screen's chat box on every other page, docked at the
- * bottom (behind a ✨ button in canvas and image editors), with the details and assistant column
- * sliding in from the right. The video studio has no chat box: the column stays beside the
- * editor with the assistant. Home has its own chat box and column (deck.tsx).
+ * The frame around every page. Characters, avatars, the video studio, canvas and apps have the
+ * assistant's column beside them (behind a button on narrow screens). Other pages have the home
+ * screen's generation box docked at the bottom (behind a ✨ button in image editors), with the
+ * column sliding in from the right. Home has its own box and column (deck.tsx).
  */
 export function StudioChat({ data, children }: { data: ChatData; children: ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   const wide = useWide();
-  const a = useAssistant(true);
+  const docked = CHAT_PAGE.test(path);
+  const a = useAssistant(true, { path, ownChat: docked });
   const [side, setSide] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [summary, setSummary] = useState<ChatSummary | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const noteId = useRef(0);
-  const docked = DOCKED.test(path);
   const sideWidth = useSideWidth(docked ? 300 : 320);
 
   const onNote = useCallback((text: string, icon: IconName) => {
@@ -52,7 +53,7 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
   if (path === "/") return <main className="flex min-w-0 flex-1">{children}</main>;
   const editor = EDITOR.test(path);
   const open = !editor || expanded;
-  // In the studio on a wide screen the column is part of the page, so its button isn't needed.
+  // On a wide screen the column is part of these pages, so its button isn't needed.
   const pinned = docked && wide;
 
   const roundBtn = "flex size-9 items-center justify-center rounded-full border border-line bg-surface-2/90 shadow-float backdrop-blur";
@@ -66,7 +67,6 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
             router.refresh();
           }}
           onNote={onNote}
-          onSummary={setSummary}
           saveTo={null}
         />
       </div>
@@ -78,9 +78,9 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
         )}
         <button
           type="button"
-          aria-label={side ? "Hide details and assistant" : "Details and assistant"}
+          aria-label={side ? "Hide the assistant" : "Assistant"}
           aria-expanded={side}
-          data-tip={side ? "Hide details and assistant" : "Details and assistant"}
+          data-tip={side ? "Hide the assistant" : "Assistant"}
           data-tip-pos="end"
           onClick={() => setSide((s) => !s)}
           className={cn(roundBtn, "relative", side ? "text-brand-mist" : "text-ink-muted hover:text-ink")}
@@ -92,9 +92,9 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
     </div>
   );
 
-  const column = <SideColumn a={a} summary={summary} notes={notes} onNote={onNote} />;
+  const column = <SideColumn a={a} notes={notes} onNote={onNote} />;
   const overlay = side && !pinned && (
-    <aside aria-label="Details and assistant" style={{ width: `min(${sideWidth}px, 88vw)` }} className="fixed inset-y-0 right-0 z-50 flex flex-col border-l border-line bg-surface-1/95 shadow-float backdrop-blur-xl">
+    <aside aria-label="Assistant" style={{ width: `min(${sideWidth}px, 88vw)` }} className="fixed inset-y-0 right-0 z-50 flex flex-col border-l border-line bg-surface-1/95 shadow-float backdrop-blur-xl">
       <SideResizer width={sideWidth} />
       <div className="flex justify-end p-1.5">
         <button type="button" aria-label="Close" onClick={() => setSide(false)} className="flex size-8 items-center justify-center rounded-full text-ink-muted hover:bg-white/8">
@@ -106,19 +106,20 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
   );
 
   if (docked) {
+    const full = FULL.test(path);
     return (
       <>
-        <main className="relative h-dvh min-w-0 flex-1">
-          <div className="h-full overflow-y-auto p-(--space-page) pt-14 md:px-6 lg:pt-6">{children}</div>
+        <main className={cn("min-w-0 flex-1", full ? "h-dvh" : "p-(--space-page) pt-14 pb-10 md:px-8 lg:pt-8")}>
+          <div className={full ? "h-full overflow-y-auto p-(--space-page) pt-14 md:px-6 lg:pt-6" : "mx-auto w-full max-w-6xl"}>{children}</div>
           {!pinned && (
             <button
               type="button"
-              aria-label="Details and assistant"
+              aria-label="Assistant"
               aria-expanded={side}
-              data-tip="Details and assistant"
+              data-tip="Assistant"
               data-tip-pos="end"
               onClick={() => setSide(true)}
-              className={cn(roundBtn, "absolute top-2.5 right-2.5 z-30 text-brand-mist")}
+              className={cn(roundBtn, "fixed top-2.5 right-2.5 z-30 text-brand-mist")}
             >
               <Icon name="layers" className="size-4" />
               {a.busy && <span className="absolute top-1 right-1 size-2 animate-pulse rounded-full bg-brand-mist" />}
@@ -126,7 +127,7 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
           )}
         </main>
         {pinned && (
-          <aside aria-label="Details and assistant" style={{ width: sideWidth }} className="relative h-dvh shrink-0 border-l border-line bg-surface-1/60">
+          <aside aria-label="Assistant" style={{ width: sideWidth }} className="sticky top-0 h-dvh shrink-0 self-start border-l border-line bg-surface-1/60">
             <SideResizer width={sideWidth} />
             {column}
           </aside>
