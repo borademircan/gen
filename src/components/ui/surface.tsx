@@ -1,4 +1,5 @@
 import type { HTMLAttributes, ReactNode } from "react";
+import { ChatToggle } from "../chat-toggle";
 import { DeltaBadge, type Tone } from "./chip";
 import { cn } from "./cn";
 import { Icon, IconTile, type IconName } from "./icon";
@@ -87,7 +88,12 @@ export function PageHeader({
           {description && <p className="max-w-2xl text-body text-ink-muted">{description}</p>}
         </div>
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {actions && (
+        <div className="flex shrink-0 items-center gap-2">
+          {actions}
+          <ChatToggle />
+        </div>
+      )}
     </header>
   );
 }

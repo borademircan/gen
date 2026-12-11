@@ -2,6 +2,7 @@
 
 import { useState, useSyncExternalStore } from "react";
 import { Icon, type IconName } from "@/components/ui";
+import { CollapseButton } from "../collapse-button";
 import { AssistantMessages, PendingQuotes, type AssistantState } from "../assistant";
 import { AssistantBox } from "./assistant-box";
 import { Menu, useMenu } from "./menu";
@@ -77,8 +78,19 @@ function ago(iso: string) {
   return `${Math.floor(s / 86400)} d`;
 }
 
+const WIDE = "(min-width: 1024px)";
+const subscribeWide = (l: () => void) => {
+  const m = window.matchMedia(WIDE);
+  m.addEventListener("change", l);
+  return () => m.removeEventListener("change", l);
+};
+/** True on screens wide enough for the side column to sit beside the page. */
+export function useWide() {
+  return useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => true);
+}
+
 /** The column beside the page: recent activity and the assistant's chat with its own chat box. */
-export function SideColumn({ a, notes, onNote }: { a: AssistantState; notes: Note[]; onNote: (text: string, icon: IconName) => void }) {
+export function SideColumn({ a, notes, onNote, onClose }: { a: AssistantState; notes: Note[]; onNote: (text: string, icon: IconName) => void; onClose: () => void }) {
   const [confirming, setConfirming] = useState(false);
   const menu = useMenu();
 
@@ -90,7 +102,6 @@ export function SideColumn({ a, notes, onNote }: { a: AssistantState; notes: Not
     if (!res.ok) return a.setError("Couldn't delete the chat");
     a.setSessions((list) => list.filter((x) => x.id !== s.id));
     a.setSession(null);
-    window.localStorage.removeItem("gen-last-chat");
   }
 
   return (
@@ -142,8 +153,9 @@ export function SideColumn({ a, notes, onNote }: { a: AssistantState; notes: Not
               )}
             </>
           )}
+          <CollapseButton open side="right" label="the chat" onClick={onClose} />
         </div>
-        <div className="min-h-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto px-0.5 pb-4 text-caption [mask-image:linear-gradient(to_bottom,transparent,#000_12px,#000_calc(100%-16px),transparent)] [scrollbar-width:thin]">
+        <div className="min-h-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto [overflow-anchor:none] px-0.5 pb-4 text-caption [mask-image:linear-gradient(to_bottom,transparent,#000_12px,#000_calc(100%-16px),transparent)] [scrollbar-width:thin]">
           <AssistantMessages
             a={a}
             end={a.setBottom}

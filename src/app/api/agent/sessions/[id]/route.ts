@@ -1,13 +1,21 @@
 import { NextResponse } from "next/server";
-import { deleteSession, getSession } from "@/lib/agent";
+import { z } from "zod";
+import { deleteSession, getSession, olderMessages } from "@/lib/agent";
 import { errorResponse } from "@/lib/api-errors";
 import { getCurrentUser } from "@/lib/auth";
 
-// GET: one chat with its messages and quotes. DELETE: remove it. Chats are private to the person who started them.
-export async function GET(_req: Request, ctx: RouteContext<"/api/agent/sessions/[id]">) {
+// GET: one chat with its newest messages and its quotes, or with ?before=<message id> the messages just before that one.
+// DELETE: remove it. Chats are private to the person who started them.
+export async function GET(req: Request, ctx: RouteContext<"/api/agent/sessions/[id]">) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
-  const session = await getSession(user, (await ctx.params).id);
+  const { id } = await ctx.params;
+  const before = new URL(req.url).searchParams.get("before");
+  if (before) {
+    const page = z.string().uuid().safeParse(before).success ? await olderMessages(user, id, before) : null;
+    return page ? NextResponse.json(page) : NextResponse.json({ error: "Chat not found" }, { status: 404 });
+  }
+  const session = await getSession(user, id);
   if (!session) return NextResponse.json({ error: "Chat not found" }, { status: 404 });
   return NextResponse.json({ session });
 }

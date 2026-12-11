@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useContext, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { ChatPanelContext, ChatToggle } from "@/components/chat-toggle";
 import { Icon, cn, type IconName } from "@/components/ui";
 import type { GenerationView } from "@/lib/generations";
 import { useAssistant } from "../assistant";
@@ -11,7 +12,7 @@ import { useGenerationStreams } from "../use-generation-streams";
 import { ChatBox } from "./chat-box";
 import { PLACES } from "./deck-sidebar";
 import { Menu, useMenu, type MenuItem } from "./menu";
-import { SideColumn, SideResizer, useSideWidth, type Note } from "./side-column";
+import { SideColumn, SideResizer, useSideWidth, useWide, type Note } from "./side-column";
 import type { DeckData } from "./types";
 
 const TYPES: { value: string | null; label: string; icon: IconName; kind: string | null }[] = [
@@ -43,9 +44,9 @@ export function Deck({ data }: { data: DeckData }) {
   const streams = useGenerationStreams(data.items);
   const menu = useMenu();
   const a = useAssistant(true);
-  const [sideOpen, setSideOpen] = useState(true);
+  const panel = useContext(ChatPanelContext)!;
   const sideWidth = useSideWidth(196);
-  const [phoneSide, setPhoneSide] = useState(false);
+  const wide = useWide();
   const [notes, setNotes] = useState<Note[]>([]);
   const [searching, setSearching] = useState(Boolean(data.filters.q));
   const [q, setQ] = useState(data.filters.q ?? "");
@@ -127,7 +128,7 @@ export function Deck({ data }: { data: DeckData }) {
   const morePages = new URLSearchParams(sp.toString());
   morePages.set("pages", String((Number(sp.get("pages")) || 1) + 1));
 
-  const side = <SideColumn a={a} notes={notes} onNote={onNote} />;
+  const side = <SideColumn a={a} notes={notes} onNote={onNote} onClose={panel.toggle} />;
 
   return (
     <div className="flex h-dvh min-w-0 flex-1">
@@ -197,16 +198,7 @@ export function Deck({ data }: { data: DeckData }) {
               )}
             </>
           )}
-          <button
-            type="button"
-            aria-label={sideOpen ? "Hide the assistant" : "Show the assistant"}
-            data-tip={sideOpen ? "Hide the assistant" : "Show the assistant"}
-            data-tip-pos="end"
-            onClick={() => setSideOpen((o) => !o)}
-            className={cn(barBtn, "hidden lg:inline-flex")}
-          >
-            <Icon name="layers" className="size-4" />
-          </button>
+          <ChatToggle variant="ghost" size="sm" busy={a.busy} />
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-2 pb-64 [mask-image:linear-gradient(to_bottom,#000_calc(100%-200px),transparent_calc(100%-60px))] md:px-3">
@@ -257,42 +249,18 @@ export function Deck({ data }: { data: DeckData }) {
             />
           </div>
         </div>
-
-        {/* Narrow screens, or the column hidden: a button opens it. */}
-        <button
-          type="button"
-          aria-label="Assistant"
-          data-tip="Assistant"
-          data-tip-pos="end"
-          onClick={() => {
-            setSideOpen(true);
-            if (window.innerWidth < 1024) setPhoneSide(true);
-          }}
-          className={cn(
-            "absolute top-14 right-2 flex size-9 items-center justify-center rounded-full border border-line bg-surface-2/90 text-brand-mist shadow-float backdrop-blur",
-            sideOpen && "lg:hidden",
-          )}
-        >
-          <Icon name="sparkles" className="size-4" />
-          {a.busy && <span className="absolute top-1 right-1 size-2 animate-pulse rounded-full bg-brand-mist" />}
-        </button>
       </div>
 
-      {sideOpen && (
+      {panel.open && wide && (
         <aside style={{ width: sideWidth }} className="relative hidden shrink-0 border-l border-line bg-surface-1/60 lg:block">
           <SideResizer width={sideWidth} />
           {side}
         </aside>
       )}
-      {phoneSide && (
-        <div className="fixed inset-0 z-50 lg:hidden">
-          <div aria-hidden="true" className="absolute inset-0 bg-black/50" onClick={() => setPhoneSide(false)} />
+      {panel.open && !wide && (
+        <div className="fixed inset-0 z-50">
+          <div aria-hidden="true" className="absolute inset-0 bg-black/50" onClick={panel.toggle} />
           <div className="absolute inset-y-0 right-0 flex w-[min(320px,88vw)] flex-col border-l border-line bg-surface-1">
-            <div className="flex justify-end p-1.5">
-              <button type="button" aria-label="Close" onClick={() => setPhoneSide(false)} className="flex size-8 items-center justify-center rounded-full text-ink-muted hover:bg-white/8">
-                <Icon name="x" className="size-4" />
-              </button>
-            </div>
             <div className="min-h-0 flex-1">{side}</div>
           </div>
         </div>

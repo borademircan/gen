@@ -44,6 +44,7 @@ import { recordChange, startHistory, stepBack, stepForward, type ChangeStamp } f
 import { LoudnessMeter, loudnessAt, setLoudness, SoundShape, useLoudness } from "./sound-shape";
 import { STUDIO_CHANGED } from "./studio-events";
 import { Icon, IconButton, TransitionIcon, tipAt, type IconName } from "./studio-icons";
+import { ChatToggle } from "@/components/chat-toggle";
 import { IconLink, Select, Slider, IconButton as UiButton } from "@/components/ui";
 
 type Sel = { k: "s" | "t" | "a" | "o"; i: number } | null;
@@ -911,6 +912,7 @@ export function StudioEditor({
         </Select>
         <UiButton icon="trash" label="Delete this project" tip="bottom" variant="danger" onClick={deleteProject} />
         <UiButton icon="render" label={renderBusy ? "Starting the render…" : "Render video"} tip="bottom" variant="flare" busy={renderBusy} onClick={render} disabled={renderBusy || !tl.scenes.length} />
+        <ChatToggle />
       </div>
       {rendering && (
         <p role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 rounded-control border border-line bg-surface-2/70 px-3.5 py-2.5 text-body text-ink-soft">

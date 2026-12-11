@@ -19,6 +19,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChatToggle } from "@/components/chat-toggle";
 import { Button, fieldClass, Icon, IconButton, IconLink, Notice } from "@/components/ui";
 import type { QuotePart } from "@/lib/budget";
 import { fieldPutsOutText, INPUTS, OUTPUT, outputOf, SETTINGS, settingOf, type NodeType } from "@/lib/graph-ports";
@@ -281,6 +282,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
             disabled={nodes.length === 0}
           />
           <IconButton icon="play" label="Run board" variant="flare" tip="end" onClick={() => void askToRun({ mode: "all" })} disabled={busy || nodes.length === 0} />
+          <ChatToggle />
         </header>
 
         <div ref={wrapper} className="relative min-h-0 flex-1 bg-surface-1" onDragOver={(e) => (e.preventDefault(), (e.dataTransfer.dropEffect = "move"))} onDrop={onDrop}>

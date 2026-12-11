@@ -1188,7 +1188,8 @@ export type AgentQuoteView = {
   /** "delete": a delete card (no cost); "job": a paid job. */
   kind: "job" | "delete";
 };
-export type AgentSessionView = { id: string; title: string; messages: AgentMessageView[]; quotes: AgentQuoteView[] };
+/** `messages` are the newest ones, oldest first; `older` says there are more before them (sessionMessages). */
+export type AgentSessionView = { id: string; title: string; messages: AgentMessageView[]; older: boolean; quotes: AgentQuoteView[] };
 
 export async function listSessions(user: User) {
   const rows = await db()
@@ -1245,17 +1246,64 @@ async function ownSession(user: User, id: string) {
   return s ?? null;
 }
 
+const MESSAGE_PAGE = 60;
+
+/** The part of a saved message the chat shows: no thinking, no tool inputs, and of a tool's result only an error or its quote. */
+export function shownBlocks(content: unknown[]): unknown[] {
+  return (content as { type?: string; name?: string; content?: unknown; is_error?: boolean }[]).flatMap((b) => {
+    if (b.type === "thinking" || b.type === "redacted_thinking") return [];
+    if (b.type === "tool_use") return [{ type: b.type, name: b.name }];
+    if (b.type !== "tool_result" || b.is_error) return [b];
+    const text = typeof b.content === "string" ? b.content : Array.isArray(b.content) ? b.content.map((c: { text?: string }) => c.text ?? "").join("") : "";
+    if (!text.includes('"quote_id"')) return [];
+    try {
+      const { quote_id } = JSON.parse(text) as { quote_id?: unknown };
+      return typeof quote_id === "string" ? [{ type: b.type, content: JSON.stringify({ quote_id }) }] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** One page of a chat, oldest first: the newest messages, or those just before the message `before`. */
+async function messagePage(sessionId: string, before?: string): Promise<{ messages: AgentMessageView[]; older: boolean }> {
+  const m = agentMessages;
+  const rows = await db()
+    .select()
+    .from(m)
+    .where(
+      and(
+        eq(m.sessionId, sessionId),
+        before ? sql`(${m.createdAt}, ${m.id}) < (select b.created_at, b.id from agent_messages b where b.id = ${before} and b.session_id = ${sessionId})` : undefined,
+      ),
+    )
+    .orderBy(desc(m.createdAt), desc(m.id))
+    .limit(MESSAGE_PAGE + 1);
+  return {
+    older: rows.length > MESSAGE_PAGE,
+    messages: rows
+      .slice(0, MESSAGE_PAGE)
+      .reverse()
+      .map((r) => ({ id: r.id, role: r.role, content: shownBlocks(r.content), createdAt: r.createdAt.toISOString() })),
+  };
+}
+
+/** The messages just before one in your chat (null if it isn't yours). */
+export async function olderMessages(user: User, id: string, before: string) {
+  return (await ownSession(user, id)) ? messagePage(id, before) : null;
+}
+
 export async function getSession(user: User, id: string): Promise<AgentSessionView | null> {
   const s = await ownSession(user, id);
   if (!s) return null;
-  const [messages, quotes] = await Promise.all([
-    db().select().from(agentMessages).where(eq(agentMessages.sessionId, id)).orderBy(asc(agentMessages.createdAt)),
+  const [page, quotes] = await Promise.all([
+    messagePage(id),
     db().select().from(agentQuotes).where(eq(agentQuotes.sessionId, id)).orderBy(asc(agentQuotes.createdAt)),
   ]);
   return {
     id: s.id,
     title: s.title,
-    messages: messages.map((m) => ({ id: m.id, role: m.role, content: m.content, createdAt: m.createdAt.toISOString() })),
+    ...page,
     quotes: quotes.map((q) => ({
       id: q.id,
       summary: q.summary,

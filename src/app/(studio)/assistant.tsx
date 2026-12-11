@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { AgentEvent, AgentMessageView, AgentQuoteView, AgentSessionView } from "@/lib/agent";
 import type { AssetView } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
@@ -11,7 +11,12 @@ import { ChatMarkdown } from "./chat-markdown";
 import { CANVAS_CHANGED } from "./canvas/canvas-events";
 import { STUDIO_CHANGED } from "./studio/studio-events";
 
-const LAST_CHAT_KEY = "gen-last-chat";
+/** The chat open on Home and the other pages without chats of their own. */
+const SHARED_CHAT_KEY = "gen-shared-chat";
+function saveShared(id: string | null) {
+  if (id) window.localStorage.setItem(SHARED_CHAT_KEY, id);
+  else window.localStorage.removeItem(SHARED_CHAT_KEY);
+}
 
 type SessionItem = { id: string; title: string; updatedAt: string };
 type AnyBlock = { type: string; text?: string; name?: string; input?: unknown; content?: unknown; is_error?: boolean; tool_use_id?: string; assetId?: string; media?: "image" | "audio"; url?: string };
@@ -257,7 +262,7 @@ async function fetchSession(url: string): Promise<AgentSessionView | null> {
 /**
  * The Assistant's chat state (with the message being written), kept while the side column opens and closes.
  * With `page` it follows you around: a page with its own chats (`ownChat`) opens the last one started
- * there; where there's none, the chat you were in stays.
+ * there, or an empty one. Home and the remaining pages share one chat.
  */
 export function useAssistant(open: boolean, page?: { path: string; ownChat: boolean }) {
   const router = useRouter();
@@ -266,10 +271,12 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
   /** Goes up each time the person picks a chat or sends a message, so a slower page lookup doesn't replace it. */
   const picked = useRef(0);
   const sending = useRef(false);
-  /** Home keeps its own chat state, so after a visit there the chat to carry on is the one saved by it. */
-  const cameFromHome = useRef(false);
+  const loadingOlder = useRef(false);
+  const path = page?.path;
+  const ownChat = Boolean(page?.ownChat);
   function setSession(s: AgentSessionView | null) {
     picked.current += 1;
+    if (!ownChat) saveShared(s?.id ?? null);
     showSession(s);
   }
   const [text, setText] = useState("");
@@ -293,7 +300,9 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
     picked.current += 1;
     const pick = picked.current;
     const s = await fetchSession(`/api/agent/sessions/${id}`);
-    if (s && picked.current === pick) showSession(s);
+    if (!s || picked.current !== pick) return;
+    if (!ownChat) saveShared(s.id);
+    showSession(s);
   }
 
   useEffect(() => {
@@ -309,56 +318,44 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
     };
   }, [open, sessions.length]);
 
-  // The chat you were in survives a reload.
+  const sessionId = session?.id;
+  const lastId = session?.messages.at(-1)?.id;
+  // Opens the chat that belongs here. Home has its own copy of this state (no `page`), so the one
+  // around it does nothing there. A reply still arriving stays until you change page again.
+  const place = !open || path === "/" ? null : ownChat ? path! : "shared";
   useEffect(() => {
-    if (!open) return;
-    const saved = window.localStorage.getItem(LAST_CHAT_KEY);
-    if (!saved) return;
-    let cancelled = false;
-    void fetchSession(`/api/agent/sessions/${saved}`).then((found) => {
-      if (!cancelled && found) showSession((s) => s ?? found);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [open]);
-
-  // A new page: its own last chat, else the one you were in. A reply still arriving is never swapped away.
-  const path = page?.path;
-  const ownChat = page?.ownChat;
-  useEffect(() => {
-    if (path === undefined) return;
-    if (path === "/") {
-      cameFromHome.current = true;
-      return;
-    }
-    if (sending.current) return;
+    if (!place || sending.current) return;
     const pick = picked.current;
+    const saved = place === "shared" ? window.localStorage.getItem(SHARED_CHAT_KEY) : null;
+    const url = place !== "shared" ? `/api/agent/sessions?page=${encodeURIComponent(place)}` : saved && `/api/agent/sessions/${saved}`;
     let cancelled = false;
     void (async () => {
-      let found = ownChat ? await fetchSession(`/api/agent/sessions?page=${encodeURIComponent(path)}`) : null;
-      const saved = cameFromHome.current ? window.localStorage.getItem(LAST_CHAT_KEY) : null;
-      if (!found && saved) found = await fetchSession(`/api/agent/sessions/${saved}`);
-      if (cancelled) return;
-      cameFromHome.current = false;
-      if (found && picked.current === pick) {
-        setError(null);
-        showSession(found);
-      }
+      const found = url ? await fetchSession(url) : null;
+      if (cancelled || picked.current !== pick) return;
+      setError(null);
+      showSession(found);
     })();
     return () => {
       cancelled = true;
     };
-  }, [path, ownChat]);
-
-  const sessionId = session?.id;
-  useEffect(() => {
-    if (sessionId) window.localStorage.setItem(LAST_CHAT_KEY, sessionId);
-  }, [sessionId]);
+  }, [place]);
 
   useEffect(() => {
     bottom?.scrollIntoView({ block: "end" });
-  }, [bottom, session, busy, live]);
+  }, [bottom, sessionId, lastId, busy, live]);
+
+  /** Adds the messages before the first one shown. `willAdd` runs just before, to keep the scroll position. */
+  async function loadOlder(willAdd: () => void) {
+    const first = session?.messages[0];
+    if (!session?.older || !first || loadingOlder.current) return;
+    loadingOlder.current = true;
+    const res = await fetch(`/api/agent/sessions/${session.id}?before=${first.id}`).catch(() => null);
+    const page = res?.ok ? ((await res.json()) as { messages: AgentMessageView[]; older: boolean }) : null;
+    loadingOlder.current = false;
+    if (!page) return;
+    willAdd();
+    showSession((s) => (s?.id === session.id && s.messages[0]?.id === first.id ? { ...s, messages: [...page.messages, ...s.messages], older: page.older } : s));
+  }
 
   /** Sends a message and waits for the reply. False if it wasn't sent (no chat could be started). */
   async function send(message: string, attached: AssetView[] = []): Promise<boolean> {
@@ -379,10 +376,12 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
       }
       id = ((await res.json()) as { session: { id: string } }).session.id;
     }
+    if (!ownChat) saveShared(id);
     // Show the message right away while the assistant works.
     showSession((s) => ({
       id: id!,
       title: s?.title ?? "New chat",
+      older: s?.older ?? false,
       quotes: s?.quotes ?? [],
       messages: [...(s?.messages ?? []), { id: "pending", role: "user", content: [...attached.map((f) => ({ type: "attachment", assetId: f.id, media: f.type, url: f.url })), { type: "text", text: trimmed }], createdAt: new Date().toISOString() }],
     }));
@@ -465,10 +464,21 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
           // A finished text block is now in the saved messages, so the live copy goes.
           if (payload.message.role === "assistant" && (payload.message.content as AnyBlock[]).some((b) => b.type === "text")) setLive("");
         } else if (event === "done" || event === "error") {
-          if (payload.session) showSession(payload.session);
+          const latest = payload.session;
+          // It has the newest messages only: older ones already loaded stay.
+          if (latest)
+            showSession((s) => {
+              const first = latest.messages[0]?.createdAt;
+              const kept = s?.id === latest.id && first ? s.messages.filter((x) => x.id !== "pending" && x.createdAt < first) : [];
+              return kept.length ? { ...latest, messages: [...kept, ...latest.messages], older: s!.older } : latest;
+            });
           if (editedStudio) window.dispatchEvent(new Event(STUDIO_CHANGED));
           if (editedBoard) window.dispatchEvent(new Event(CANVAS_CHANGED));
-          if (openGallery) router.push(openGallery);
+          if (openGallery) {
+            // Home opens with this chat, so the answer that filtered its gallery is still there.
+            saveShared(id);
+            router.push(openGallery);
+          }
           if (event === "error") setError(payload.error ?? "Something went wrong");
         }
       }
@@ -490,15 +500,43 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
 
   const quotes = new Map((session?.quotes ?? []).map((q) => [q.id, q]));
 
-  return { sessions, setSessions, session, setSession, text, setText, files, setFiles, busy, error, setError, live, activity, setBottom, send, approve, dismiss, openSession, quotes };
+  return { sessions, setSessions, session, setSession, text, setText, files, setFiles, busy, error, setError, live, activity, setBottom, send, approve, dismiss, openSession, loadOlder, quotes };
 }
 
 export type AssistantState = ReturnType<typeof useAssistant>;
 
 /** The conversation itself: messages, the reply arriving now, and what the Assistant is doing. */
 export function AssistantMessages({ a, empty, end }: { a: AssistantState; empty?: React.ReactNode; end: (el: HTMLDivElement | null) => void }) {
+  const top = useRef<HTMLDivElement>(null);
+  /** Where the reader was, just before older messages are added above. */
+  const was = useRef<{ height: number; top: number } | null>(null);
+  const firstId = a.session?.messages[0]?.id;
+  const older = a.session?.older;
+  const { loadOlder } = a;
+  const load = useEffectEvent(() =>
+    loadOlder(() => {
+      const box = top.current?.parentElement;
+      if (box) was.current = { height: box.scrollHeight, top: box.scrollTop };
+    }),
+  );
+  useLayoutEffect(() => {
+    const box = top.current?.parentElement;
+    if (box && was.current) box.scrollTo({ top: box.scrollHeight - was.current.height + was.current.top, behavior: "instant" });
+    was.current = null;
+  }, [firstId]);
+  // Older messages load as you scroll near the top.
+  useEffect(() => {
+    const el = top.current;
+    if (!el || !older) return;
+    const io = new IntersectionObserver((seen) => seen.some((x) => x.isIntersecting) && void load(), { root: el.parentElement, rootMargin: "400px 0px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [older, firstId]);
   return (
     <>
+      <div ref={top} className="flex justify-center">
+        {older && <Spinner className="size-3.5 text-ink-faint" />}
+      </div>
       {!a.session?.messages.length && empty}
       {a.session?.messages.map((m) => (
         <Message key={m.id} role={m.role} blocks={m.content as AnyBlock[]} quotes={a.quotes} />
