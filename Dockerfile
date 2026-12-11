@@ -31,7 +31,9 @@ ENV NODE_ENV=production
 # The font cache is built here so the first render after a restart doesn't spend ~40 s on it.
 RUN apk add --no-cache chromium ffmpeg font-noto font-noto-emoji font-noto-cjk && fc-cache -f
 ENV CHROME_PATH=/usr/bin/chromium-browser
-COPY . .
-RUN mkdir -p /data/media && chown -R node:node /data/media /app
+# Only the code belongs to node. The packages stay root's (they're only read): changing their owner
+# stores all of them a second time, which took minutes on every deploy.
+RUN mkdir -p /data/media && chown node:node /app /data/media
+COPY --chown=node:node . .
 USER node
 CMD ["node_modules/.bin/tsx", "src/worker/index.ts"]
