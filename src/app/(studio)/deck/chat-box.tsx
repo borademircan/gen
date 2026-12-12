@@ -7,7 +7,7 @@ import type { AssetView, GenerationView } from "@/lib/generations";
 import { estimateImageMicros, estimateVideoMicros, formatUsd, IMAGE_ASPECT_LABELS, IMAGE_SIZE_LABELS, IMAGE_SIZES, MICROS, SUNO_EST_MICROS, type ImageSize } from "@/lib/pricing";
 import { animationSoundRequest, initialAnimationSound } from "../video/animation-sound";
 import { postGeneration } from "../use-generation-streams";
-import { Menu, useMenu, type MenuItem } from "./menu";
+import { Menu, useMenu } from "./menu";
 import type { ChatData, DeckCharacter, DeckModel } from "./types";
 import { useDictation } from "./use-dictation";
 
@@ -402,12 +402,8 @@ const TYPES: TypeDef[] = [
   },
 ];
 
-const GROUPS: { name: string; icon?: IconName; sd: string; types: TypeKey[] }[] = [
-  { name: "Generate", icon: "wand", sd: "Make new pictures, clips and sound", types: ["image", "video", "talk", "voice", "music"] },
-  { name: "Persona", sd: "People you reuse: characters and avatars", types: ["character", "avatar"] },
-  { name: "Edit", sd: "Change pictures and cut videos", types: ["edit", "vstudio"] },
-  { name: "Apps", sd: "Run recipes, or build your own flows", types: ["apps", "canvas"] },
-];
+/** What the box can make, in the order its drop-up lists them. */
+const KINDS: TypeKey[] = ["image", "video", "talk", "voice", "music"];
 
 /** Dictated words go after what's already written. */
 const withWords = (written: string, words: string) => (written ? `${written.trimEnd()} ` : "") + words;
@@ -443,7 +439,6 @@ export function ChatBox({
 }) {
   const router = useRouter();
   const [cmd, setCmd] = useState<TypeKey>("image");
-  const [lastInGroup, setLastInGroup] = useState<TypeKey[]>(GROUPS.map((g) => g.types[0]));
   const [vals, setVals] = useState<Vals>(() => normalize(typeOf("image"), {}, data));
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -473,8 +468,6 @@ export function ChatBox({
     setVals(normalize(typeOf(k), {}, data));
     setOpened(new Set());
     setError(null);
-    const gi = GROUPS.findIndex((g) => g.types.includes(k));
-    setLastInGroup((l) => l.map((x, i) => (i === gi ? k : x)));
     requestAnimationFrame(() => main.current?.focus());
   }
 
@@ -573,19 +566,16 @@ export function ChatBox({
   const slots = fields.filter((f): f is SlotField => f.t === "slot");
   const optionalClosed = fields.filter((f): f is TextField => f.t === "text" && !f.main && Boolean(f.optional) && !opened.has(f.id) && !str(vals, f.id));
   const extras = fields.filter((f): f is TextField => f.t === "text" && !f.main && (!f.optional || opened.has(f.id) || Boolean(str(vals, f.id))));
-  const groupOf = GROUPS.findIndex((g) => g.types.includes(cmd));
   const sendLabel = `${def.action(vals)}${price ? ` · ${price}` : ""}${saveTo && def.key !== "character" && def.key !== "avatar" ? ` · saves to ${saveTo}` : ""}`;
   const chip = "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-chip px-1.5 py-[3px] text-caption text-ink outline-none transition-colors hover:bg-surface-3 focus-visible:bg-surface-3";
   const slotCls =
     "inline-flex max-w-52 items-center gap-1.5 whitespace-nowrap rounded-control border border-dashed border-line-strong px-2 py-[3px] text-caption text-ink-muted outline-none hover:border-brand-mist hover:text-ink focus-visible:border-brand-mist";
   const toolBtn = "flex size-[30px] items-center justify-center rounded-control text-ink-muted transition-colors hover:bg-white/[0.07] hover:text-ink";
-  const toolOn = "bg-surface-3 text-brand-mist shadow-[inset_0_0_0_1px_rgb(168_197_209/0.35)]";
 
   const openMenu = menu.open;
   const openSel = settings.find((f): f is SelField => f.t === "sel" && openMenu?.key === `sel:${f.id}`);
   const openRange = settings.find((f): f is RangeField => f.t === "range" && openMenu?.key === `rng:${f.id}`);
   const openSlot = slots.find((f) => openMenu?.key === `slot:${f.id}`);
-  const openGroup = openMenu?.key.startsWith("grp:") ? GROUPS[Number(openMenu.key.slice(4))] : undefined;
 
   return (
     <div className="w-full max-w-[520px] min-w-0 rounded-[14px] border border-line-strong bg-surface-2/95 p-1.5 shadow-float backdrop-blur-xl">
@@ -714,11 +704,6 @@ export function ChatBox({
         }}
         className={cn("flex flex-nowrap items-center gap-px overflow-x-auto px-0.5 pt-1 [scrollbar-width:none]", fade && "[mask-image:linear-gradient(to_right,#000_calc(100%-28px),transparent)]")}
       >
-        <span className="inline-flex shrink-0 items-center gap-1 py-[3px] pr-1.5 pl-0.5 text-caption font-medium whitespace-nowrap text-brand-mist">
-          <Icon name={def.icon} className="size-3.5" />
-          {def.name}
-        </span>
-        {settings.length > 0 && <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-line-strong" />}
         {settings.map((f) => {
           if (f.t === "sel") {
             const o = f.opts.find((x) => x.value === vals[f.id]);
@@ -759,20 +744,15 @@ export function ChatBox({
       </div>
 
       <div className="mt-1 flex items-center gap-0.5">
-        {/* Wide screens: one button per group. Phones: one menu holding every type. */}
-        <div className="hidden items-center gap-0.5 sm:flex">
-          {GROUPS.map((g, gi) => {
-            const active = gi === groupOf;
-            const k = active ? cmd : lastInGroup[gi];
-            return (
-              <button key={g.name} type="button" aria-haspopup="listbox" aria-label={g.name} data-tip={g.name} onClick={(e) => menu.toggle(`grp:${gi}`, e.currentTarget)} className={cn(toolBtn, active && toolOn)}>
-                <Icon name={g.icon ?? typeOf(k).icon} className="size-4" />
-              </button>
-            );
-          })}
-        </div>
-        <button type="button" aria-haspopup="listbox" aria-label="Choose what to make" onClick={(e) => menu.toggle("all", e.currentTarget)} className="flex h-[30px] items-center gap-1 rounded-control bg-surface-3 px-2 text-brand-mist sm:hidden">
+        <button
+          type="button"
+          aria-haspopup="listbox"
+          aria-label={`Make: ${def.name}`}
+          onClick={(e) => menu.toggle("kind", e.currentTarget)}
+          className={cn("flex h-[30px] items-center gap-1.5 rounded-control px-2 text-caption font-medium text-brand-mist transition-colors hover:bg-surface-3", openMenu?.key === "kind" && "bg-surface-3")}
+        >
           <Icon name={def.icon} className="size-4" />
+          {def.name}
           <Icon name="chevronDown" className="size-3 rotate-180" />
         </button>
         <span className="flex-1" />
@@ -813,19 +793,11 @@ export function ChatBox({
         </button>
       </div>
 
-      {openGroup && (
-        <Menu
-          anchor={openMenu!.el}
-          title={openGroup.name}
-          onClose={menu.close}
-          items={openGroup.types.map((k) => ({ key: k, label: typeOf(k).name, note: typeOf(k).sd, icon: <Icon name={typeOf(k).icon} className="size-4 text-brand-mist" />, active: k === cmd, onSelect: () => choose(k) }))}
-        />
-      )}
-      {openMenu?.key === "all" && (
+      {openMenu?.key === "kind" && (
         <Menu
           anchor={openMenu.el}
           onClose={menu.close}
-          items={GROUPS.flatMap((g): MenuItem[] => [{ heading: g.name }, ...g.types.map((k) => ({ key: k, label: typeOf(k).name, icon: <Icon name={typeOf(k).icon} className="size-4 text-brand-mist" />, active: k === cmd, onSelect: () => choose(k) }))])}
+          items={KINDS.map((k) => ({ key: k, label: typeOf(k).name, icon: <Icon name={typeOf(k).icon} className="size-4 text-brand-mist" />, active: k === cmd, onSelect: () => choose(k) }))}
         />
       )}
       {openSel && (

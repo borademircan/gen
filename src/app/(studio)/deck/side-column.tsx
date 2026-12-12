@@ -126,7 +126,7 @@ export function SideColumn({ a, notes, onNote, onClose }: { a: AssistantState; n
             title={a.session?.title ?? "Chats"}
             disabled={a.busy}
             onClick={(e) => menu.toggle("chats", e.currentTarget)}
-            className="flex min-w-0 flex-1 items-center gap-1 rounded-chip px-1 py-0.5 text-left enabled:hover:bg-surface-3 enabled:hover:text-ink"
+            className="flex min-w-0 flex-1 items-center justify-between gap-1 rounded-chip px-1 py-0.5 text-left enabled:hover:bg-surface-3 enabled:hover:text-ink"
           >
             <span className="truncate">{a.session?.title ?? "Assistant"}</span>
             <Icon name="chevronDown" className="size-3 shrink-0" />
