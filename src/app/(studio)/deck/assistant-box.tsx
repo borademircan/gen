@@ -120,6 +120,13 @@ export function AssistantBox({ a, onNote }: { a: AssistantState; onNote: (text: 
           a.setText(e.target.value);
           setError(null);
         }}
+        onPaste={(e) => {
+          // A pasted screenshot is attached like an uploaded picture; pasted text goes in as usual.
+          const pics = [...e.clipboardData.files].filter((f) => /^image\/(png|jpeg|webp)$/.test(f.type));
+          if (!pics.length) return;
+          e.preventDefault();
+          if (!uploading) void upload(pics);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
