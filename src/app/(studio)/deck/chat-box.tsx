@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, cn, type IconName } from "@/components/ui";
 import type { AssetView, GenerationView } from "@/lib/generations";
@@ -63,9 +62,9 @@ const modelOpts = (ms: DeckModel[], note: (m: DeckModel) => string): Opt[] =>
 // ---------- What each type needs ----------
 
 type Ctx = { data: ChatData };
-type Result = { ok: true; generation?: GenerationView; note: string; go?: string } | { ok: false; error: string };
+type Result = { ok: true; generation?: GenerationView; note: string } | { ok: false; error: string };
 
-export type TypeKey = "image" | "video" | "talk" | "voice" | "music" | "character" | "avatar" | "edit" | "vstudio" | "apps" | "canvas";
+type TypeKey = "image" | "video" | "talk" | "voice" | "music";
 type TypeDef = {
   key: TypeKey;
   name: string;
@@ -74,8 +73,6 @@ type TypeDef = {
   fields: (v: Vals, d: ChatData) => Field[];
   price?: (v: Vals, d: ChatData) => string | null;
   action: (v: Vals) => string;
-  /** Shown in place of a prompt when the type has none. */
-  hint?: string;
   submit: (v: Vals, ctx: Ctx) => Promise<Result>;
 };
 
@@ -331,75 +328,6 @@ const TYPES: TypeDef[] = [
       return r.ok ? { ok: true, generation: r.generation, note: `Make song: ${(str(v, "title") || str(v, "desc") || str(v, "style")).slice(0, 60)}` } : r;
     },
   },
-  {
-    key: "character",
-    name: "Character",
-    icon: "character",
-    sd: "Save a person to reuse in any work",
-    hint: "Characters need 3 to 20 photos. Send opens the form.",
-    action: () => "Open character form",
-    fields: () => [],
-    submit: async () => ({ ok: true, note: "", go: "/characters" }),
-  },
-  {
-    key: "avatar",
-    name: "Avatar",
-    icon: "avatar",
-    sd: "A face, voice and personality that posts",
-    hint: "Avatars need a face and a voice. Send opens the form.",
-    action: () => "Open avatar form",
-    fields: () => [],
-    submit: async () => ({ ok: true, note: "", go: "/avatars" }),
-  },
-  {
-    key: "edit",
-    name: "Edit image",
-    icon: "edit",
-    sd: "Change, extend or upscale a picture",
-    hint: "Pick the picture, then Send opens it in the editor.",
-    action: () => "Open in editor",
-    fields: () => [{ t: "slot", id: "img", label: "Image", media: "image", tip: "The picture to edit" }],
-    submit: async (v) => {
-      const a = asset(v, "img");
-      return a ? { ok: true, note: "", go: `/edit/${a.id}` } : { ok: false, error: "Add the image first" };
-    },
-  },
-  {
-    key: "vstudio",
-    name: "Video studio",
-    icon: "studio",
-    sd: "Put clips, pictures, sound and titles on a timeline",
-    action: () => "Create and open",
-    fields: () => [text("name", "Video name", "Name the video (optional)", 80, { main: true })],
-    submit: async (v) => {
-      const res = await fetch("/api/studio", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: str(v, "name") || undefined }) });
-      const d = (await res.json().catch(() => ({}))) as { project?: { id: string }; error?: string };
-      return d.project ? { ok: true, note: `Video studio: ${str(v, "name") || "new video"}`, go: `/studio/${d.project.id}` } : { ok: false, error: d.error ?? "Something went wrong" };
-    },
-  },
-  {
-    key: "apps",
-    name: "Apps",
-    icon: "apps",
-    sd: "Ready-made recipes with a simple form",
-    hint: "Pick an app. Send opens it with its form.",
-    action: () => "Open app",
-    fields: (_v, d) => (d.apps.length ? [sel("app", "App", "apps", d.apps.map((a) => ({ value: a.slug, label: a.name })))] : []),
-    submit: async (v) => (str(v, "app") ? { ok: true, note: "", go: `/apps/${str(v, "app")}` } : { ok: false, error: "No apps yet" }),
-  },
-  {
-    key: "canvas",
-    name: "Canvas",
-    icon: "canvas",
-    sd: "Chain steps into a reusable flow",
-    action: () => "Create board",
-    fields: () => [text("name", "Board name", "Name the board (optional)", 80, { main: true })],
-    submit: async (v) => {
-      const res = await fetch("/api/canvases", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: str(v, "name") || undefined }) });
-      const d = (await res.json().catch(() => ({}))) as { canvas?: { id: string }; error?: string };
-      return d.canvas ? { ok: true, note: `Canvas: ${str(v, "name") || "new board"}`, go: `/canvas/${d.canvas.id}` } : { ok: false, error: d.error ?? "Something went wrong" };
-    },
-  },
 ];
 
 /** What the box can make, in the order its drop-up lists them. */
@@ -437,7 +365,6 @@ export function ChatBox({
   /** Where new work lands, for the Send button's tooltip ("Lighthouse › Stills"). */
   saveTo: string | null;
 }) {
-  const router = useRouter();
   const [cmd, setCmd] = useState<TypeKey>("image");
   const [vals, setVals] = useState<Vals>(() => normalize(typeOf("image"), {}, data));
   const [opened, setOpened] = useState<Set<string>>(new Set());
@@ -530,7 +457,6 @@ export function ChatBox({
     if (!r.ok) return setError(r.error);
     if (r.generation) onCreated(r.generation);
     if (r.note) onNote(`${r.note}${price && r.generation ? ` · ${price}` : ""}`, def.icon);
-    if (r.go) return router.push(r.go);
     // Keep the settings; clear what was written and attached.
     setVals((v) => {
       const next = { ...v };
@@ -566,7 +492,7 @@ export function ChatBox({
   const slots = fields.filter((f): f is SlotField => f.t === "slot");
   const optionalClosed = fields.filter((f): f is TextField => f.t === "text" && !f.main && Boolean(f.optional) && !opened.has(f.id) && !str(vals, f.id));
   const extras = fields.filter((f): f is TextField => f.t === "text" && !f.main && (!f.optional || opened.has(f.id) || Boolean(str(vals, f.id))));
-  const sendLabel = `${def.action(vals)}${price ? ` · ${price}` : ""}${saveTo && def.key !== "character" && def.key !== "avatar" ? ` · saves to ${saveTo}` : ""}`;
+  const sendLabel = `${def.action(vals)}${price ? ` · ${price}` : ""}${saveTo ? ` · saves to ${saveTo}` : ""}`;
   const chip = "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-chip px-1.5 py-[3px] text-caption text-ink outline-none transition-colors hover:bg-surface-3 focus-visible:bg-surface-3";
   const slotCls =
     "inline-flex max-w-52 items-center gap-1.5 whitespace-nowrap rounded-control border border-dashed border-line-strong px-2 py-[3px] text-caption text-ink-muted outline-none hover:border-brand-mist hover:text-ink focus-visible:border-brand-mist";
@@ -673,7 +599,7 @@ export function ChatBox({
         </div>
       ))}
 
-      {mainField ? (
+      {mainField && (
         <textarea
           ref={main}
           rows={1}
@@ -691,8 +617,6 @@ export function ChatBox({
           }}
           className="block max-h-[120px] w-full resize-none bg-transparent px-1.5 py-[5px] text-caption leading-relaxed text-ink outline-none placeholder:text-ink-faint"
         />
-      ) : (
-        def.hint && <p className="px-1.5 py-[5px] text-caption text-ink-faint">{def.hint}</p>
       )}
 
       <div
