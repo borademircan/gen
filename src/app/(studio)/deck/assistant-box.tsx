@@ -8,12 +8,15 @@ import { useDictation } from "./use-dictation";
 
 const MAX_FILES = 4;
 const ACCEPT = "image/png,image/jpeg,image/webp,audio/mpeg,audio/wav,.mp3,.wav";
+/** The pictures among pasted or dropped files. */
+const pictures = (files: FileList) => [...files].filter((f) => /^image\/(png|jpeg|webp)$/.test(f.type));
 const toolBtn = "flex size-[30px] shrink-0 items-center justify-center rounded-control text-ink-muted transition-colors hover:bg-white/[0.07] hover:text-ink disabled:opacity-50";
 
 /** The assistant's own chat box, at the bottom of the side column: type, dictate, or attach pictures and audio. */
 export function AssistantBox({ a, onNote }: { a: AssistantState; onNote: (text: string, icon: IconName) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const dictation = useDictation({
@@ -71,7 +74,26 @@ export function AssistantBox({ a, onNote }: { a: AssistantState; onNote: (text: 
   }
 
   return (
-    <div className="shrink-0 rounded-[14px] border border-line-strong bg-surface-2/95 p-1.5">
+    <div
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setDragging(false);
+        const pics = pictures(e.dataTransfer.files);
+        if (!pics.length) return setError("Drop a PNG, JPEG or WebP picture");
+        if (!uploading) void upload(pics);
+      }}
+      className={cn("shrink-0 rounded-[14px] border border-line-strong bg-surface-2/95 p-1.5 transition-colors", dragging && "border-brand-mist bg-surface-3")}
+    >
       <input
         ref={fileInput}
         type="file"
@@ -122,7 +144,7 @@ export function AssistantBox({ a, onNote }: { a: AssistantState; onNote: (text: 
         }}
         onPaste={(e) => {
           // A pasted screenshot is attached like an uploaded picture; pasted text goes in as usual.
-          const pics = [...e.clipboardData.files].filter((f) => /^image\/(png|jpeg|webp)$/.test(f.type));
+          const pics = pictures(e.clipboardData.files);
           if (!pics.length) return;
           e.preventDefault();
           if (!uploading) void upload(pics);
