@@ -41,6 +41,8 @@ const TOOL_LABELS: Record<string, string> = {
   update_board: "Changed a board",
   run_quote: "Started a job",
   run_quotes: "Started the approved jobs",
+  WebSearch: "Searched the web",
+  WebFetch: "Read a web page",
 };
 
 /** Shown while a tool is running. */
@@ -64,6 +66,8 @@ const ACTIVE_LABELS: Record<string, string> = {
   update_board: "Changing the board",
   run_quote: "Starting the job",
   run_quotes: "Starting the jobs",
+  WebSearch: "Searching the web",
+  WebFetch: "Reading a web page",
   list_studio_projects: "Looking up Studio projects",
   get_studio_project: "Reading the Studio project",
   search_stock: "Searching stock on Pexels",

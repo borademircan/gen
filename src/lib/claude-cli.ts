@@ -10,8 +10,9 @@ import { refreshSecrets, secret } from "@/lib/secrets";
 // every request is your own ordinary use. Sign-in happens in Claude Code itself (`claude` → /login,
 // or CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token` on a server); this app never sees it.
 //
-// Claude Code is locked down here: no built-in tools (files, shell, web), none of your Claude Code
-// settings, hooks, plugins, skills or MCP servers. It can only use the tools this app passes in.
+// Claude Code is locked down here: no built-in tools (files, shell; web search and fetch only when a
+// caller asks, as the assistant does), none of your Claude Code settings, hooks, plugins, skills or
+// MCP servers. Otherwise it can only use the tools this app passes in.
 
 export const CLAUDE_MODEL = "claude-opus-5-5";
 
@@ -47,6 +48,8 @@ export type ClaudeRun = {
   systemPrompt: string;
   /** Tools this app provides (an in-process MCP server); its tools are the only ones allowed. */
   server?: { name: string; config: McpSdkServerConfigWithInstance; toolNames: string[] };
+  /** Claude Code's own tools to allow as well; only the read-only web ones. */
+  builtinTools?: ("WebSearch" | "WebFetch")[];
   /** Continue an earlier Claude Code session. */
   resume?: string | null;
   maxTurns: number;
@@ -63,7 +66,8 @@ export type ClaudeRun = {
 
 export async function runClaude(run: ClaudeRun): Promise<{ text: string; sessionId: string | null; stoppedEarly: boolean }> {
   mkdirSync(WORK_DIR, { recursive: true });
-  const allowed = run.server ? run.server.toolNames.map((t) => `mcp__${run.server!.name}__${t}`) : [];
+  const builtin = run.builtinTools ?? [];
+  const allowed = [...(run.server ? run.server.toolNames.map((t) => `mcp__${run.server!.name}__${t}`) : []), ...builtin];
   let sessionId: string | null = null;
   let text = "";
   let stoppedEarly = false;
@@ -79,7 +83,7 @@ export async function runClaude(run: ClaudeRun): Promise<{ text: string; session
         maxTurns: run.maxTurns,
         cwd: WORK_DIR,
         env: await cliEnv(run.oauthToken),
-        tools: [], // no built-in tools
+        tools: builtin, // no built-in tools beyond the read-only web ones a caller asks for
         allowedTools: allowed,
         permissionMode: "dontAsk", // anything not allowed above is denied, never prompted
         settingSources: [], // ignore ~/.claude settings, CLAUDE.md, hooks
