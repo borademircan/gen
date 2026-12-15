@@ -62,9 +62,15 @@ export type ClaudeRun = {
   onToolStart?: (name: string) => void;
   /** Try this sign-in token instead of the saved one (the setup wizard tests a token before saving it). */
   oauthToken?: string;
+  /** Stops the run (the person pressed Stop). What was said so far is returned, with `stopped`. */
+  signal?: AbortSignal;
 };
 
-export async function runClaude(run: ClaudeRun): Promise<{ text: string; sessionId: string | null; stoppedEarly: boolean }> {
+export async function runClaude(
+  run: ClaudeRun,
+): Promise<{ text: string; sessionId: string | null; stoppedEarly: boolean; stopped: boolean }> {
+  const abortController = new AbortController();
+  run.signal?.addEventListener("abort", () => abortController.abort(), { once: true });
   mkdirSync(WORK_DIR, { recursive: true });
   const builtin = run.builtinTools ?? [];
   const allowed = [...(run.server ? run.server.toolNames.map((t) => `mcp__${run.server!.name}__${t}`) : []), ...builtin];
@@ -93,6 +99,7 @@ export async function runClaude(run: ClaudeRun): Promise<{ text: string; session
         mcpServers: run.server ? { [run.server.name]: run.server.config } : {},
         includePartialMessages: Boolean(run.onTextDelta || run.onToolStart),
         ...(run.resume ? { resume: run.resume } : {}),
+        abortController,
       },
     })) {
       if ("session_id" in m && typeof m.session_id === "string") sessionId = m.session_id;
@@ -112,13 +119,15 @@ export async function runClaude(run: ClaudeRun): Promise<{ text: string; session
       }
     }
   } catch (e) {
+    // Stopped on purpose: the session can still be resumed (Claude Code keeps it).
+    if (abortController.signal.aborted) return { text: text.trim(), sessionId, stoppedEarly, stopped: true };
     if (failure) throw new InputError(failure);
     const msg = e instanceof Error ? e.message : String(e);
     if (/ENOENT|spawn/i.test(msg)) throw new InputError("Claude Code couldn't be started on this machine.");
     throw e;
   }
   if (failure) throw new InputError(failure);
-  return { text: text.trim(), sessionId, stoppedEarly };
+  return { text: text.trim(), sessionId, stoppedEarly, stopped: abortController.signal.aborted };
 }
 
 type ImageType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";

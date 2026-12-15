@@ -1191,7 +1191,15 @@ export type AgentQuoteView = {
   kind: "job" | "delete";
 };
 /** `messages` are the newest ones, oldest first; `older` says there are more before them (sessionMessages). */
-export type AgentSessionView = { id: string; title: string; messages: AgentMessageView[]; older: boolean; quotes: AgentQuoteView[] };
+export type AgentSessionView = {
+  id: string;
+  title: string;
+  messages: AgentMessageView[];
+  older: boolean;
+  quotes: AgentQuoteView[];
+  /** A reply is being written now (maybe from another tab), so the chat offers Stop. */
+  answering?: boolean;
+};
 
 export async function listSessions(user: User) {
   const rows = await db()
@@ -1306,6 +1314,7 @@ export async function getSession(user: User, id: string): Promise<AgentSessionVi
     id: s.id,
     title: s.title,
     ...page,
+    answering: busy.has(id),
     quotes: quotes.map((q) => ({
       id: q.id,
       summary: q.summary,
@@ -1331,8 +1340,17 @@ export type AgentEvent =
   | { type: "delta"; text: string } // reply text as it's written
   | { type: "tool"; name: string }; // Claude started using a tool
 
-// One turn at a time per chat.
-const busy = new Set<string>();
+// One turn at a time per chat, each with the switch that stops it.
+const busy = new Map<string, AbortController>();
+
+/** Stops the turn running in one of a person's own chats. False if nothing was running. */
+export async function stopTurn(user: User, id: string): Promise<boolean> {
+  if (!(await ownSession(user, id))) throw new InputError("Chat not found");
+  const turn = busy.get(id);
+  if (!turn) return false;
+  turn.abort();
+  return true;
+}
 
 const PREFIX = `mcp__${SERVER}__`;
 
@@ -1380,8 +1398,9 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
   const session = await ownSession(user, sessionId);
   if (!session) throw new InputError("Chat not found");
   const attached = await ownAttachments(user, opts.attachments ?? []);
-  if (busy.has(sessionId)) throw new InputError("The assistant is still answering the last message");
-  busy.add(sessionId);
+  if (busy.has(sessionId)) throw new InputError("The assistant is still answering the last message. Press Stop to end it.");
+  const stop = new AbortController();
+  busy.set(sessionId, stop);
 
   const ctx: Ctx = { user, sessionId };
   const server = createSdkMcpServer({
@@ -1424,6 +1443,7 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
       systemPrompt: SYSTEM,
       server: { name: SERVER, config: server, toolNames: Object.keys(TOOLS) },
       builtinTools: ["WebSearch", "WebFetch"],
+      signal: stop.signal,
       resume: session.cliSessionId,
       maxTurns: MAX_STEPS,
       effort: "medium",
@@ -1438,7 +1458,9 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
         }
       },
     });
-    if (result.stoppedEarly) {
+    if (result.stopped) {
+      onEvent({ type: "message", message: await saveMessage(sessionId, "assistant", [{ type: "text", text: "Stopped." }]) });
+    } else if (result.stoppedEarly) {
       onEvent({
         type: "message",
         message: await saveMessage(sessionId, "assistant", [{ type: "text", text: "I've hit my step limit for this message. Send another message to continue." }]),

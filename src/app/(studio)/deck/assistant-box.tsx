@@ -57,7 +57,7 @@ export function AssistantBox({ a, onNote }: { a: AssistantState; onNote: (text: 
   }
 
   async function send() {
-    if (a.busy || uploading || dictation.transcribing) return;
+    if (a.answering || uploading || dictation.transcribing) return;
     const spoken = await dictation.stop();
     if (spoken === null) return; // the dictation failed: its error shows, and nothing is sent without the words
     const text = [a.text.trim(), spoken].filter(Boolean).join(" ");
@@ -191,17 +191,30 @@ export function AssistantBox({ a, onNote }: { a: AssistantState; onNote: (text: 
           </span>
         )}
         <span className="flex-1" />
-        <button
-          type="button"
-          aria-label="Send"
-          data-tip="Ask the assistant"
-          data-tip-pos="end"
-          disabled={a.busy || uploading || dictation.transcribing}
-          onClick={() => void send()}
-          className="flex size-[30px] shrink-0 items-center justify-center rounded-full bg-brand-mist text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
-        >
-          <Icon name="right" className="size-4 -rotate-90" />
-        </button>
+        {a.answering ? (
+          <button
+            type="button"
+            aria-label="Stop"
+            data-tip="Stop the assistant"
+            data-tip-pos="end"
+            onClick={() => void a.stop()}
+            className="flex size-[30px] shrink-0 items-center justify-center rounded-full bg-brand-mist text-canvas transition-opacity hover:opacity-90"
+          >
+            <Icon name="stop" className="size-4" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label="Send"
+            data-tip="Ask the assistant"
+            data-tip-pos="end"
+            disabled={uploading || dictation.transcribing}
+            onClick={() => void send()}
+            className="flex size-[30px] shrink-0 items-center justify-center rounded-full bg-brand-mist text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            <Icon name="right" className="size-4 -rotate-90" />
+          </button>
+        )}
       </div>
     </div>
   );

@@ -494,6 +494,27 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
     void send(qs.length === 1 ? `Yes, run quote ${qs[0].id}.` : `Yes, run quotes ${qs.map((q) => q.id).join(", ")}.`);
   }
 
+  /**
+   * Stops the reply being written. While this tab is streaming it, the stream ends with the saved
+   * "Stopped." note; a reply started elsewhere (another tab, before a reload) is reloaded instead.
+   */
+  async function stop() {
+    if (!session) return;
+    const id = session.id;
+    const res = await fetch(`/api/agent/sessions/${id}/stop`, { method: "POST" }).catch(() => null);
+    if (!res?.ok) return setError("Couldn't stop it");
+    if (busy) return;
+    // The turn takes a moment to wind down and save: check until it has.
+    for (let i = 0; i < 15; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const s = await fetchSession(`/api/agent/sessions/${id}`);
+      if (s && !s.answering) {
+        showSession((cur) => (cur?.id === id ? s : cur));
+        return;
+      }
+    }
+  }
+
   /** Takes a waiting quote away, so it can't be approved any more. */
   async function dismiss(quoteId: string) {
     if (!session) return;
@@ -504,7 +525,9 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
 
   const quotes = new Map((session?.quotes ?? []).map((q) => [q.id, q]));
 
-  return { sessions, setSessions, session, setSession, text, setText, files, setFiles, busy, error, setError, live, activity, setBottom, send, approve, dismiss, openSession, loadOlder, quotes };
+  // A reply is being written: by this tab, or (as the chat was loaded) by another one.
+  const answering = busy || Boolean(session?.answering);
+  return { sessions, setSessions, session, setSession, text, setText, files, setFiles, busy, answering, error, setError, live, activity, setBottom, send, stop, approve, dismiss, openSession, loadOlder, quotes };
 }
 
 export type AssistantState = ReturnType<typeof useAssistant>;
