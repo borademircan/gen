@@ -1096,6 +1096,11 @@ export async function rerunGeneration(user: User, id: string) {
     const { rerenderStudio } = await import("@/lib/studio");
     return rerenderStudio(user, gen);
   }
+  if (gen.modelId === "design-render") {
+    // The same layers as exported then, not the design as it is now.
+    const { reexportDesign } = await import("@/lib/design");
+    return reexportDesign(user, gen);
+  }
   const raw = { ...gen.inputs, modelId: gen.modelId };
   if (gen.kind === "image") return createImageGeneration(user, raw, { parentId: gen.id });
   if (gen.kind === "video") return createVideoGeneration(user, raw, { parentId: gen.id });

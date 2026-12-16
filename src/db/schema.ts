@@ -402,6 +402,19 @@ export const studioProjects = pgTable("studio_projects", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Designs: still images built from layers (images, text, shapes, lines). `doc` is the layer list
+// (lib/design-doc.ts); exporting it makes an image job that the worker draws to a PNG.
+export const designs = pgTable("designs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull().default("Untitled design"),
+  doc: jsonb("doc").$type<Record<string, unknown>>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // Shared team folders in the library.
 // A folder with no parent is a project; a folder with a parent sits inside that project.
 export const folders = pgTable("folders", {

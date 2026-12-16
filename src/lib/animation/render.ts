@@ -28,8 +28,11 @@ function launchOptions() {
   };
 }
 
-/** A still PNG of a self-contained page (Studio's title cards). The page gets no network. */
-export async function snapshotHtml(html: string, width: number, height: number): Promise<Buffer> {
+/**
+ * A still PNG of a self-contained page (Studio's title cards, designs). The page gets no network.
+ * `transparent`: where the page draws nothing, the PNG is see-through.
+ */
+export async function snapshotHtml(html: string, width: number, height: number, opts: { transparent?: boolean } = {}): Promise<Buffer> {
   const { default: puppeteer } = await import("puppeteer-core");
   const browser = await puppeteer.launch(launchOptions());
   try {
@@ -38,7 +41,9 @@ export async function snapshotHtml(html: string, width: number, height: number):
     await tab.setRequestInterception(true);
     tab.on("request", (r) => (r.url().startsWith("data:") || r.url() === "about:blank" ? r.continue() : r.abort()));
     await tab.setContent(html, { waitUntil: "load", timeout: 30_000 });
-    return Buffer.from(await tab.screenshot({ type: "png" }));
+    // Web fonts and images are inline, but text is laid out only once fonts are ready.
+    await tab.evaluate(() => document.fonts.ready.then(() => undefined));
+    return Buffer.from(await tab.screenshot({ type: "png", omitBackground: Boolean(opts.transparent) }));
   } finally {
     await browser.close().catch(() => {});
   }

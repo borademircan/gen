@@ -627,6 +627,20 @@ const FAL_VIDEO_MODELS: NewModel[] = [
     sortOrder: 53,
   },
   {
+    // Designs: the worker's browser draws a design's layers to a PNG. Never offered as a model.
+    id: "design-render",
+    provider: "studio",
+    endpoint: "chromium",
+    kind: "image",
+    name: "Design",
+    description: "A still image built from layers: images, text, shapes and lines.",
+    tier: "budget",
+    pricing: { unit: "image", usd: 0 },
+    capabilities: { hidden: true },
+    priceSource: "Drawn on this server: no charge",
+    sortOrder: 56,
+  },
+  {
     id: "studio-music",
     provider: "studio",
     endpoint: "fal-ai/elevenlabs/music",

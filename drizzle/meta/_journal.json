@@ -155,6 +155,13 @@
       "when": 1796972585151,
       "tag": "0021_chat_page",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797417646635,
+      "tag": "0022_designs",
+      "breakpoints": true
     }
   ]
 }
