@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Icon, IconButton, IconLink, Spinner, cn, type IconName } from "@/components/ui";
 import { Modal } from "@/components/ui/overlay";
+import { ChatToggle } from "@/components/chat-toggle";
 import type { Design, DesignImage } from "@/lib/design";
 import { layerSchema, type DesignDoc, type Layer } from "@/lib/design-doc";
 import { postGeneration, useGenerationStreams } from "../use-generation-streams";
@@ -383,6 +384,7 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
         <IconButton icon="undo" label="Undo (⌘Z)" tip="bottom" variant="ghost" onClick={undo} disabled={!hist.past.length} />
         <IconButton icon="redo" label="Redo (⇧⌘Z)" tip="bottom" variant="ghost" onClick={redo} disabled={!hist.future.length} />
         <IconButton icon="export" label="Export a PNG to the library" tip="bottom" variant="primary" onClick={exportPng} busy={exporting} disabled={exporting} />
+        <ChatToggle />
       </div>
       {(note || lastExport || starting) && (
         <div className="flex shrink-0 flex-wrap items-center gap-3 text-caption" role="status">
@@ -401,45 +403,16 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
         </div>
       )}
 
-      <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[13rem_minmax(0,1fr)_17rem]">
-        {/* Layers */}
-        <aside className="flex min-h-0 flex-col overflow-hidden rounded-card border border-line bg-surface-1/60">
-          <div className="flex flex-wrap gap-1 border-b border-line p-2">
-            <IconButton icon="text" label="Add text" size="sm" variant="ghost" shape="square" tip="bottom" onClick={() => addShape("text")} />
-            <IconButton icon="color" label="Add a rectangle" size="sm" variant="ghost" shape="square" tip="bottom" onClick={() => addShape("rect")} />
-            <IconButton icon="circle" label="Add an ellipse" size="sm" variant="ghost" shape="square" tip="bottom" onClick={() => addShape("ellipse")} />
-            <IconButton icon="triangle" label="Add a triangle (or any polygon)" size="sm" variant="ghost" shape="square" tip="bottom" onClick={() => addShape("triangle")} />
-            <IconButton icon="star" label="Add a star" size="sm" variant="ghost" shape="square" tip="bottom" onClick={() => addShape("star")} />
-            <IconButton icon="line" label="Add a line or arrow" size="sm" variant="ghost" shape="square" tip="bottom" onClick={() => addShape("line")} />
-            <IconButton icon="image" label="Add an image" size="sm" variant="ghost" shape="square" tip="bottom" onClick={() => setPicker("add")} />
-          </div>
-          <ul className="min-h-0 flex-1 overflow-y-auto p-1.5" aria-label="Layers, front first">
-            {doc.layers.length === 0 && <li className="px-2 py-3 text-caption text-ink-faint">No layers yet. Add one above.</li>}
-            {doc.layers
-              .map((l, i) => ({ l, i }))
-              .reverse()
-              .map(({ l, i }) => (
-                <li key={l.id}>
-                  <div className={cn("group flex items-center gap-1 rounded-control py-0.5 pr-0.5 pl-1.5 text-caption", l.id === sel ? "bg-white/[0.08] text-ink" : "text-ink-muted hover:bg-white/[0.04]", l.hidden && "opacity-50")}>
-                    <button type="button" onClick={() => setSel(l.id)} className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left">
-                      <Icon name={TYPE_ICON[l.type]} className="size-3.5 shrink-0" />
-                      <span className="truncate">{layerLabel(l)}</span>
-                    </button>
-                    <span className={cn("flex shrink-0 items-center", l.id !== sel && "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100")}>
-                      <IconButton icon={l.hidden ? "eyeOff" : "eye"} label={l.hidden ? "Show" : "Hide"} size="sm" variant="ghost" tip="bottom" onClick={() => update(l.id, { hidden: !l.hidden }, `hide:${l.id}:${Date.now()}`)} />
-                      <IconButton icon="chevronUp" label="Bring forward" size="sm" variant="ghost" tip="bottom" onClick={() => restack(l.id, 1)} disabled={i === doc.layers.length - 1} />
-                      <IconButton icon="chevronDown" label="Send backward" size="sm" variant="ghost" tip="bottom" onClick={() => restack(l.id, -1)} disabled={i === 0} />
-                    </span>
-                  </div>
-                </li>
-              ))}
-          </ul>
-          {selected && (
-            <div className="flex justify-end gap-1 border-t border-line p-2">
-              <IconButton icon="copy" label="Duplicate (⌘D)" size="sm" variant="ghost" onClick={() => duplicate(selected.id)} />
-              <IconButton icon="trash" label="Delete (⌫)" size="sm" variant="ghost" onClick={() => remove(selected.id)} />
-            </div>
-          )}
+      <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[auto_minmax(0,1fr)_18rem]">
+        {/* New layers: one column of tools */}
+        <aside aria-label="Add a layer" className="flex gap-1 self-start rounded-card border border-line bg-surface-1/60 p-1.5 lg:flex-col">
+          <IconButton icon="text" label="Add text" size="sm" variant="ghost" shape="square" tip="right" onClick={() => addShape("text")} />
+          <IconButton icon="color" label="Add a rectangle" size="sm" variant="ghost" shape="square" tip="right" onClick={() => addShape("rect")} />
+          <IconButton icon="circle" label="Add an ellipse" size="sm" variant="ghost" shape="square" tip="right" onClick={() => addShape("ellipse")} />
+          <IconButton icon="triangle" label="Add a triangle (or any polygon)" size="sm" variant="ghost" shape="square" tip="right" onClick={() => addShape("triangle")} />
+          <IconButton icon="star" label="Add a star" size="sm" variant="ghost" shape="square" tip="right" onClick={() => addShape("star")} />
+          <IconButton icon="line" label="Add a line or arrow" size="sm" variant="ghost" shape="square" tip="right" onClick={() => addShape("line")} />
+          <IconButton icon="image" label="Add an image" size="sm" variant="ghost" shape="square" tip="right" onClick={() => setPicker("add")} />
         </aside>
 
         {/* Canvas */}
@@ -476,10 +449,44 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
           </span>
         </div>
 
-        {/* Settings */}
-        <aside className="min-h-0 overflow-y-auto rounded-card border border-line bg-surface-1/60">
-          {selected ? <LayerPanel key={selected.id} layer={selected} change={change} onPickImage={() => setPicker("replace")} /> : <CanvasPanel doc={doc} change={change} />}
-        </aside>
+        {/* Layers on top, the selected layer's (or the canvas's) settings below */}
+        <div className="flex min-h-0 flex-col gap-3">
+          <aside className="flex max-h-[45%] shrink-0 flex-col overflow-hidden rounded-card border border-line bg-surface-1/60">
+            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-line pr-1.5 pl-3">
+              <h2 className="text-micro font-medium tracking-wider text-ink-faint uppercase">Layers</h2>
+              {selected && (
+                <span className="flex items-center gap-0.5">
+                  <IconButton icon="copy" label="Duplicate (⌘D)" size="sm" variant="ghost" tip="bottom" onClick={() => duplicate(selected.id)} />
+                  <IconButton icon="trash" label="Delete (⌫)" size="sm" variant="ghost" tip="bottom" onClick={() => remove(selected.id)} />
+                </span>
+              )}
+            </div>
+            <ul className="min-h-0 flex-1 overflow-y-auto p-1.5" aria-label="Layers, front first">
+              {doc.layers.length === 0 && <li className="px-2 py-3 text-caption text-ink-faint">No layers yet. Add one with the tools on the left.</li>}
+              {doc.layers
+                .map((l, i) => ({ l, i }))
+                .reverse()
+                .map(({ l, i }) => (
+                  <li key={l.id}>
+                    <div className={cn("group flex items-center gap-1 rounded-control py-0.5 pr-0.5 pl-1.5 text-caption", l.id === sel ? "bg-white/[0.08] text-ink" : "text-ink-muted hover:bg-white/[0.04]", l.hidden && "opacity-50")}>
+                      <button type="button" onClick={() => setSel(l.id)} className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left">
+                        <Icon name={TYPE_ICON[l.type]} className="size-3.5 shrink-0" />
+                        <span className="truncate">{layerLabel(l)}</span>
+                      </button>
+                      <span className={cn("flex shrink-0 items-center", l.id !== sel && "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100")}>
+                        <IconButton icon={l.hidden ? "eyeOff" : "eye"} label={l.hidden ? "Show" : "Hide"} size="sm" variant="ghost" tip="bottom" onClick={() => update(l.id, { hidden: !l.hidden }, `hide:${l.id}:${Date.now()}`)} />
+                        <IconButton icon="chevronUp" label="Bring forward" size="sm" variant="ghost" tip="bottom" onClick={() => restack(l.id, 1)} disabled={i === doc.layers.length - 1} />
+                        <IconButton icon="chevronDown" label="Send backward" size="sm" variant="ghost" tip="bottom" onClick={() => restack(l.id, -1)} disabled={i === 0} />
+                      </span>
+                    </div>
+                  </li>
+                ))}
+            </ul>
+          </aside>
+          <aside className="min-h-0 flex-1 overflow-y-auto rounded-card border border-line bg-surface-1/60">
+            {selected ? <LayerPanel key={selected.id} layer={selected} change={change} onPickImage={() => setPicker("replace")} /> : <CanvasPanel doc={doc} change={change} />}
+          </aside>
+        </div>
       </div>
 
       <Modal open={picker !== null} onClose={() => setPicker(null)} title={picker === "replace" ? "Replace the image" : "Add an image"} description="Pick one from the library, or upload one." size="lg">
