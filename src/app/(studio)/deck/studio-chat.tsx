@@ -10,9 +10,9 @@ import { SideColumn, SideResizer, useSideWidth, useWide, type Note } from "./sid
 import type { ChatData } from "./types";
 
 /** Pages with no generation box: the chat stays beside them, and opens the last one started there. */
-const CHAT_PAGE = /^\/(characters|avatars|studio|canvas|apps)(\/|$)/;
+const CHAT_PAGE = /^\/(characters|avatars|studio|canvas|apps|designs)(\/|$)/;
 /** The video studio's editor and a board fill the whole height; the other pages scroll. */
-const FULL = /^\/(studio|canvas)\/[^/]+/;
+const FULL = /^\/(studio|canvas|designs)\/[^/]+/;
 /** The image editor, where a docked generation box would cover the work: it waits behind a button there. */
 const EDITOR = /^\/edit\/[^/]+|^\/library\/[^/]+\/edit/;
 

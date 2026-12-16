@@ -61,6 +61,15 @@ describe("designHtml", () => {
     }
   });
 
+  it("lets a text box hug its words with fit: content", () => {
+    const base = { id: "t", type: "text", x: 0, y: 0, w: 600, text: "Enough", background: "#c9a24a", align: "center" };
+    const hug = designHtml(designDocSchema.parse({ width: 100, height: 100, layers: [{ ...base, fit: "content" }] }), () => undefined);
+    expect(hug).toContain("width:max-content");
+    expect(hug).toContain("justify-content:center");
+    const full = designHtml(designDocSchema.parse({ width: 100, height: 100, layers: [base] }), () => undefined);
+    expect(full).not.toContain("width:max-content");
+  });
+
   it("draws an image from the source it is given, and a grey box without one", () => {
     const d = designDocSchema.parse({ width: 100, height: 100, layers: [{ id: "i", type: "image", x: 0, y: 0, w: 50, h: 50, assetId: ASSET }] });
     expect(designHtml(d, () => "data:image/png;base64,AAAA")).toContain('src="data:image/png;base64,AAAA"');

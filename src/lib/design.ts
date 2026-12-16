@@ -6,6 +6,8 @@ import type { Generation, User } from "@/db/schema";
 import { isDryRun, reserveAndCreateGeneration } from "@/lib/budget";
 import { designAssetIds, designDocSchema, emptyDesign, type DesignDoc } from "@/lib/design-doc";
 import { enqueueOrRelease, InputError } from "@/lib/generations";
+import { publicUrl } from "@/lib/storage";
+import { studioMedia } from "@/lib/studio";
 
 // Designs: still images made of layers, saved as you edit and exported to a PNG by the worker
 // (providers/studio, model "design-render"), free. Designs are private to the person who made
@@ -134,4 +136,20 @@ export async function exportDesign(user: User, id: string): Promise<Generation> 
 /** Rerun from the library: the same layers as that export, not the design as it is now. */
 export async function reexportDesign(user: User, gen: Generation): Promise<Generation> {
   return startExport(user, String(gen.inputs.designId ?? ""), String(gen.inputs.prompt ?? "Design"), parseDesignDoc(gen.inputs.design), gen.id);
+}
+
+/** A library image to put in a design. */
+export type DesignImage = { id: string; url: string; label: string; width: number | null; height: number | null };
+
+/** Library images for the picker: finished results and uploads, newest first. */
+export async function designImages(): Promise<DesignImage[]> {
+  return (await studioMedia()).filter((m) => m.type === "image").map((m) => ({ id: m.id, url: m.url, label: m.label, width: m.width, height: m.height }));
+}
+
+/** Where each image the designs use can be loaded from (asset id → URL). */
+export async function designImageUrls(docs: DesignDoc[]): Promise<Record<string, string>> {
+  const ids = [...new Set(docs.flatMap(designAssetIds))];
+  if (!ids.length) return {};
+  const rows = await db().select({ id: assets.id, key: assets.storageKey }).from(assets).where(inArray(assets.id, ids));
+  return Object.fromEntries(rows.map((r) => [r.id, publicUrl(r.key)]));
 }

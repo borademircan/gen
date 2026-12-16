@@ -113,6 +113,14 @@ export const ICON_PATHS = {
   warning: "M10.3 4.9 3 17.5a2 2 0 0 0 1.7 3h14.6a2 2 0 0 0 1.7-3L13.7 4.9a2 2 0 0 0-3.4 0z M12 10v3.5 M12 17h.01",
   clock: `${c(12, 12, 9)} M12 7v5l3 2`,
   color: rr(5, 5, 14, 14, 3),
+  // Design shapes and layer controls
+  circle: c(12, 12, 8),
+  triangle: "M12 4.5 3.5 19h17z",
+  star: "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8-4.3-4.1 5.9-.9z",
+  line: "M5 19 19 5",
+  chevronUp: "M6 15l6-6 6 6",
+  eye: `M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z ${c(12, 12, 3)}`,
+  eyeOff: "M3 3l18 18 M10.6 5.6A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a16 16 0 0 1-2.9 3.7 M6.6 6.9A15.7 15.7 0 0 0 2.5 12s3.5 6.5 9.5 6.5a9 9 0 0 0 4-.9 M9.9 9.9a3 3 0 0 0 4.2 4.2",
   text: "M5 7V5h14v2 M12 5v14 M9 19h6",
 };
 export type IconName = keyof typeof ICON_PATHS;

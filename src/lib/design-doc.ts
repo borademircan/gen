@@ -118,6 +118,11 @@ const textLayer = z.object({
   padding: z.union([z.number().min(0).max(500), z.tuple([z.number().min(0).max(500), z.number().min(0).max(500)])]).default(0),
   radius: radius.default(0),
   border: border.optional(),
+  /**
+   * "box": the box fills the layer's width (and height, if set). "content": the box shrinks to fit
+   * the words, up to that width, placed by `align` (and `valign` with a height): for pills and highlights.
+   */
+  fit: z.enum(["box", "content"]).default("box"),
 });
 const imageLayer = z.object({
   ...base,
@@ -287,19 +292,19 @@ function layerHtml(l: Layer, imageSrc: (assetId: string) => string | undefined, 
     }
     case "text": {
       const [py, pxPad] = Array.isArray(l.padding) ? l.padding : [l.padding, l.padding];
-      const justify = l.valign === "middle" ? "center" : l.valign === "bottom" ? "flex-end" : "flex-start";
       const boxed = Boolean(l.background || (l.border && l.border.width > 0));
-      const outer = [
-        frame(l),
-        "display:flex;flex-direction:column;",
-        `justify-content:${justify};`,
+      const toFlex = (a: "left" | "center" | "right" | "top" | "middle" | "bottom") =>
+        a === "center" || a === "middle" ? "center" : a === "right" || a === "bottom" ? "flex-end" : "flex-start";
+      // What the box looks like: its padding, background, corners, border and shadow.
+      const look = [
         `padding:${px(py)} ${px(pxPad)};`,
         l.background ? `background:${cssFill(l.background)};` : "",
         `border-radius:${cssRadius(l.radius)};`,
         cssBorder(l.border),
         boxed ? boxShadow(l.shadow) : "",
+        "box-sizing:border-box;",
       ].join("");
-      const inner = [
+      const type = [
         `font-family:${FONTS[l.font]}`,
         `font-size:${px(l.size)}`,
         `font-weight:${l.weight}`,
@@ -317,7 +322,13 @@ function layerHtml(l: Layer, imageSrc: (assetId: string) => string | undefined, 
       ]
         .filter(Boolean)
         .join(";");
-      return `<div${attr} style="${outer}"><div style="${inner}">${esc(l.text)}</div></div>`;
+      if (l.fit === "content") {
+        // The layer's area only places the box; the box hugs the words.
+        const area = `${frame(l)}display:flex;justify-content:${toFlex(l.align)};align-items:${l.h !== undefined ? toFlex(l.valign) : "flex-start"};`;
+        return `<div${attr} style="${area}"><div data-box style="${look}max-width:100%;width:max-content;"><div style="${type}">${esc(l.text)}</div></div></div>`;
+      }
+      const outer = `${frame(l)}display:flex;flex-direction:column;justify-content:${toFlex(l.valign)};${look}`;
+      return `<div${attr} style="${outer}"><div style="${type}">${esc(l.text)}</div></div>`;
     }
     case "image": {
       const src = imageSrc(l.assetId);
@@ -330,17 +341,24 @@ function layerHtml(l: Layer, imageSrc: (assetId: string) => string | undefined, 
   }
 }
 
+/** The design's own styles: its canvas, scoped to #design (in a page, or in the editor's shadow root). */
+export function designCss(d: DesignDoc): string {
+  return `#design,#design *{margin:0;padding:0}
+#design{position:relative;width:${d.width}px;height:${d.height}px;overflow:hidden;${d.background ? `background:${cssFill(d.background)};` : ""}-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}`;
+}
+
+/** The canvas and its layers. `imageSrc` turns a layer's asset id into something that can load. */
+export function designBody(d: DesignDoc, imageSrc: (assetId: string) => string | undefined): string {
+  return `<div id="design">\n${d.layers.map((l, i) => layerHtml(l, imageSrc, i)).join("\n")}\n</div>`;
+}
+
 /**
- * The design as one self-contained page, `width` × `height` pixels. `imageSrc` turns a layer's
- * asset id into something the page can load (a data: URL in the worker, a media URL in the editor).
+ * The design as one self-contained page, `width` × `height` pixels: what the worker screenshots.
+ * The editor draws the same `designCss` and `designBody`, so what you see is what you export.
  */
 export function designHtml(d: DesignDoc, imageSrc: (assetId: string) => string | undefined): string {
-  const layers = d.layers.map((l, i) => layerHtml(l, imageSrc, i)).join("\n");
   return `<!doctype html><html><head><meta charset="utf-8"><style>
-*{margin:0;padding:0}
-html,body{width:${d.width}px;height:${d.height}px;overflow:hidden;background:transparent}
-#design{position:relative;width:${d.width}px;height:${d.height}px;overflow:hidden;${d.background ? `background:${cssFill(d.background)};` : ""}-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
-</style></head><body><div id="design">
-${layers}
-</div></body></html>`;
+html,body{margin:0;padding:0;width:${d.width}px;height:${d.height}px;overflow:hidden;background:transparent}
+${designCss(d)}
+</style></head><body>${designBody(d, imageSrc)}</body></html>`;
 }
