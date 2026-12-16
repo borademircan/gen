@@ -13,14 +13,14 @@ import { AssetPreview } from "../../generation-card";
 export function DetailModal({ stage, children }: { stage: ReactNode; children: ReactNode }) {
   const router = useRouter();
   const close = useCallback(() => {
-    // Back to the page that opened it (keeps the library's scroll); straight to the library otherwise.
+    // Back to the page that opened it (keeps the library's scroll); straight to Home otherwise.
     // The Navigation API knows the previous entry of this tab; older browsers fall back to the referrer.
     const nav = (window as { navigation?: { currentEntry?: { index: number }; entries(): { url: string | null }[] } }).navigation;
     const i = nav?.currentEntry?.index ?? -1;
     const prev = nav && i > 0 ? nav.entries()[i - 1]?.url : document.referrer;
     const sameSite = Boolean(prev && prev.startsWith(window.location.origin));
     if (sameSite) router.back();
-    else router.push("/library");
+    else router.push("/");
   }, [router]);
 
   useEffect(() => {

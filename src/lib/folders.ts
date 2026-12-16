@@ -18,7 +18,7 @@ export async function listFolders() {
 
 export async function foldersForGeneration(generationId: string) {
   return db()
-    .select({ id: folders.id, name: folders.name })
+    .select({ id: folders.id, name: folders.name, parentId: folders.parentId })
     .from(folderGenerations)
     .innerJoin(folders, eq(folders.id, folderGenerations.folderId))
     .where(eq(folderGenerations.generationId, generationId))
@@ -26,6 +26,11 @@ export async function foldersForGeneration(generationId: string) {
 }
 
 const uuid = z.string().uuid();
+
+/** Home's view of a project (a top-level folder) or of a folder inside one. */
+export function folderHref(f: { id: string; parentId: string | null }) {
+  return f.parentId ? `/?project=${f.parentId}&folder=${f.id}` : `/?project=${f.id}`;
+}
 
 /** A project (a top-level folder) with its folders. `items` counts the project's own items and its folders'. */
 export type ProjectNode = { id: string; name: string; items: number; folders: { id: string; name: string; items: number }[] };

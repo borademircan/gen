@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ClampedPrompt } from "./clamped-prompt";
 import { requireUser } from "@/lib/auth";
-import { foldersForGeneration, listFolders } from "@/lib/folders";
+import { folderHref, foldersForGeneration, listFolders } from "@/lib/folders";
 import { getGenerationView, getImageAsset, isEditableAnimation, START_IMAGE_TYPES, TERMINAL_STATUSES } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
 import { Card, IconButton, IconLink, Select } from "@/components/ui";
@@ -96,7 +96,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
         )}
         {isEditableAnimation(g) && <IconLink href={`/library/${g.id}/edit`} icon="edit" label="Edit scenes" />}
         {TERMINAL_STATUSES.includes(g.status as (typeof TERMINAL_STATUSES)[number]) && (
-          <ConfirmDeleteButton url={`/api/generations/${g.id}`} name="this result" question="Delete it and its files for good?" leaveTo="/library" />
+          <ConfirmDeleteButton url={`/api/generations/${g.id}`} name="this result" question="Delete it and its files for good?" leaveTo="/" />
         )}
       </div>
 
@@ -181,7 +181,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
         <ul className="space-y-1">
           {inFolders.map((f) => (
             <li key={f.id} className="flex items-center justify-between gap-2 rounded-control border border-line bg-surface-2/70 py-1 pr-1 pl-3">
-              <Link href={`/library?folder=${f.id}`} className="truncate text-ink hover:text-accent-strong">
+              <Link href={folderHref(f)} className="truncate text-ink hover:text-accent-strong">
                 {f.name}
               </Link>
               <form action={removeFromFolderAction}>

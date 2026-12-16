@@ -29,7 +29,6 @@ const GROUPS: { title: string | null; items: NavItem[] }[] = [
   {
     title: "Manage",
     items: [
-      { href: "/library", label: "Library", icon: "assets" },
       { href: "/spend", label: "Spend", icon: "spend" },
       { href: "/keys", label: "Keys", icon: "keys" },
     ],
