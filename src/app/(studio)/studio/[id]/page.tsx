@@ -2,7 +2,8 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { getGenerationView, listModels } from "@/lib/generations";
 import { secret } from "@/lib/secrets";
-import { getStudioProject, studioAudio, studioMedia } from "@/lib/studio";
+import { getStudioProject, studioAudio, studioAudioByIds, studioMedia, studioMediaByIds } from "@/lib/studio";
+import { timelineAssetIds, withProjectItems } from "@/lib/studio-timeline";
 import type { ModelOption } from "../../create-image";
 import { StudioEditor } from "../studio-editor";
 
@@ -14,13 +15,19 @@ export default async function StudioProjectPage({ params }: PageProps<"/studio/[
     ...project.timeline.scenes.flatMap((s) => (s.type === "gen" ? [s.generationId] : [])),
     ...project.timeline.sounds.flatMap((s) => (!s.assetId && s.generationId ? [s.generationId] : [])),
   ];
-  const [media, audio, videoModels, voiceModels, generating] = await Promise.all([
+  // The newest library items for the pickers, plus every item this project already uses, however old.
+  const used = timelineAssetIds(project.timeline);
+  const [recentMedia, recentAudio, usedMedia, usedAudio, videoModels, voiceModels, generating] = await Promise.all([
     studioMedia(),
     studioAudio(),
+    studioMediaByIds(user, used.media),
+    studioAudioByIds(user, used.audio),
     listModels("video"),
     listModels("tts"),
     Promise.all(genIds.map((id) => getGenerationView(id))),
   ]);
+  const media = withProjectItems(recentMedia, usedMedia);
+  const audio = withProjectItems(recentAudio, usedAudio);
   const option = (m: (typeof videoModels)[number]): ModelOption => ({ id: m.id, name: m.name, description: m.description, tier: m.tier, pricing: m.pricing, capabilities: m.capabilities });
   // Models that can start and end on given frames make the scenes generated between two others;
   // models that start on an image animate the storyboard's frames.

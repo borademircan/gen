@@ -264,3 +264,19 @@ export function indexToPlaceAfter(scenes: { id: string }[], anchorId: string, ea
   while (i + 1 < scenes.length && earlier.has(scenes[i + 1].id)) i++;
   return i;
 }
+
+/** The library items a timeline uses: its scenes' clips and images, and its sounds' audio. */
+export function timelineAssetIds(t: { scenes: Scene[]; sounds?: Sound[] }): { media: string[]; audio: string[] } {
+  const media = t.scenes.flatMap((s) => (s.type === "video" || s.type === "image" ? [s.assetId] : []));
+  const audio = (t.sounds ?? []).flatMap((s) => (s.assetId ? [s.assetId] : []));
+  return { media: [...new Set(media)], audio: [...new Set(audio)] };
+}
+
+/**
+ * The editor's library list: the newest items, then the project's own ones that are older than
+ * that list reaches (each once). Without them, a project's older clips show as "Missing".
+ */
+export function withProjectItems<T extends { id: string }>(recent: T[], used: T[]): T[] {
+  const seen = new Set(recent.map((r) => r.id));
+  return [...recent, ...used.filter((u) => !seen.has(u.id) && seen.add(u.id))];
+}

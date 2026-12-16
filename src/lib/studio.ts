@@ -181,19 +181,45 @@ export async function studioMedia(limit = 120): Promise<MediaItem[]> {
     )
     .orderBy(desc(assets.createdAt))
     .limit(limit);
-  return rows.map(({ a, inputs, modelName }) => {
-    const text = typeof inputs?.prompt === "string" ? inputs.prompt.trim() : "";
-    return {
-      id: a.id,
-      type: a.type as "video" | "image",
-      url: publicUrl(a.storageKey),
-      label: (text || modelName || (a.storageKey.startsWith("stock/pexels-") ? `Pexels ${a.type === "video" ? "video" : "photo"}` : "Upload")).slice(0, 60),
-      durationS: a.durationS,
-      width: a.width,
-      height: a.height,
-      ...(a.type === "video" ? { scenes: animationScenes(inputs) } : {}),
-    };
-  });
+  return rows.map(mediaItem);
+}
+
+type MediaRow = { a: typeof assets.$inferSelect; inputs: Record<string, unknown> | null; modelName: string | null };
+
+function mediaItem({ a, inputs, modelName }: MediaRow): MediaItem {
+  const text = typeof inputs?.prompt === "string" ? inputs.prompt.trim() : "";
+  return {
+    id: a.id,
+    type: a.type as "video" | "image",
+    url: publicUrl(a.storageKey),
+    label: (text || modelName || (a.storageKey.startsWith("stock/pexels-") ? `Pexels ${a.type === "video" ? "video" : "photo"}` : "Upload")).slice(0, 60),
+    durationS: a.durationS,
+    width: a.width,
+    height: a.height,
+    ...(a.type === "video" ? { scenes: animationScenes(inputs) } : {}),
+  };
+}
+
+/**
+ * The given library videos and images, however old: the ones a project uses, which the newest-first
+ * list above may not reach. Private items count only when they're in this person's own private library.
+ */
+export async function studioMediaByIds(user: User, ids: string[]): Promise<MediaItem[]> {
+  if (!ids.length) return [];
+  const rows = await db()
+    .select({ a: assets, inputs: generations.inputs, modelName: models.name })
+    .from(assets)
+    .leftJoin(generations, eq(generations.id, assets.generationId))
+    .leftJoin(models, eq(models.id, generations.modelId))
+    .where(
+      and(
+        inArray(assets.id, ids),
+        inArray(assets.type, ["video", "image"]),
+        or(isNull(assets.generationId), eq(generations.status, "succeeded")),
+        or(isNull(generations.privateTo), eq(generations.privateTo, user.id)),
+      ),
+    );
+  return rows.map(mediaItem);
 }
 
 /** Library audio for sounds: uploads and voices made from a script, newest first (not voice samples). */
@@ -208,10 +234,30 @@ export async function studioAudio(limit = 80): Promise<SoundItem[]> {
   return rows
     .filter(({ inputs }) => inputs?.preview !== true)
     .slice(0, limit)
-    .map(({ a, inputs }) => {
-      const text = typeof inputs?.text === "string" ? inputs.text.trim() : "";
-      return { id: a.id, url: publicUrl(a.storageKey), label: (text ? `Voice: ${text}` : a.storageKey.split("/").pop() || "Audio").slice(0, 60), durationS: a.durationS };
-    });
+    .map(soundItem);
+}
+
+function soundItem({ a, inputs }: { a: typeof assets.$inferSelect; inputs: Record<string, unknown> | null }): SoundItem {
+  const text = typeof inputs?.text === "string" ? inputs.text.trim() : "";
+  return { id: a.id, url: publicUrl(a.storageKey), label: (text ? `Voice: ${text}` : a.storageKey.split("/").pop() || "Audio").slice(0, 60), durationS: a.durationS };
+}
+
+/** The given library audio, however old: the sounds a project uses (see studioMediaByIds). */
+export async function studioAudioByIds(user: User, ids: string[]): Promise<SoundItem[]> {
+  if (!ids.length) return [];
+  const rows = await db()
+    .select({ a: assets, inputs: generations.inputs })
+    .from(assets)
+    .leftJoin(generations, eq(generations.id, assets.generationId))
+    .where(
+      and(
+        inArray(assets.id, ids),
+        eq(assets.type, "audio"),
+        or(isNull(assets.generationId), eq(generations.status, "succeeded")),
+        or(isNull(generations.privateTo), eq(generations.privateTo, user.id)),
+      ),
+    );
+  return rows.map(soundItem);
 }
 
 /** Checks every clip, image and sound is still in the library and is the right kind. */
