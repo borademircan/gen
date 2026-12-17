@@ -101,7 +101,9 @@ async function ownEpisode(user: User, id: unknown) {
 function check<T>(shape: z.ZodType<T>, body: unknown): T {
   const r = shape.safeParse(body);
   if (r.success) return r.data;
-  throw new InputError(r.error.issues[0]?.message ?? "Check the fields and try again");
+  // Up to three problems at once, so a fix can cover them all.
+  const messages = [...new Set(r.error.issues.map((i) => i.message))].slice(0, 3);
+  throw new InputError(messages.join("; ") || "Check the fields and try again");
 }
 
 const seriesFields = z.object({
@@ -148,16 +150,24 @@ const episodeFields = z.object({
   publishedUrl: z.union([z.literal(""), z.string().url("Enter the full link, starting with https://").max(2000)]),
   platforms: z.array(z.enum(PLATFORM_KEYS as [string, ...string[]], { message: "Unknown platform" })).max(PLATFORM_KEYS.length),
   // Each platform's fields, checked against that platform's limits (calendar-shared.ts fieldProblem).
-  captions: z
-    .object(Object.fromEntries(CAPTION_PLATFORMS.map((p) => [p.key, z.object(Object.fromEntries(p.fields.map((f) => [f.key, z.string().optional()]))).strict().optional()])))
-    .strict()
-    .superRefine((c, ctx) => {
-      for (const p of CAPTION_PLATFORMS)
-        for (const f of p.fields) {
-          const problem = fieldProblem(p, f, (c as Captions)[p.key]?.[f.key] ?? "");
+  // Unknown platforms or fields name the right ones, so the assistant can fix its call.
+  captions: z.record(z.string(), z.record(z.string(), z.string())).superRefine((c, ctx) => {
+    for (const [key, fields] of Object.entries(c)) {
+      const p = platformOf(key);
+      if (!p) {
+        ctx.addIssue({ code: "custom", message: `Unknown platform "${key}". Platforms: ${PLATFORM_KEYS.join(", ")}` });
+        continue;
+      }
+      for (const [k, v] of Object.entries(fields)) {
+        const f = p.fields.find((x) => x.key === k);
+        if (!f) ctx.addIssue({ code: "custom", message: `${p.label} has no "${k}" field. Its fields: ${p.fields.map((x) => x.key).join(", ")}` });
+        else {
+          const problem = fieldProblem(p, f, v);
           if (problem) ctx.addIssue({ code: "custom", message: problem });
         }
-    }),
+      }
+    }
+  }),
 });
 
 /** The captions to store: only the episode's platforms, only fields with text, tags tidied. */

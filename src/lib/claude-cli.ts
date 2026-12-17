@@ -121,6 +121,8 @@ export async function runClaude(
   } catch (e) {
     // Stopped on purpose: the session can still be resumed (Claude Code keeps it).
     if (abortController.signal.aborted) return { text: text.trim(), sessionId, stoppedEarly, stopped: true };
+    // Reaching maxTurns ends the run with an error after its result; the caller handles it as stoppedEarly.
+    if (stoppedEarly && !failure) return { text: text.trim(), sessionId, stoppedEarly, stopped: false };
     if (failure) throw new InputError(failure);
     const msg = e instanceof Error ? e.message : String(e);
     if (/ENOENT|spawn/i.test(msg)) throw new InputError("Claude Code couldn't be started on this machine.");

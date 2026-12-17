@@ -618,7 +618,7 @@ const TOOLS = {
       seriesId: id.optional().describe("Move it to another series"),
       publishedUrl: z.string().optional().describe("The link once it's out, or empty"),
       platforms: z.array(z.enum(PLATFORM_KEYS as [string, ...string[]])).optional().describe("Where it's posted: the whole list, in order"),
-      captions: z.record(z.string(), z.record(z.string(), z.string())).optional().describe("Per platform key, its fields, e.g. { instagram: { caption, hashtags }, youtube: { title, description, tags } }"),
+      captions: z.record(z.string(), z.record(z.string(), z.string())).optional().describe(`Per platform key, its fields (only these keys): ${CAPTION_PLATFORMS.map((p) => `${p.key}: { ${p.fields.map((f) => f.key).join(", ")} }`).join("; ")}`),
     },
   },
   link_to_episode: {

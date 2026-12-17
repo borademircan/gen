@@ -155,6 +155,17 @@ export const CAPTION_PLATFORMS: CaptionPlatformSpec[] = [
     guide: "Title: specific and curiosity-led, no clickbait, no emojis. Description: two or three short paragraphs on what the viewer learns, then a one-line call to follow the series. Tags: 8 to 15 search phrases.",
   },
   {
+    key: "youtube_shorts",
+    label: "YouTube Shorts",
+    fields: [
+      { key: "title", label: "Title", max: 100, long: false, hint: "Up to 100 characters; shorter reads better on the Shorts feed" },
+      { key: "description", label: "Description", max: 5000, long: true, hint: "Up to 5,000 characters; few people open it on a Short" },
+      { key: "tags", label: "Tags", max: 500, long: false, kind: "tags", hint: "Comma-separated, up to 500 characters in all" },
+      { key: "relatedVideo", label: "Related video", max: 2000, long: false, kind: "url", hint: "Your long video this Short points viewers to (a Shorts-only link)" },
+    ],
+    guide: "Title: under 60 characters, a hook or question that makes people stop scrolling, no clickbait. Description: one or two lines, then 2–3 hashtags including #Shorts. Tags: 5 to 10 search phrases. Related video: the episode's published long video if there is one, else empty.",
+  },
+  {
     key: "snapchat",
     label: "Snapchat",
     fields: [{ key: "caption", label: "Spotlight caption", max: 160, long: false, hint: "Up to 160 characters, hashtags included" }],

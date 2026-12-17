@@ -73,6 +73,10 @@ describe("platform checks", () => {
     const link = pin.fields.find((f) => f.key === "link")!;
     expect(fieldProblem(pin, link, "example.com")).toMatch(/full link/);
     expect(fieldProblem(pin, link, "https://example.com/v")).toBeNull();
+    const shorts = platformOf("youtube_shorts")!;
+    const related = shorts.fields.find((f) => f.key === "relatedVideo")!;
+    expect(fieldProblem(shorts, related, "youtube.com/watch?v=x")).toMatch(/full link/);
+    expect(fieldProblem(shorts, related, "https://youtube.com/watch?v=x")).toBeNull();
     const snap = platformOf("snapchat")!;
     expect(fieldProblem(snap, snap.fields[0], "x".repeat(161))).toMatch(/160/);
   });
