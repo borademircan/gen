@@ -6,12 +6,14 @@ import type { User } from "@/db/schema";
 import { listApps } from "@/lib/apps";
 import { listAvatars } from "@/lib/avatars";
 import { listCharacters } from "@/lib/characters";
-import { listProjects } from "@/lib/folders";
+import { designImageUrls } from "@/lib/design";
+import { filedIn, folderAndChildren, listProjects } from "@/lib/folders";
 import { keyframeModel, listGenerations, listModels, type GenerationView, type LibraryFilters } from "@/lib/generations";
 import { SUNO_MODEL_ID } from "@/lib/music";
 import { secret } from "@/lib/secrets";
+import { timecode, totalLength } from "@/lib/studio-timeline";
 import { listRecentImages, listUploadedImages } from "@/lib/uploads";
-import type { ChatData, DeckData, DeckFilters, DeckModel, DeckView } from "./types";
+import type { ChatData, DeckData, DeckFilled, DeckFilters, DeckModel, DeckView } from "./types";
 
 const PAGE = 90;
 const RANGE_DAYS: Record<string, number> = { today: 0, "7d": 7, "30d": 30 };
@@ -72,15 +74,29 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
   if (view.kind === "private") f.privateTo = user.id;
   if (view.kind === "project") f.folderId = view.folderId ?? view.projectId;
 
-  const [page, uploads, projects, names, chat] = await Promise.all([
+  const filtered = Boolean(filters.type || filters.model || filters.status || filters.range || filters.q);
+  const [page, uploads, projects, names, chat, filed] = await Promise.all([
     view.kind === "uploads" ? Promise.resolve({ items: [], more: false }) : loadPages(f, pages),
     view.kind === "uploads" ? listUploadedImages(120) : Promise.resolve([]),
-    listProjects(),
+    listProjects(user),
     db().select({ id: schema.models.id, name: schema.models.name, kind: schema.models.kind }).from(schema.models).orderBy(asc(schema.models.sortOrder)),
     loadChatData(),
+    // Filters pick library items, so filed designs and Studio videos show only when none is on.
+    view.kind === "project" && !filtered ? loadFiled(user, view.folderId ?? view.projectId) : Promise.resolve(null),
   ]);
 
-  return { ...chat, view, filters, items: page.items, more: page.more, uploads, projects, modelNames: names };
+  return { ...chat, view, filters, items: page.items, more: page.more, uploads, projects, modelNames: names, filed };
+}
+
+/** The user's designs and Studio videos in a project (with its folders) or in one folder. */
+async function loadFiled(user: User, folderId: string): Promise<DeckFilled | null> {
+  const { designs, studio } = await filedIn(user, await folderAndChildren(folderId));
+  if (!designs.length && !studio.length) return null;
+  return {
+    designs: designs.map((d) => ({ id: d.id, name: d.name, doc: d.doc })),
+    designImages: await designImageUrls(designs.map((d) => d.doc)),
+    studio: studio.map((p) => ({ id: p.id, name: p.name, scenes: p.timeline.scenes.length, length: timecode(totalLength(p.timeline)), ratio: p.timeline.ratio })),
+  };
 }
 
 /** Everything the chat box needs: models, characters, avatars, apps and recent pictures. Cached per request, so the layout and the home page share one load. */

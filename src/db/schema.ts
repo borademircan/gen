@@ -444,6 +444,42 @@ export const folderGenerations = pgTable(
   (t) => [primaryKey({ columns: [t.folderId, t.generationId] })],
 );
 
+// Designs and Studio videos filed in a project or folder. Both are private to their owner, so a
+// folder shows each person only their own.
+export const folderDesigns = pgTable(
+  "folder_designs",
+  {
+    folderId: uuid("folder_id")
+      .notNull()
+      .references(() => folders.id, { onDelete: "cascade" }),
+    designId: uuid("design_id")
+      .notNull()
+      .references(() => designs.id, { onDelete: "cascade" }),
+    addedBy: uuid("added_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.folderId, t.designId] })],
+);
+
+export const folderStudioProjects = pgTable(
+  "folder_studio_projects",
+  {
+    folderId: uuid("folder_id")
+      .notNull()
+      .references(() => folders.id, { onDelete: "cascade" }),
+    studioProjectId: uuid("studio_project_id")
+      .notNull()
+      .references(() => studioProjects.id, { onDelete: "cascade" }),
+    addedBy: uuid("added_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.folderId, t.studioProjectId] })],
+);
+
 // The source of truth for spend tracking. One row per finished paid call.
 export const spendLedger = pgTable(
   "spend_ledger",

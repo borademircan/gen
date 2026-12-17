@@ -1,10 +1,12 @@
-import { and, asc, count, eq, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
+import { designsByIds, type Design } from "@/lib/design";
 import { InputError } from "@/lib/generations";
+import { studioProjectsByIds, type StudioProject } from "@/lib/studio";
 
-const { folders, folderGenerations } = schema;
+const { folders, folderGenerations, folderDesigns, folderStudioProjects, designs, studioProjects } = schema;
 
 
 export async function listFolders() {
@@ -35,14 +37,18 @@ export function folderHref(f: { id: string; parentId: string | null }) {
 /** A project (a top-level folder) with its folders. `items` counts the project's own items and its folders'. */
 export type ProjectNode = { id: string; name: string; items: number; folders: { id: string; name: string; items: number }[] };
 
-/** Every project with its folders, by name. */
-export async function listProjects(): Promise<ProjectNode[]> {
-  const rows = await db()
-    .select({ id: folders.id, name: folders.name, parentId: folders.parentId, items: count(folderGenerations.generationId) })
-    .from(folders)
-    .leftJoin(folderGenerations, eq(folderGenerations.folderId, folders.id))
-    .groupBy(folders.id)
-    .orderBy(asc(folders.name));
+/** Every project with its folders, by name. With `user`, counts also include that user's filed designs and Studio videos. */
+export async function listProjects(user?: User): Promise<ProjectNode[]> {
+  const [rows, own] = await Promise.all([
+    db()
+      .select({ id: folders.id, name: folders.name, parentId: folders.parentId, items: count(folderGenerations.generationId) })
+      .from(folders)
+      .leftJoin(folderGenerations, eq(folderGenerations.folderId, folders.id))
+      .groupBy(folders.id)
+      .orderBy(asc(folders.name)),
+    user ? ownFiledCounts(user) : Promise.resolve(new Map<string, number>()),
+  ]);
+  for (const r of rows) r.items += own.get(r.id) ?? 0;
   const projects = rows
     .filter((r) => !r.parentId)
     .map((r) => ({ id: r.id, name: r.name, items: r.items, folders: [] as ProjectNode["folders"] }));
@@ -101,4 +107,72 @@ export async function deleteFolder(folderId: string) {
   if (!uuid.safeParse(folderId).success) throw new InputError("Folder not found");
   const gone = await db().delete(folders).where(eq(folders.id, folderId)).returning({ id: folders.id });
   if (!gone.length) throw new InputError("Folder not found");
+}
+
+// ---------- Designs and Studio videos in folders ----------
+
+/** What else can be filed: a design or a Studio video. Both are private, so only their owner files or sees them. */
+export type FiledKind = "design" | "studio";
+
+const LINKS = {
+  design: { table: folderDesigns, item: folderDesigns.designId, owner: designs, ownerId: designs.id, ownerUser: designs.userId, notFound: "Design not found" },
+  studio: { table: folderStudioProjects, item: folderStudioProjects.studioProjectId, owner: studioProjects, ownerId: studioProjects.id, ownerUser: studioProjects.userId, notFound: "Studio video not found" },
+} as const;
+
+/** How many of the user's own designs and Studio videos each folder holds. */
+async function ownFiledCounts(user: User): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  for (const kind of ["design", "studio"] as const) {
+    const l = LINKS[kind];
+    const rows = await db()
+      .select({ folderId: l.table.folderId, n: count() })
+      .from(l.table)
+      .innerJoin(l.owner, eq(l.ownerId, l.item))
+      .where(eq(l.ownerUser, user.id))
+      .groupBy(l.table.folderId);
+    for (const r of rows) counts.set(r.folderId, (counts.get(r.folderId) ?? 0) + r.n);
+  }
+  return counts;
+}
+
+/** Puts one of the user's designs or Studio videos in a project or folder (`on`), or takes it out. */
+export async function setFiled(user: User, folderId: string, kind: FiledKind, itemId: string, on: boolean) {
+  const l = LINKS[kind];
+  if (!l) throw new InputError("Unknown item");
+  if (!uuid.safeParse(folderId).success) throw new InputError("Folder not found");
+  if (!uuid.safeParse(itemId).success) throw new InputError(l.notFound);
+  const [own] = await db().select({ id: l.ownerId }).from(l.owner).where(and(eq(l.ownerId, itemId), eq(l.ownerUser, user.id)));
+  if (!own) throw new InputError(l.notFound);
+  if (on) {
+    const [f] = await db().select({ id: folders.id }).from(folders).where(eq(folders.id, folderId));
+    if (!f) throw new InputError("Folder not found");
+    const values = kind === "design" ? { folderId, designId: itemId, addedBy: user.id } : { folderId, studioProjectId: itemId, addedBy: user.id };
+    await db().insert(l.table).values(values as never).onConflictDoNothing();
+  } else {
+    await db().delete(l.table).where(and(eq(l.table.folderId, folderId), eq(l.item, itemId)));
+  }
+}
+
+/** For each of these items, the ids of the projects and folders it is in. */
+export async function filedFolders(kind: FiledKind, itemIds: string[]): Promise<Record<string, string[]>> {
+  const out: Record<string, string[]> = {};
+  if (!itemIds.length) return out;
+  const l = LINKS[kind];
+  const rows = await db().select({ folderId: l.table.folderId, itemId: l.item }).from(l.table).where(inArray(l.item, itemIds));
+  for (const r of rows) (out[r.itemId] ??= []).push(r.folderId);
+  return out;
+}
+
+/** The user's designs and Studio videos in these folders (a project's view passes the project and its folders). */
+export async function filedIn(user: User, folderIds: string[]): Promise<{ designs: Design[]; studio: StudioProject[] }> {
+  if (!folderIds.length) return { designs: [], studio: [] };
+  const [d, st] = await Promise.all([
+    db().selectDistinct({ id: folderDesigns.designId }).from(folderDesigns).where(inArray(folderDesigns.folderId, folderIds)),
+    db().selectDistinct({ id: folderStudioProjects.studioProjectId }).from(folderStudioProjects).where(inArray(folderStudioProjects.folderId, folderIds)),
+  ]);
+  const [ds, ss] = await Promise.all([
+    designsByIds(user, d.map((r) => r.id)),
+    studioProjectsByIds(user, st.map((r) => r.id)),
+  ]);
+  return { designs: ds, studio: ss };
 }

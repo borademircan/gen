@@ -7,13 +7,14 @@ import { ChatPanelContext, ChatToggle } from "@/components/chat-toggle";
 import { Icon, cn, type IconName } from "@/components/ui";
 import type { GenerationView } from "@/lib/generations";
 import { useAssistant } from "../assistant";
+import { DesignThumb } from "../designs/design-thumb";
 import { AssetPreview, PendingState } from "../generation-card";
 import { useGenerationStreams } from "../use-generation-streams";
 import { ChatBox } from "./chat-box";
 import { PLACES } from "./deck-sidebar";
 import { Menu, useMenu, type MenuItem } from "./menu";
 import { SideColumn, SideResizer, useSideWidth, useWide, type Note } from "./side-column";
-import type { DeckData } from "./types";
+import type { DeckData, DeckFilled } from "./types";
 
 const TYPES: { value: string | null; label: string; icon: IconName; kind: string | null }[] = [
   { value: null, label: "Everything", icon: "grid", kind: null },
@@ -124,7 +125,7 @@ export function Deck({ data }: { data: DeckData }) {
   ];
 
   const barBtn = "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control px-2 text-caption text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink";
-  const empty = view.kind === "uploads" ? data.uploads.length === 0 : streams.items.length === 0;
+  const empty = view.kind === "uploads" ? data.uploads.length === 0 : streams.items.length === 0 && !data.filed;
   const morePages = new URLSearchParams(sp.toString());
   morePages.set("pages", String((Number(sp.get("pages")) || 1) + 1));
 
@@ -223,6 +224,7 @@ export function Deck({ data }: { data: DeckData }) {
             </Masonry>
           ) : (
             <>
+              {data.filed && <FiledRow filed={data.filed} />}
               <Masonry>
                 {streams.items.map((g) => (
                   <Tile key={g.id} g={g} />
@@ -325,5 +327,46 @@ function Tile({ g }: { g: GenerationView }) {
         </p>
       )}
     </div>
+  );
+}
+
+/** A project's (or folder's) designs and Studio videos, above its library items. */
+function FiledRow({ filed }: { filed: DeckFilled }) {
+  const card = "group block min-w-0 overflow-hidden rounded-card border border-line bg-surface-2 transition-colors hover:border-line-strong";
+  return (
+    <section aria-label="Designs and Studio videos" className="mb-3 px-1">
+      <p className="px-1 pb-2 text-micro text-ink-faint">Designs and Studio videos</p>
+      <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+        {filed.designs.map((d) => (
+          <li key={d.id} className="min-w-0">
+            <Link href={`/designs/${d.id}`} className={card}>
+              <div className="aspect-square bg-dots p-2">
+                <DesignThumb doc={d.doc} images={filed.designImages} className="rounded-control" />
+              </div>
+              <p className="flex items-center gap-1.5 truncate px-2 py-1.5 text-caption text-ink" title={d.name}>
+                <Icon name="palette" className="size-3.5 shrink-0 text-ink-faint" />
+                <span className="truncate">{d.name}</span>
+              </p>
+            </Link>
+          </li>
+        ))}
+        {filed.studio.map((p) => (
+          <li key={p.id} className="min-w-0">
+            <Link href={`/studio/${p.id}`} className={card}>
+              <div className="flex aspect-square flex-col items-center justify-center gap-1 bg-dots text-ink-muted">
+                <Icon name="studio" className="size-6" />
+                <span className="text-micro">
+                  {p.scenes} scene{p.scenes === 1 ? "" : "s"} · <span className="font-mono tabular-nums">{p.length}</span> · {p.ratio}
+                </span>
+              </div>
+              <p className="flex items-center gap-1.5 truncate px-2 py-1.5 text-caption text-ink" title={p.name}>
+                <Icon name="video" className="size-3.5 shrink-0 text-ink-faint" />
+                <span className="truncate">{p.name}</span>
+              </p>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

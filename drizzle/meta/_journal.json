@@ -162,6 +162,13 @@
       "when": 1797417646635,
       "tag": "0022_designs",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797522153686,
+      "tag": "0023_folder_designs_studio",
+      "breakpoints": true
     }
   ]
 }

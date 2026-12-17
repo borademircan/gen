@@ -2,6 +2,9 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { designImageUrls, listDesigns } from "@/lib/design";
+import { filedFolders, listProjects } from "@/lib/folders";
+import { FileButtons } from "../file-buttons";
+import { DeleteDesignButton } from "./delete-design-button";
 import { DesignThumb } from "./design-thumb";
 import { NewDesignButton } from "./new-design-button";
 
@@ -9,7 +12,7 @@ import { NewDesignButton } from "./new-design-button";
 export default async function DesignsPage() {
   const user = await requireUser();
   const designs = await listDesigns(user);
-  const images = await designImageUrls(designs.map((d) => d.doc));
+  const [images, projects, filed] = await Promise.all([designImageUrls(designs.map((d) => d.doc)), listProjects(user), filedFolders("design", designs.map((d) => d.id))]);
   return (
     <div>
       <PageHeader
@@ -26,8 +29,8 @@ export default async function DesignsPage() {
           {designs.map((d) => {
             const meta = `${d.doc.width}×${d.doc.height} · ${d.doc.layers.length} layer${d.doc.layers.length === 1 ? "" : "s"} · edited ${new Date(d.updatedAt).toLocaleDateString()}`;
             return (
-              <li key={d.id} className="min-w-0">
-                <Link href={`/designs/${d.id}`} className="group block space-y-2">
+              <li key={d.id} className="group relative min-w-0">
+                <Link href={`/designs/${d.id}`} className="block space-y-2">
                   <div className="aspect-square rounded-card bg-dots p-3 shadow-card transition-transform duration-(--dur-fast) group-hover:-translate-y-0.5">
                     <DesignThumb doc={d.doc} images={images} className="rounded-control shadow-card" />
                   </div>
@@ -40,6 +43,10 @@ export default async function DesignsPage() {
                     </p>
                   </div>
                 </Link>
+                <div className="absolute top-2 right-2 flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <FileButtons kind="design" id={d.id} projects={projects} filed={filed[d.id] ?? []} />
+                  <DeleteDesignButton id={d.id} name={d.name} />
+                </div>
               </li>
             );
           })}

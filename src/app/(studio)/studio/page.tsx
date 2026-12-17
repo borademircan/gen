@@ -1,7 +1,9 @@
 import { requireUser } from "@/lib/auth";
 import { EmptyState, MediaCard, PageHeader } from "@/components/ui";
+import { filedFolders, listProjects } from "@/lib/folders";
 import { listStudioProjects } from "@/lib/studio";
 import { timecode, totalLength } from "@/lib/studio-timeline";
+import { FileButtons } from "../file-buttons";
 import { NewProjectButton } from "./new-project-button";
 
 // Clip colours on a project tile's strip, by kind (colour screens and title cards use their own colour).
@@ -11,6 +13,7 @@ const KIND_COLOR = { video: "var(--color-port-video)", gen: "var(--color-accent)
 export default async function StudioListPage() {
   const user = await requireUser();
   const projects = await listStudioProjects(user);
+  const [folderTree, filed] = await Promise.all([listProjects(user), filedFolders("studio", projects.map((p) => p.id))]);
   return (
     <div>
       <PageHeader icon="studio"
@@ -24,7 +27,7 @@ export default async function StudioListPage() {
       ) : (
         <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {projects.map((p) => (
-            <li key={p.id}>
+            <li key={p.id} className="group relative">
               <MediaCard
                 href={`/studio/${p.id}`}
                 aspect="video"
@@ -51,6 +54,13 @@ export default async function StudioListPage() {
                   </div>
                 )}
               </MediaCard>
+              <FileButtons
+                kind="studio"
+                id={p.id}
+                projects={folderTree}
+                filed={filed[p.id] ?? []}
+                className="absolute top-2 right-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
+              />
             </li>
           ))}
         </ul>

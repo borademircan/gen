@@ -52,6 +52,17 @@ export async function listDesigns(user: User): Promise<Design[]> {
   return rows.map(view);
 }
 
+/** The user's designs among `ids`, newest edit first (for a project or folder view). */
+export async function designsByIds(user: User, ids: string[]): Promise<Design[]> {
+  if (!ids.length) return [];
+  const rows = await db()
+    .select()
+    .from(designs)
+    .where(and(eq(designs.userId, user.id), inArray(designs.id, ids)))
+    .orderBy(desc(designs.updatedAt));
+  return rows.map(view);
+}
+
 export async function getDesign(user: User, id: string): Promise<Design | null> {
   try {
     return view(await ownDesign(user, id));

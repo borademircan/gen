@@ -77,6 +77,17 @@ export async function listStudioProjects(user: User): Promise<StudioProject[]> {
   return rows.map(view);
 }
 
+/** The user's Studio videos among `ids`, newest edit first (for a project or folder view). */
+export async function studioProjectsByIds(user: User, ids: string[]): Promise<StudioProject[]> {
+  if (!ids.length) return [];
+  const rows = await db()
+    .select()
+    .from(studioProjects)
+    .where(and(eq(studioProjects.userId, user.id), inArray(studioProjects.id, ids)))
+    .orderBy(desc(studioProjects.updatedAt));
+  return rows.map(view);
+}
+
 export async function getStudioProject(user: User, id: string): Promise<StudioProject | null> {
   let p: typeof studioProjects.$inferSelect;
   try {

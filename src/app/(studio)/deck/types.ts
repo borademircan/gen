@@ -1,5 +1,6 @@
 import type { ModelCapabilities, ModelPricing } from "@/db/schema";
 import type { AssetView, GenerationView } from "@/lib/generations";
+import type { DesignDoc } from "@/lib/design-doc";
 import type { ProjectNode } from "@/lib/folders";
 
 /** A model as the chat box needs it. */
@@ -26,7 +27,16 @@ export type DeckFilters = { type: string | null; model: string | null; status: s
 /** What the chat box needs, on every page. */
 export type ChatData = Pick<DeckData, "recentImages" | "models" | "characters" | "avatars" | "apps" | "keyframe" | "sunoReady">;
 
+/** Designs and Studio videos filed in the open project or folder (the viewer's own). */
+export type DeckFilled = {
+  designs: { id: string; name: string; doc: DesignDoc }[];
+  designImages: Record<string, string>;
+  studio: { id: string; name: string; scenes: number; length: string; ratio: string }[];
+};
+
 export type DeckData = {
+  /** In a project view with no filters on: its designs and Studio videos, if any. */
+  filed: DeckFilled | null;
   view: DeckView;
   filters: DeckFilters;
   items: GenerationView[];
