@@ -5,9 +5,12 @@ import type { StudioCover as Cover } from "@/lib/studio";
  * starts (the browser loads just enough of the file to draw it), or the colour or title card.
  */
 export function StudioCover({ cover, className = "" }: { cover: Cover; className?: string }) {
-  if (cover.type === "image") {
+  const stored = (cover.type === "image" || cover.type === "video") && cover.url.startsWith("/media/");
+  // A stored picture, or a clip used from its start: the server's small copy (a clip's is its first
+  // frame), instead of the full file or a video the browser must open to draw one frame.
+  if (cover.type === "image" || (stored && cover.type === "video" && cover.at < 0.05)) {
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={cover.url} alt="" loading="lazy" className={`absolute inset-0 size-full object-cover ${className}`} />;
+    return <img src={stored ? `${cover.url}?w=800` : cover.url} alt="" loading="lazy" className={`absolute inset-0 size-full object-cover ${className}`} />;
   }
   if (cover.type === "video") {
     return <video src={`${cover.url}#t=${cover.at.toFixed(2)}`} preload="metadata" muted playsInline className={`absolute inset-0 size-full object-cover ${className}`} />;

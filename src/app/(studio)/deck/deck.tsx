@@ -126,7 +126,7 @@ export function Deck({ data }: { data: DeckData }) {
       ? [
           { heading: "Model" },
           { key: "m:any", label: "Any model", active: !filters.model, onSelect: () => go({ model: null }) },
-          ...models.shown.map((m) => ({ key: `m:${m.id}`, label: m.name, active: filters.model === m.id, onSelect: () => go({ model: m.id }) })),
+          ...models.shown.map((m) => ({ key: `m:${m.id}`, label: m.name, note: String(m.items), active: filters.model === m.id, onSelect: () => go({ model: m.id }) })),
           ...(models.long ? [moreItem("m", models.more, setAllModels)] : []),
         ]
       : []),

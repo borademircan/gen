@@ -50,7 +50,8 @@ export type DeckData = {
   projects: ProjectNode[];
   models: { image: DeckModel[]; video: DeckModel[]; talk: DeckModel[]; tts: DeckModel[] };
   /** Every model's id and name, for the Model filter. */
-  modelNames: { id: string; name: string; kind: string }[];
+  /** Models with library items this person can see, most used first. */
+  modelNames: { id: string; name: string; kind: string; items: number }[];
   characters: DeckCharacter[];
   avatars: DeckAvatar[];
   apps: DeckApp[];

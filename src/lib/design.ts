@@ -161,12 +161,20 @@ export async function designImages(): Promise<DesignImage[]> {
   return (await studioMedia()).filter((m) => m.type === "image").map((m) => ({ id: m.id, url: m.url, label: m.label, width: m.width, height: m.height }));
 }
 
-/** Where each image the designs use can be loaded from (asset id → URL). */
-export async function designImageUrls(docs: DesignDoc[]): Promise<Record<string, string>> {
+/**
+ * Where each image the designs use can be loaded from (asset id → URL). `preview` asks for the
+ * 800-pixel copy instead of the original: list tiles are small, and originals are often 2 MB each.
+ */
+export async function designImageUrls(docs: DesignDoc[], preview = false): Promise<Record<string, string>> {
   const ids = [...new Set(docs.flatMap(designAssetIds))];
   if (!ids.length) return {};
   const rows = await db().select({ id: assets.id, key: assets.storageKey }).from(assets).where(inArray(assets.id, ids));
-  return Object.fromEntries(rows.map((r) => [r.id, publicUrl(r.key)]));
+  return Object.fromEntries(
+    rows.map((r) => {
+      const url = publicUrl(r.key);
+      return [r.id, preview && url.startsWith("/media/") ? `${url}?w=800` : url];
+    }),
+  );
 }
 
 /**

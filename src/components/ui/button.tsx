@@ -90,18 +90,19 @@ export function IconLink({
   className,
   ...rest
 }: Omit<IconOnly, "busy"> & { href: string } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href">) {
-  return (
-    <Link
-      href={href}
-      aria-label={label}
-      data-tip={label}
-      data-tip-pos={tip === "top" ? undefined : tip}
-      className={cn(iconButtonClass({ variant, size, shape }), className)}
-      {...rest}
-    >
-      <Icon name={icon} className={GLYPH[size]} />
-    </Link>
-  );
+  const props = {
+    href,
+    "aria-label": label,
+    "data-tip": label,
+    "data-tip-pos": tip === "top" ? undefined : tip,
+    className: cn(iconButtonClass({ variant, size, shape }), className),
+    ...rest,
+  };
+  const glyph = <Icon name={icon} className={GLYPH[size]} />;
+  // A file (a download, an API route or stored media) is a plain link: Next's <Link> would fetch it
+  // ahead of a click as if it were a page, downloading every file a gallery shows.
+  if (rest.download !== undefined || /^\/(api|media)\//.test(href)) return <a {...props}>{glyph}</a>;
+  return <Link {...props}>{glyph}</Link>;
 }
 
 /**

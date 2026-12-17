@@ -1,5 +1,5 @@
 import "server-only";
-import { asc } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { cache } from "react";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
@@ -80,7 +80,7 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
     view.kind === "uploads" || worksOnly ? Promise.resolve({ items: [], more: false }) : loadPages(f, pages),
     view.kind === "uploads" ? listUploadedImages(120) : Promise.resolve([]),
     listProjects(user),
-    db().select({ id: schema.models.id, name: schema.models.name, kind: schema.models.kind }).from(schema.models).orderBy(asc(schema.models.sortOrder)),
+    usedModels(user),
     loadChatData(),
     loadWorks(user, view, filters),
   ]);
@@ -131,7 +131,7 @@ async function loadWorks(user: User, view: DeckView, filters: DeckFilters): Prom
       cover: covers[p.id] ?? null,
     })),
   ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  return { works, designImages: await designImageUrls(designs.map((d) => d.doc)) };
+  return { works, designImages: await designImageUrls(designs.map((d) => d.doc), true) };
 }
 
 /** Everything the chat box needs: models, characters, avatars, apps and recent pictures. Cached per request, so the layout and the home page share one load. */
@@ -164,6 +164,23 @@ export const loadChatData = cache(async (): Promise<ChatData> => {
     sunoReady: Boolean(secret("SUNO_API_KEY")),
   };
 });
+
+/**
+ * The models the Filters menu offers: only those with library items this person can see, most used
+ * first, each with its count (a model with nothing made would only ever show an empty page).
+ */
+async function usedModels(user: User): Promise<DeckData["modelNames"]> {
+  const { generations: g, models: m } = schema;
+  const items = count(g.id);
+  const rows = await db()
+    .select({ id: m.id, name: m.name, kind: m.kind, items })
+    .from(g)
+    .innerJoin(m, eq(m.id, g.modelId))
+    .where(and(inArray(g.kind, ["image", "video", "lipsync", "tts"]), or(isNull(g.privateTo), eq(g.privateTo, user.id))))
+    .groupBy(m.id)
+    .orderBy(desc(items), m.name);
+  return rows;
+}
 
 /** The first `pages` pages of matches, and whether there are more after them. */
 async function loadPages(filters: LibraryFilters, pages: number): Promise<{ items: GenerationView[]; more: boolean }> {

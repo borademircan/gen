@@ -12,7 +12,7 @@ import { NewDesignButton } from "./new-design-button";
 export default async function DesignsPage() {
   const user = await requireUser();
   const designs = await listDesigns(user);
-  const [images, projects, filed] = await Promise.all([designImageUrls(designs.map((d) => d.doc)), listProjects(user), filedFolders("design", designs.map((d) => d.id))]);
+  const [images, projects, filed] = await Promise.all([designImageUrls(designs.map((d) => d.doc), true), listProjects(user), filedFolders("design", designs.map((d) => d.id))]);
   return (
     <div>
       <PageHeader
