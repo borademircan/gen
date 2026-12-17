@@ -6,7 +6,7 @@ import { useState, useSyncExternalStore, type DragEvent } from "react";
 import { Badge, Button, Field, Icon, IconButton, Input, Textarea, cn } from "@/components/ui";
 import { Modal } from "@/components/ui/overlay";
 import type { EpisodeThumb, EpisodeView, SeriesView } from "@/lib/calendar";
-import { SERIES_COLORS, captionsDone, dayLabel, missingParts, monthGrid, statusOf, today } from "@/lib/calendar-shared";
+import { CAPTION_PLATFORMS, SERIES_COLORS, captionsDone, dayLabel, missingParts, monthGrid, statusOf, today } from "@/lib/calendar-shared";
 import { DesignThumb } from "../designs/design-thumb";
 import { Menu, useMenu } from "../deck/menu";
 
@@ -38,6 +38,53 @@ function useAddEpisode() {
 const epLabel = (e: EpisodeView) => `Ep ${e.number}${e.title ? ` · ${e.title}` : ""}`;
 
 type Thumbs = { thumbs: Record<string, EpisodeThumb>; designImages: Record<string, string> };
+
+const SHORT: Record<string, string> = { instagram: "IG", facebook: "FB", threads: "TH", pinterest: "PI", tiktok: "TT", linkedin: "IN", youtube: "YT", youtube_shorts: "YS", snapchat: "SC" };
+
+/** One pill per platform; a click turns it on or off for the episode and saves at once. */
+function PlatformToggles({ e }: { e: EpisodeView }) {
+  const router = useRouter();
+  const [platforms, setPlatforms] = useState(e.platforms);
+  const [busy, setBusy] = useState(false);
+  async function toggle(key: string, label: string) {
+    const on = platforms.includes(key);
+    if (on && Object.values(e.captions[key] ?? {}).some((v) => v.trim()) && !confirm(`Take ${label} off Ep ${e.number}? Its text is deleted.`)) return;
+    const next = on ? platforms.filter((k) => k !== key) : [...platforms, key];
+    const before = platforms;
+    setPlatforms(next);
+    setBusy(true);
+    const { ok, data } = await send(`/api/episodes/${e.id}`, "PATCH", { platforms: next });
+    setBusy(false);
+    if (!ok) {
+      setPlatforms(before);
+      return alert((data.error as string) ?? "Couldn't change the platforms. Try again.");
+    }
+    router.refresh();
+  }
+  return (
+    <span className="flex flex-wrap justify-end gap-1" aria-label="Posts to">
+      {CAPTION_PLATFORMS.map((p) => {
+        const on = platforms.includes(p.key);
+        return (
+          <button
+            key={p.key}
+            type="button"
+            disabled={busy}
+            aria-pressed={on}
+            title={`${p.label}: ${on ? "on, click to turn off" : "off, click to turn on"}`}
+            onClick={() => void toggle(p.key, p.label)}
+            className={cn(
+              "w-7 rounded-full border py-0.5 text-center font-mono text-micro disabled:opacity-60",
+              on ? "border-accent/50 bg-accent-soft text-ink" : "border-dashed border-line text-ink-faint/60 hover:text-ink",
+            )}
+          >
+            {SHORT[p.key] ?? p.key.slice(0, 2).toUpperCase()}
+          </button>
+        );
+      })}
+    </span>
+  );
+}
 
 /** An episode's thumbnail at 16:9, or nothing if it has none. */
 function Thumb({ thumb, designImages, className }: { thumb?: EpisodeThumb; designImages: Record<string, string>; className?: string }) {
@@ -249,8 +296,8 @@ export function SeriesBoard({ series, thumbs, designImages, missingOnly }: { ser
               {s.episodes.map((e) => {
                 const status = statusOf(e.status);
                 return (
-                  <li key={e.id} className="border-b border-line last:border-b-0">
-                    <Link href={`/calendar/episodes/${e.id}`} className="grid grid-cols-[3.5rem_5.5rem_1fr_auto_auto_7rem] items-center gap-3 px-4 py-2.5 hover:bg-white/[0.04]">
+                  <li key={e.id} className="flex items-center border-b border-line last:border-b-0 hover:bg-white/[0.04]">
+                    <Link href={`/calendar/episodes/${e.id}`} className="grid min-w-0 flex-1 grid-cols-[3.5rem_5.5rem_1fr_auto_auto_7rem] items-center gap-3 py-2.5 pl-4">
                       <span className="flex items-center gap-1.5 font-mono text-caption text-ink-faint tabular-nums">
                         Ep {e.number}
                         <MissingDot e={e} />
@@ -278,6 +325,9 @@ export function SeriesBoard({ series, thumbs, designImages, missingOnly }: { ser
                       </Badge>
                       <span className="text-right text-caption text-ink-muted">{e.publishOn ? dayLabel(e.publishOn) : "Not scheduled"}</span>
                     </Link>
+                    <span className="w-44 shrink-0 py-2.5 pr-4 pl-3">
+                      <PlatformToggles key={e.platforms.join()} e={e} />
+                    </span>
                   </li>
                 );
               })}
