@@ -11,10 +11,9 @@ import { DesignThumb } from "../designs/design-thumb";
 import { AssetPreview, PendingState } from "../generation-card";
 import { useGenerationStreams } from "../use-generation-streams";
 import { ChatBox } from "./chat-box";
-import { PLACES } from "./deck-sidebar";
 import { Menu, useMenu, type MenuItem } from "./menu";
 import { SideColumn, SideResizer, useSideWidth, useWide, type Note } from "./side-column";
-import type { DeckData, DeckFilled } from "./types";
+import type { DeckData, DeckWork } from "./types";
 
 const TYPES: { value: string | null; label: string; icon: IconName; kind: string | null }[] = [
   { value: null, label: "Everything", icon: "grid", kind: null },
@@ -24,6 +23,8 @@ const TYPES: { value: string | null; label: string; icon: IconName; kind: string
   { value: "lipsync", label: "Talking clips", icon: "talk", kind: "lipsync" },
   { value: "voice", label: "Voice", icon: "voice", kind: "tts" },
   { value: "music", label: "Music", icon: "music", kind: "tts" },
+  { value: "design", label: "Designs", icon: "palette", kind: "design" },
+  { value: "studio", label: "Studio videos", icon: "studio", kind: "studio" },
 ];
 const STATUS = [
   { value: null, label: "Any status" },
@@ -104,8 +105,6 @@ export function Deck({ data }: { data: DeckData }) {
       active: t.value === filters.type,
       onSelect: () => go({ type: t.value, model: null }),
     })),
-    { heading: "Open" },
-    ...PLACES.map((o) => ({ key: o.href, label: o.label, icon: <Icon name={o.icon} className="size-4 text-ink-muted" />, onSelect: () => router.push(o.href) })),
   ];
   const filterItems: MenuItem[] = [
     ...(modelChoices.length > 1
@@ -125,7 +124,7 @@ export function Deck({ data }: { data: DeckData }) {
   ];
 
   const barBtn = "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control px-2 text-caption text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink";
-  const empty = view.kind === "uploads" ? data.uploads.length === 0 : streams.items.length === 0 && !data.filed;
+  const empty = view.kind === "uploads" ? data.uploads.length === 0 : streams.items.length === 0 && data.works.length === 0;
   const morePages = new URLSearchParams(sp.toString());
   morePages.set("pages", String((Number(sp.get("pages")) || 1) + 1));
 
@@ -224,11 +223,10 @@ export function Deck({ data }: { data: DeckData }) {
             </Masonry>
           ) : (
             <>
-              {data.filed && <FiledRow filed={data.filed} />}
               <Masonry>
-                {streams.items.map((g) => (
-                  <Tile key={g.id} g={g} />
-                ))}
+                {mixByDate(streams.items, data.works).map((it) =>
+                  "assets" in it ? <Tile key={it.id} g={it} /> : <WorkTile key={`${it.kind}:${it.id}`} w={it} images={data.designImages} />,
+                )}
               </Masonry>
               {data.more && (
                 <div className="flex justify-center py-4">
@@ -330,43 +328,42 @@ function Tile({ g }: { g: GenerationView }) {
   );
 }
 
-/** A project's (or folder's) designs and Studio videos, above its library items. */
-function FiledRow({ filed }: { filed: DeckFilled }) {
-  const card = "group block min-w-0 overflow-hidden rounded-card border border-line bg-surface-2 transition-colors hover:border-line-strong";
+/** Library items and designs/Studio videos in one list, newest first (each list is already newest first). */
+function mixByDate(items: GenerationView[], works: DeckWork[]): (GenerationView | DeckWork)[] {
+  const out: (GenerationView | DeckWork)[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < items.length || j < works.length) {
+    if (j >= works.length || (i < items.length && items[i].createdAt >= works[j].updatedAt)) out.push(items[i++]);
+    else out.push(works[j++]);
+  }
+  return out;
+}
+
+const RATIO: Record<string, string> = { "16:9": "16 / 9", "9:16": "9 / 16", "1:1": "1 / 1", "4:5": "4 / 5" };
+
+/** A design or Studio video as a gallery tile, shaped like what it makes. */
+function WorkTile({ w, images }: { w: DeckWork; images: Record<string, string> }) {
   return (
-    <section aria-label="Designs and Studio videos" className="mb-3 px-1">
-      <p className="px-1 pb-2 text-micro text-ink-faint">Designs and Studio videos</p>
-      <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-        {filed.designs.map((d) => (
-          <li key={d.id} className="min-w-0">
-            <Link href={`/designs/${d.id}`} className={card}>
-              <div className="aspect-square bg-dots p-2">
-                <DesignThumb doc={d.doc} images={filed.designImages} className="rounded-control" />
-              </div>
-              <p className="flex items-center gap-1.5 truncate px-2 py-1.5 text-caption text-ink" title={d.name}>
-                <Icon name="palette" className="size-3.5 shrink-0 text-ink-faint" />
-                <span className="truncate">{d.name}</span>
-              </p>
-            </Link>
-          </li>
-        ))}
-        {filed.studio.map((p) => (
-          <li key={p.id} className="min-w-0">
-            <Link href={`/studio/${p.id}`} className={card}>
-              <div className="flex aspect-square flex-col items-center justify-center gap-1 bg-dots text-ink-muted">
-                <Icon name="studio" className="size-6" />
-                <span className="text-micro">
-                  {p.scenes} scene{p.scenes === 1 ? "" : "s"} · <span className="font-mono tabular-nums">{p.length}</span> · {p.ratio}
-                </span>
-              </div>
-              <p className="flex items-center gap-1.5 truncate px-2 py-1.5 text-caption text-ink" title={p.name}>
-                <Icon name="video" className="size-3.5 shrink-0 text-ink-faint" />
-                <span className="truncate">{p.name}</span>
-              </p>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <div className="group relative overflow-hidden rounded-card border border-line bg-surface-2/80 transition-colors hover:border-line-strong">
+      <Link href={w.kind === "design" ? `/designs/${w.id}` : `/studio/${w.id}`} title={w.name} className="block">
+        {w.kind === "design" ? (
+          <div className="bg-dots p-2" style={{ aspectRatio: `${w.doc.width} / ${w.doc.height}` }}>
+            <DesignThumb doc={w.doc} images={images} className="rounded-control" />
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center gap-1.5 bg-surface-1 bg-dots text-ink-muted" style={{ aspectRatio: RATIO[w.ratio] ?? "16 / 9" }}>
+            <Icon name="studio" className="size-7" />
+            <span className="text-micro">
+              {w.scenes} scene{w.scenes === 1 ? "" : "s"} · <span className="font-mono tabular-nums">{w.length}</span>
+            </span>
+          </div>
+        )}
+      </Link>
+      <span className="pointer-events-none absolute top-1.5 left-1.5 flex size-6 items-center justify-center rounded-full bg-black/60 text-white" title={w.kind === "design" ? "Design" : "Studio video"}>
+        <Icon name={w.kind === "design" ? "palette" : "studio"} className="size-3.5" />
+      </span>
+      <p className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/80 to-transparent px-2 pt-6 pb-1.5 text-micro text-white">{w.name}</p>
+    </div>
   );
 }

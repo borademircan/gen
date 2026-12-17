@@ -27,16 +27,16 @@ export type DeckFilters = { type: string | null; model: string | null; status: s
 /** What the chat box needs, on every page. */
 export type ChatData = Pick<DeckData, "recentImages" | "models" | "characters" | "avatars" | "apps" | "keyframe" | "sunoReady">;
 
-/** Designs and Studio videos filed in the open project or folder (the viewer's own). */
-export type DeckFilled = {
-  designs: { id: string; name: string; doc: DesignDoc }[];
-  designImages: Record<string, string>;
-  studio: { id: string; name: string; scenes: number; length: string; ratio: string }[];
-};
+/** A design or Studio video shown as a gallery tile (yours: all of them in All work, the filed ones in a project). */
+export type DeckWork =
+  | { kind: "design"; id: string; name: string; updatedAt: string; doc: DesignDoc }
+  | { kind: "studio"; id: string; name: string; updatedAt: string; scenes: number; length: string; ratio: string };
 
 export type DeckData = {
-  /** In a project view with no filters on: its designs and Studio videos, if any. */
-  filed: DeckFilled | null;
+  /** Designs and Studio videos for this view and filters, newest edit first. */
+  works: DeckWork[];
+  /** Where the designs' pictures load from. */
+  designImages: Record<string, string>;
   view: DeckView;
   filters: DeckFilters;
   items: GenerationView[];

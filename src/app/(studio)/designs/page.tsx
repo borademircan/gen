@@ -3,8 +3,8 @@ import { requireUser } from "@/lib/auth";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { designImageUrls, listDesigns } from "@/lib/design";
 import { filedFolders, listProjects } from "@/lib/folders";
+import { DeleteTileButton } from "../delete-tile-button";
 import { FileButtons } from "../file-buttons";
-import { DeleteDesignButton } from "./delete-design-button";
 import { DesignThumb } from "./design-thumb";
 import { NewDesignButton } from "./new-design-button";
 
@@ -45,7 +45,7 @@ export default async function DesignsPage() {
                 </Link>
                 <div className="absolute top-2 right-2 flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                   <FileButtons kind="design" id={d.id} projects={projects} filed={filed[d.id] ?? []} />
-                  <DeleteDesignButton id={d.id} name={d.name} />
+                  <DeleteTileButton url={`/api/designs/${d.id}`} label="Delete this design" question={`Delete “${d.name.trim() || "Untitled design"}”? Its exported PNGs stay in the library.`} />
                 </div>
               </li>
             );

@@ -6,19 +6,20 @@ import type { User } from "@/db/schema";
 import { listApps } from "@/lib/apps";
 import { listAvatars } from "@/lib/avatars";
 import { listCharacters } from "@/lib/characters";
-import { designImageUrls } from "@/lib/design";
+import { designImageUrls, listDesigns, type Design } from "@/lib/design";
 import { filedIn, folderAndChildren, listProjects } from "@/lib/folders";
 import { keyframeModel, listGenerations, listModels, type GenerationView, type LibraryFilters } from "@/lib/generations";
 import { SUNO_MODEL_ID } from "@/lib/music";
 import { secret } from "@/lib/secrets";
+import { listStudioProjects, type StudioProject } from "@/lib/studio";
 import { timecode, totalLength } from "@/lib/studio-timeline";
 import { listRecentImages, listUploadedImages } from "@/lib/uploads";
-import type { ChatData, DeckData, DeckFilled, DeckFilters, DeckModel, DeckView } from "./types";
+import type { ChatData, DeckData, DeckFilters, DeckWork, DeckModel, DeckView } from "./types";
 
 const PAGE = 90;
 const RANGE_DAYS: Record<string, number> = { today: 0, "7d": 7, "30d": 30 };
 /** Gallery types that are library items; the rest (characters, boards…) open their own pages. */
-export const GALLERY_TYPES = ["image", "video", "render", "lipsync", "voice", "music"] as const;
+export const GALLERY_TYPES = ["image", "video", "render", "lipsync", "voice", "music", "design", "studio"] as const;
 
 function one(v: string | string[] | undefined) {
   return typeof v === "string" && v ? v : null;
@@ -74,29 +75,53 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
   if (view.kind === "private") f.privateTo = user.id;
   if (view.kind === "project") f.folderId = view.folderId ?? view.projectId;
 
-  const filtered = Boolean(filters.type || filters.model || filters.status || filters.range || filters.q);
-  const [page, uploads, projects, names, chat, filed] = await Promise.all([
-    view.kind === "uploads" ? Promise.resolve({ items: [], more: false }) : loadPages(f, pages),
+  const worksOnly = filters.type === "design" || filters.type === "studio";
+  const [page, uploads, projects, names, chat, works] = await Promise.all([
+    view.kind === "uploads" || worksOnly ? Promise.resolve({ items: [], more: false }) : loadPages(f, pages),
     view.kind === "uploads" ? listUploadedImages(120) : Promise.resolve([]),
     listProjects(user),
     db().select({ id: schema.models.id, name: schema.models.name, kind: schema.models.kind }).from(schema.models).orderBy(asc(schema.models.sortOrder)),
     loadChatData(),
-    // Filters pick library items, so filed designs and Studio videos show only when none is on.
-    view.kind === "project" && !filtered ? loadFiled(user, view.folderId ?? view.projectId) : Promise.resolve(null),
+    loadWorks(user, view, filters),
   ]);
 
-  return { ...chat, view, filters, items: page.items, more: page.more, uploads, projects, modelNames: names, filed };
+  return { ...chat, view, filters, items: page.items, more: page.more, uploads, projects, modelNames: names, ...works };
 }
 
-/** The user's designs and Studio videos in a project (with its folders) or in one folder. */
-async function loadFiled(user: User, folderId: string): Promise<DeckFilled | null> {
-  const { designs, studio } = await filedIn(user, await folderAndChildren(folderId));
-  if (!designs.length && !studio.length) return null;
-  return {
-    designs: designs.map((d) => ({ id: d.id, name: d.name, doc: d.doc })),
-    designImages: await designImageUrls(designs.map((d) => d.doc)),
-    studio: studio.map((p) => ({ id: p.id, name: p.name, scenes: p.timeline.scenes.length, length: timecode(totalLength(p.timeline)), ratio: p.timeline.ratio })),
-  };
+/**
+ * Designs and Studio videos for a view: all of yours in All work, the ones filed in a project or
+ * folder, none in Private or Uploads. Model, status and date filters are about library items, so
+ * they hide these; search matches their names.
+ */
+async function loadWorks(user: User, view: DeckView, filters: DeckFilters): Promise<{ works: DeckWork[]; designImages: Record<string, string> }> {
+  const none = { works: [], designImages: {} };
+  if (view.kind !== "all" && view.kind !== "project") return none;
+  if (filters.model || filters.status || filters.range) return none;
+  if (filters.type && filters.type !== "design" && filters.type !== "studio") return none;
+  let designs: Design[];
+  let studio: StudioProject[];
+  if (view.kind === "project") ({ designs, studio } = await filedIn(user, await folderAndChildren(view.folderId ?? view.projectId)));
+  else [designs, studio] = await Promise.all([listDesigns(user), listStudioProjects(user)]);
+  if (filters.type === "design") studio = [];
+  if (filters.type === "studio") designs = [];
+  const q = filters.q?.toLowerCase();
+  if (q) {
+    designs = designs.filter((d) => d.name.toLowerCase().includes(q));
+    studio = studio.filter((p) => p.name.toLowerCase().includes(q));
+  }
+  const works: DeckWork[] = [
+    ...designs.map((d) => ({ kind: "design" as const, id: d.id, name: d.name, updatedAt: d.updatedAt, doc: d.doc })),
+    ...studio.map((p) => ({
+      kind: "studio" as const,
+      id: p.id,
+      name: p.name,
+      updatedAt: p.updatedAt,
+      scenes: p.timeline.scenes.length,
+      length: timecode(totalLength(p.timeline)),
+      ratio: p.timeline.ratio,
+    })),
+  ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return { works, designImages: await designImageUrls(designs.map((d) => d.doc)) };
 }
 
 /** Everything the chat box needs: models, characters, avatars, apps and recent pictures. Cached per request, so the layout and the home page share one load. */

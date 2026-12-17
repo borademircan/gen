@@ -3,6 +3,7 @@ import { EmptyState, MediaCard, PageHeader } from "@/components/ui";
 import { filedFolders, listProjects } from "@/lib/folders";
 import { listStudioProjects } from "@/lib/studio";
 import { timecode, totalLength } from "@/lib/studio-timeline";
+import { DeleteTileButton } from "../delete-tile-button";
 import { FileButtons } from "../file-buttons";
 import { NewProjectButton } from "./new-project-button";
 
@@ -54,13 +55,10 @@ export default async function StudioListPage() {
                   </div>
                 )}
               </MediaCard>
-              <FileButtons
-                kind="studio"
-                id={p.id}
-                projects={folderTree}
-                filed={filed[p.id] ?? []}
-                className="absolute top-2 right-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
-              />
+              <div className="absolute top-2 right-2 flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                <FileButtons kind="studio" id={p.id} projects={folderTree} filed={filed[p.id] ?? []} />
+                <DeleteTileButton url={`/api/studio/${p.id}`} label="Delete this video" question={`Delete “${p.name.trim() || "Untitled video"}”? Its renders stay in the library.`} />
+              </div>
             </li>
           ))}
         </ul>
