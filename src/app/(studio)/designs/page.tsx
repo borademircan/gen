@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
+import { episodeChoices, episodesOf } from "@/lib/calendar";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { designImageUrls, listDesigns } from "@/lib/design";
 import { filedFolders, listProjects } from "@/lib/folders";
@@ -12,7 +13,14 @@ import { NewDesignButton } from "./new-design-button";
 export default async function DesignsPage() {
   const user = await requireUser();
   const designs = await listDesigns(user);
-  const [images, projects, filed] = await Promise.all([designImageUrls(designs.map((d) => d.doc), true), listProjects(user), filedFolders("design", designs.map((d) => d.id))]);
+  const ids = designs.map((d) => d.id);
+  const [images, projects, filed, inEpisodes, choices] = await Promise.all([
+    designImageUrls(designs.map((d) => d.doc), true),
+    listProjects(user),
+    filedFolders("design", ids),
+    episodesOf(user, "design", ids),
+    episodeChoices(user),
+  ]);
   return (
     <div>
       <PageHeader
@@ -44,7 +52,7 @@ export default async function DesignsPage() {
                   </div>
                 </Link>
                 <div className="absolute top-2 right-2 flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                  <FileButtons kind="design" id={d.id} projects={projects} filed={filed[d.id] ?? []} />
+                  <FileButtons kind="design" id={d.id} projects={projects} filed={filed[d.id] ?? []} episodes={{ choices, in: inEpisodes[d.id] ?? [] }} />
                   <DeleteTileButton url={`/api/designs/${d.id}`} label="Delete this design" question={`Delete “${d.name.trim() || "Untitled design"}”? Its exported PNGs stay in the library.`} />
                 </div>
               </li>

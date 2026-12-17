@@ -1,4 +1,5 @@
 import { requireUser } from "@/lib/auth";
+import { episodeChoices, episodesOf } from "@/lib/calendar";
 import { EmptyState, MediaCard, PageHeader } from "@/components/ui";
 import { filedFolders, listProjects } from "@/lib/folders";
 import { listStudioProjects, studioCovers } from "@/lib/studio";
@@ -15,7 +16,14 @@ const KIND_COLOR = { video: "var(--color-port-video)", gen: "var(--color-accent)
 export default async function StudioListPage() {
   const user = await requireUser();
   const projects = await listStudioProjects(user);
-  const [folderTree, filed, covers] = await Promise.all([listProjects(user), filedFolders("studio", projects.map((p) => p.id)), studioCovers(user, projects)]);
+  const ids = projects.map((p) => p.id);
+  const [folderTree, filed, covers, inEpisodes, choices] = await Promise.all([
+    listProjects(user),
+    filedFolders("studio", ids),
+    studioCovers(user, projects),
+    episodesOf(user, "studio", ids),
+    episodeChoices(user),
+  ]);
   return (
     <div>
       <PageHeader icon="studio"
@@ -57,7 +65,7 @@ export default async function StudioListPage() {
                 )}
               </MediaCard>
               <div className="absolute top-2 right-2 flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                <FileButtons kind="studio" id={p.id} projects={folderTree} filed={filed[p.id] ?? []} />
+                <FileButtons kind="studio" id={p.id} projects={folderTree} filed={filed[p.id] ?? []} episodes={{ choices, in: inEpisodes[p.id] ?? [] }} />
                 <DeleteTileButton url={`/api/studio/${p.id}`} label="Delete this video" question={`Delete “${p.name.trim() || "Untitled video"}”? Its renders stay in the library.`} />
               </div>
             </li>

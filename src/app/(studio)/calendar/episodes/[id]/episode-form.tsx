@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Badge, Button, Field, Input, Select, Textarea } from "@/components/ui";
 import type { EpisodeView } from "@/lib/calendar";
-import { EPISODE_STATUSES, monthOf, statusOf } from "@/lib/calendar-shared";
+import { CAPTION_PLATFORMS, EPISODE_STATUSES, monthOf, statusOf, type Captions } from "@/lib/calendar-shared";
 
-type Fields = Pick<EpisodeView, "seriesId" | "number" | "title" | "status" | "publishOn" | "mainIdea" | "script" | "publishedUrl">;
+type Fields = Pick<EpisodeView, "seriesId" | "number" | "title" | "status" | "publishOn" | "mainIdea" | "script" | "publishedUrl" | "captions">;
 
 const pick = (e: EpisodeView): Fields => ({
   seriesId: e.seriesId,
@@ -18,10 +18,22 @@ const pick = (e: EpisodeView): Fields => ({
   mainIdea: e.mainIdea,
   script: e.script,
   publishedUrl: e.publishedUrl,
+  captions: e.captions,
 });
 
+const same = (a: Fields[keyof Fields], b: Fields[keyof Fields]) => (typeof a === "object" && a !== null ? JSON.stringify(a) === JSON.stringify(b) : a === b);
+
 /** The episode's fields; Save sends what changed. Leaving with unsaved changes asks first. */
-export function EpisodeForm({ episode, series }: { episode: EpisodeView; series: { id: string; name: string; color: string }[] }) {
+export function EpisodeForm({
+  episode,
+  series,
+  content,
+}: {
+  episode: EpisodeView;
+  series: { id: string; name: string; color: string }[];
+  /** What is linked to the episode (rendered on the server). */
+  content: ReactNode;
+}) {
   const router = useRouter();
   const [saved, setSaved] = useState<Fields>(() => pick(episode));
   const [f, setF] = useState<Fields>(() => pick(episode));
@@ -29,7 +41,7 @@ export function EpisodeForm({ episode, series }: { episode: EpisodeView; series:
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
-  const changed = (Object.keys(f) as (keyof Fields)[]).filter((k) => f[k] !== saved[k]);
+  const changed = (Object.keys(f) as (keyof Fields)[]).filter((k) => !same(f[k], saved[k]));
   const dirty = changed.length > 0;
   const set = <K extends keyof Fields>(k: K, v: Fields[K]) => {
     setF((x) => ({ ...x, [k]: v }));
@@ -57,6 +69,23 @@ export function EpisodeForm({ episode, series }: { episode: EpisodeView; series:
     setF(pick(data.episode));
     setNote("Saved");
     router.refresh();
+  }
+
+  const [drafting, setDrafting] = useState<string | null>(null);
+  const caption = (platform: string, field: string) => f.captions[platform]?.[field] ?? "";
+  const setCaption = (platform: string, field: string, value: string) =>
+    set("captions", { ...f.captions, [platform]: { ...f.captions[platform], [field]: value } } as Captions);
+
+  /** Claude drafts the platform's fields from what is saved; they fill the form, unsaved. */
+  async function draft(platform: string) {
+    if (dirty && changed.some((k) => k !== "captions")) return setError("Save first, so Claude drafts from what you've written.");
+    setDrafting(platform);
+    setError(null);
+    const res = await fetch(`/api/episodes/${episode.id}/captions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ platform }) }).catch(() => null);
+    const data = (await res?.json().catch(() => ({}))) as { fields?: Record<string, string>; error?: string } | undefined;
+    setDrafting(null);
+    if (!res?.ok || !data?.fields) return setError(data?.error ?? "Couldn't draft that. Try again.");
+    set("captions", { ...f.captions, [platform]: data.fields } as Captions);
   }
 
   async function remove() {
@@ -136,6 +165,38 @@ export function EpisodeForm({ episode, series }: { episode: EpisodeView; series:
       <Field label="Script">
         <Textarea value={f.script} onChange={(e) => set("script", e.target.value)} placeholder="What you'll say, scene by scene" maxLength={50_000} className="min-h-72 font-mono text-caption" />
       </Field>
+
+      <section className="space-y-3">
+        <h2 className="text-body font-medium text-ink">Content</h2>
+        {content}
+      </section>
+
+      <section className="space-y-4">
+        <h2 className="text-body font-medium text-ink">Captions</h2>
+        {CAPTION_PLATFORMS.map((p) => (
+          <div key={p.key} className="space-y-3 rounded-card border border-line p-4">
+            <div className="flex items-center gap-2">
+              <h3 className="text-caption font-medium text-ink-soft">{p.label}</h3>
+              <Button size="sm" variant="ghost" icon="sparkles" className="ml-auto" busy={drafting === p.key} disabled={drafting !== null || busy} onClick={() => void draft(p.key)}>
+                Draft with Claude
+              </Button>
+            </div>
+            {p.fields.map((x) => {
+              const value = caption(p.key, x.key);
+              const hint = `${value.length.toLocaleString("en")} / ${x.max.toLocaleString("en")}`;
+              return (
+                <Field key={x.key} label={x.label} hint={hint}>
+                  {x.long ? (
+                    <Textarea value={value} onChange={(e) => setCaption(p.key, x.key, e.target.value)} maxLength={x.max} className="min-h-32" />
+                  ) : (
+                    <Input value={value} onChange={(e) => setCaption(p.key, x.key, e.target.value)} maxLength={x.max} />
+                  )}
+                </Field>
+              );
+            })}
+          </div>
+        ))}
+      </section>
 
       <Field label="Published at" hint="The link once it's out">
         <Input type="url" value={f.publishedUrl} onChange={(e) => set("publishedUrl", e.target.value)} placeholder="https://youtube.com/watch?v=…" />

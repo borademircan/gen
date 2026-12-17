@@ -70,3 +70,42 @@ export function monthGrid(month: string): { day: string; inMonth: boolean }[][] 
   }
   return weeks;
 }
+
+/** Where an episode is posted, and the text each place takes (limits are the platforms' own). */
+export const CAPTION_PLATFORMS = [
+  {
+    key: "youtube",
+    label: "YouTube",
+    fields: [
+      { key: "title", label: "Title", max: 100, long: false, hint: "Up to 100 characters" },
+      { key: "description", label: "Description", max: 5000, long: true, hint: "Up to 5,000 characters" },
+      { key: "tags", label: "Tags", max: 500, long: false, hint: "Comma-separated, up to 500 characters in all" },
+    ],
+  },
+  {
+    key: "linkedin",
+    label: "LinkedIn",
+    fields: [{ key: "text", label: "Post", max: 3000, long: true, hint: "Up to 3,000 characters" }],
+  },
+] as const;
+
+export type CaptionPlatform = (typeof CAPTION_PLATFORMS)[number]["key"];
+export type Captions = Record<string, Record<string, string>>;
+
+/** Whether any caption field has text. */
+export const hasCaptions = (c: Captions) => Object.values(c).some((p) => Object.values(p).some((v) => v.trim()));
+
+/** What a linked item is to its episode. */
+export const ITEM_ROLES = ["video", "thumbnail", "voice", "other"] as const;
+export type ItemRole = (typeof ITEM_ROLES)[number];
+export type EpisodeItemKind = "generation" | "design" | "studio";
+
+/** The role an item takes when linked: a design is the thumbnail, a Studio video the video, and so on. */
+export function roleFor(kind: EpisodeItemKind, generationKind?: string): ItemRole {
+  if (kind === "design") return "thumbnail";
+  if (kind === "studio") return "video";
+  if (generationKind === "video" || generationKind === "lipsync") return "video";
+  if (generationKind === "image") return "thumbnail";
+  if (generationKind === "tts") return "voice";
+  return "other";
+}

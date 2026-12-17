@@ -6,6 +6,7 @@ import type { User } from "@/db/schema";
 import { listApps } from "@/lib/apps";
 import { listAvatars } from "@/lib/avatars";
 import { listCharacters } from "@/lib/characters";
+import { episodeChoices, episodesOf } from "@/lib/calendar";
 import { designImageUrls, listDesigns, type Design } from "@/lib/design";
 import { filedFolders, filedIn, folderAndChildren, listProjects } from "@/lib/folders";
 import { keyframeModel, listGenerations, listModels, type GenerationView, type LibraryFilters } from "@/lib/generations";
@@ -85,15 +86,24 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
     loadWorks(user, view, filters),
   ]);
 
-  const [fg, fd, fs] = await Promise.all([
-    filedFolders("generation", page.items.map((g) => g.id)),
-    filedFolders("design", works.works.filter((w) => w.kind === "design").map((w) => w.id)),
-    filedFolders("studio", works.works.filter((w) => w.kind === "studio").map((w) => w.id)),
+  const genIds = page.items.map((g) => g.id);
+  const designIds = works.works.filter((w) => w.kind === "design").map((w) => w.id);
+  const studioIds = works.works.filter((w) => w.kind === "studio").map((w) => w.id);
+  const [fg, fd, fs, eg, ed, es, choices] = await Promise.all([
+    filedFolders("generation", genIds),
+    filedFolders("design", designIds),
+    filedFolders("studio", studioIds),
+    episodesOf(user, "generation", genIds),
+    episodesOf(user, "design", designIds),
+    episodesOf(user, "studio", studioIds),
+    episodeChoices(user),
   ]);
   const filed: Record<string, string[]> = {};
   for (const [kind, map] of [["generation", fg], ["design", fd], ["studio", fs]] as const) for (const [id, f] of Object.entries(map)) filed[`${kind}:${id}`] = f;
+  const inEpisodes: Record<string, string[]> = {};
+  for (const [kind, map] of [["generation", eg], ["design", ed], ["studio", es]] as const) for (const [id, f] of Object.entries(map)) inEpisodes[`${kind}:${id}`] = f;
 
-  return { ...chat, view, filters, items: page.items, more: page.more, uploads, projects, modelNames: names, ...works, filed };
+  return { ...chat, view, filters, items: page.items, more: page.more, uploads, projects, modelNames: names, ...works, filed, episodeChoices: choices, inEpisodes };
 }
 
 /**

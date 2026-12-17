@@ -36,3 +36,16 @@ describe("dates", () => {
     expect(statusOf("nope").value).toBe("idea");
   });
 });
+
+describe("episode content", () => {
+  it("gives each kind of item its role", async () => {
+    const { roleFor, hasCaptions } = await import("./calendar-shared");
+    expect(roleFor("design")).toBe("thumbnail");
+    expect(roleFor("studio")).toBe("video");
+    expect(roleFor("generation", "lipsync")).toBe("video");
+    expect(roleFor("generation", "image")).toBe("thumbnail");
+    expect(roleFor("generation", "tts")).toBe("voice");
+    expect(hasCaptions({ youtube: { title: "  " } })).toBe(false);
+    expect(hasCaptions({ linkedin: { text: "Hi" } })).toBe(true);
+  });
+});

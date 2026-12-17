@@ -445,10 +445,28 @@ export const episodes = pgTable(
     // A day, not a moment: "2026-12-22". Null until it is scheduled.
     publishOn: date("publish_on", { mode: "string" }),
     publishedUrl: text("published_url").notNull().default(""),
+    // Text posted with the video, per platform (lib/calendar-shared.ts CAPTION_FIELDS).
+    captions: jsonb("captions").$type<Record<string, Record<string, string>>>().notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("episodes_series_idx").on(t.seriesId, t.number), index("episodes_publish_idx").on(t.publishOn)],
+);
+
+// What an episode is made of: library items, designs and Studio videos, each with a role
+// (video, thumbnail, voice or other). The item stays where it is; this only links it.
+export const episodeItems = pgTable(
+  "episode_items",
+  {
+    episodeId: uuid("episode_id")
+      .notNull()
+      .references(() => episodes.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    itemId: uuid("item_id").notNull(),
+    role: text("role").notNull(),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.episodeId, t.kind, t.itemId] }), index("episode_items_item_idx").on(t.kind, t.itemId)],
 );
 
 // Shared team folders in the library.

@@ -3,12 +3,16 @@ import { and, asc, eq, inArray, max } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
-import { DAY, EPISODE_STATUSES, SERIES_COLORS } from "@/lib/calendar-shared";
+import { CAPTION_PLATFORMS, DAY, EPISODE_STATUSES, SERIES_COLORS, roleFor, type Captions, type EpisodeItemKind, type ItemRole } from "@/lib/calendar-shared";
+import { runClaude } from "@/lib/claude-cli";
+import { designImageUrls, designsByIds, type Design } from "@/lib/design";
+import { listGenerations, type GenerationView } from "@/lib/generations";
+import { studioCovers, studioProjectsByIds, type StudioCover } from "@/lib/studio";
 import { InputError } from "@/lib/generations";
 
 // The content calendar: your series and their episodes. Each person sees and edits their own.
 
-const { series, episodes } = schema;
+const { series, episodes, episodeItems, generations } = schema;
 
 export type EpisodeView = {
   id: string;
@@ -20,6 +24,9 @@ export type EpisodeView = {
   status: string;
   publishOn: string | null;
   publishedUrl: string;
+  captions: Captions;
+  /** What is linked to it, by role (filled in by listSeries). */
+  has: { video: boolean; thumbnail: boolean };
   updatedAt: string;
 };
 
@@ -37,6 +44,8 @@ const episodeView = (e: typeof episodes.$inferSelect): EpisodeView => ({
   status: e.status,
   publishOn: e.publishOn,
   publishedUrl: e.publishedUrl,
+  captions: e.captions ?? {},
+  has: { video: false, thumbnail: false },
   updatedAt: e.updatedAt.toISOString(),
 });
 
@@ -49,12 +58,19 @@ export async function listSeries(user: User): Promise<SeriesView[]> {
     .from(episodes)
     .where(inArray(episodes.seriesId, rows.map((s) => s.id)))
     .orderBy(asc(episodes.number), asc(episodes.createdAt));
+  const roles = eps.length
+    ? await db()
+        .selectDistinct({ episodeId: episodeItems.episodeId, role: episodeItems.role })
+        .from(episodeItems)
+        .where(inArray(episodeItems.episodeId, eps.map((e) => e.id)))
+    : [];
+  const has = (id: string, role: ItemRole) => roles.some((r) => r.episodeId === id && r.role === role);
   return rows.map((s) => ({
     id: s.id,
     name: s.name,
     description: s.description,
     color: s.color,
-    episodes: eps.filter((e) => e.seriesId === s.id).map(episodeView),
+    episodes: eps.filter((e) => e.seriesId === s.id).map((e) => ({ ...episodeView(e), has: { video: has(e.id, "video"), thumbnail: has(e.id, "thumbnail") } })),
   }));
 }
 
@@ -127,7 +143,24 @@ const episodeFields = z.object({
   status: z.enum(STATUS_VALUES, { message: "Pick a status" }),
   publishOn: z.string().regex(DAY, "Pick a day").nullable(),
   publishedUrl: z.union([z.literal(""), z.string().url("Enter the full link, starting with https://").max(2000)]),
+  captions: z.object(
+    Object.fromEntries(
+      CAPTION_PLATFORMS.map((p) => [
+        p.key,
+        z.object(Object.fromEntries(p.fields.map((f) => [f.key, z.string().max(f.max, `Keep the ${p.label} ${f.label.toLowerCase()} under ${f.max.toLocaleString("en")} characters`).optional()]))).strict().optional(),
+      ]),
+    ),
+  ).strict(),
 });
+
+function cleanCaptions(c: Record<string, Record<string, string | undefined> | undefined>): Captions {
+  const out: Captions = {};
+  for (const [platform, fields] of Object.entries(c)) {
+    const kept = Object.fromEntries(Object.entries(fields ?? {}).filter((x): x is [string, string] => Boolean(x[1]?.trim())));
+    if (Object.keys(kept).length) out[platform] = kept;
+  }
+  return out;
+}
 
 /** A new episode at the end of a series (the next number), optionally on a day. */
 export async function createEpisode(user: User, body: unknown): Promise<EpisodeView> {
@@ -153,11 +186,17 @@ export async function getEpisode(user: User, id: string): Promise<EpisodeView | 
 /** Changes any of an episode's fields; moving it to another series needs that series to be yours too. */
 export async function updateEpisode(user: User, id: unknown, body: unknown): Promise<EpisodeView> {
   const e = await ownEpisode(user, id);
-  const f = check(episodeFields.partial(), body);
-  if (f.seriesId && f.seriesId !== e.seriesId) await ownSeries(user, f.seriesId);
+  const { captions, ...rest } = check(episodeFields.partial(), body);
+  if (rest.seriesId && rest.seriesId !== e.seriesId) await ownSeries(user, rest.seriesId);
   const [next] = await db()
     .update(episodes)
-    .set({ ...f, ...(f.title !== undefined ? { title: f.title.trim() } : {}), updatedAt: new Date() })
+    .set({
+      ...rest,
+      ...(rest.title !== undefined ? { title: rest.title.trim() } : {}),
+      // Empty fields are dropped, so the stored captions hold only text.
+      ...(captions !== undefined ? { captions: cleanCaptions(captions) } : {}),
+      updatedAt: new Date(),
+    })
     .where(eq(episodes.id, e.id))
     .returning();
   return episodeView(next);
@@ -166,4 +205,124 @@ export async function updateEpisode(user: User, id: unknown, body: unknown): Pro
 export async function deleteEpisode(user: User, id: unknown): Promise<void> {
   const e = await ownEpisode(user, id);
   await db().delete(episodes).where(eq(episodes.id, e.id));
+}
+
+/** An episode to pick in "Add to episode": its series and what it's called. */
+export type EpisodeChoice = { id: string; label: string; seriesId: string; seriesName: string; color: string };
+
+/** Every episode of yours, series by series, for the "Add to episode" menus. */
+export async function episodeChoices(user: User): Promise<EpisodeChoice[]> {
+  const rows = await db()
+    .select({ id: episodes.id, number: episodes.number, title: episodes.title, seriesId: series.id, seriesName: series.name, color: series.color })
+    .from(episodes)
+    .innerJoin(series, eq(series.id, episodes.seriesId))
+    .where(eq(series.userId, user.id))
+    .orderBy(asc(series.createdAt), asc(episodes.number));
+  return rows.map((r) => ({ id: r.id, label: `Ep ${r.number}${r.title ? ` · ${r.title}` : ""}`, seriesId: r.seriesId, seriesName: r.seriesName, color: r.color }));
+}
+
+/** For tiles: which of your episodes each item is in (item id → episode ids). */
+export async function episodesOf(user: User, kind: EpisodeItemKind, ids: string[]): Promise<Record<string, string[]>> {
+  if (!ids.length) return {};
+  const rows = await db()
+    .select({ itemId: episodeItems.itemId, episodeId: episodeItems.episodeId })
+    .from(episodeItems)
+    .innerJoin(episodes, eq(episodes.id, episodeItems.episodeId))
+    .innerJoin(series, eq(series.id, episodes.seriesId))
+    .where(and(eq(episodeItems.kind, kind), inArray(episodeItems.itemId, ids), eq(series.userId, user.id)));
+  const out: Record<string, string[]> = {};
+  for (const r of rows) (out[r.itemId] ??= []).push(r.episodeId);
+  return out;
+}
+
+/**
+ * Links an item to an episode, or unlinks it. Designs and Studio videos must be yours; a library
+ * item must be one you can see. The role comes from what the item is (roleFor).
+ */
+export async function setEpisodeItem(user: User, episodeId: unknown, body: unknown): Promise<void> {
+  const e = await ownEpisode(user, episodeId);
+  const f = check(z.object({ kind: z.enum(["generation", "design", "studio"]), id: uuid, on: z.boolean() }), body);
+  if (!f.on) {
+    await db().delete(episodeItems).where(and(eq(episodeItems.episodeId, e.id), eq(episodeItems.kind, f.kind), eq(episodeItems.itemId, f.id)));
+    return;
+  }
+  let role: ItemRole;
+  if (f.kind === "generation") {
+    const [g] = await db().select({ kind: generations.kind, privateTo: generations.privateTo }).from(generations).where(eq(generations.id, f.id));
+    if (!g || (g.privateTo && g.privateTo !== user.id)) throw new InputError("That item isn't in your library");
+    role = roleFor("generation", g.kind);
+  } else {
+    const found = f.kind === "design" ? await designsByIds(user, [f.id]) : await studioProjectsByIds(user, [f.id]);
+    if (!found.length) throw new InputError(f.kind === "design" ? "Design not found" : "Studio video not found");
+    role = roleFor(f.kind);
+  }
+  await db().insert(episodeItems).values({ episodeId: e.id, kind: f.kind, itemId: f.id, role }).onConflictDoNothing();
+}
+
+export type EpisodeContent = {
+  items: { kind: EpisodeItemKind; id: string; role: ItemRole }[];
+  generations: GenerationView[];
+  designs: Design[];
+  designImages: Record<string, string>;
+  studio: { id: string; name: string; cover: StudioCover | null }[];
+};
+
+/** What an episode is made of, with what each tile needs to show it. Items since deleted are left out. */
+export async function episodeContent(user: User, episodeId: string): Promise<EpisodeContent> {
+  const links = await db().select().from(episodeItems).where(eq(episodeItems.episodeId, episodeId)).orderBy(asc(episodeItems.addedAt));
+  const idsOf = (k: EpisodeItemKind) => links.filter((l) => l.kind === k).map((l) => l.itemId);
+  const [gens, designs, studio] = await Promise.all([
+    idsOf("generation").length ? listGenerations({ ids: idsOf("generation"), limit: 200 }) : Promise.resolve([]),
+    designsByIds(user, idsOf("design")),
+    studioProjectsByIds(user, idsOf("studio")),
+  ]);
+  const visible = gens.filter((g) => !g.privateTo || g.privateTo === user.id);
+  const [designImages, covers] = await Promise.all([designImageUrls(designs.map((d) => d.doc), true), studioCovers(user, studio)]);
+  const present = new Set([...visible.map((g) => `generation:${g.id}`), ...designs.map((d) => `design:${d.id}`), ...studio.map((p) => `studio:${p.id}`)]);
+  return {
+    items: links.filter((l) => present.has(`${l.kind}:${l.itemId}`)).map((l) => ({ kind: l.kind as EpisodeItemKind, id: l.itemId, role: l.role as ItemRole })),
+    generations: visible,
+    designs,
+    designImages,
+    studio: studio.map((p) => ({ id: p.id, name: p.name, cover: covers[p.id] ?? null })),
+  };
+}
+
+/**
+ * Claude drafts one platform's caption from the episode's title, main idea and script (and the
+ * series it's in). Returns the fields; nothing is saved until the person presses Save.
+ */
+export async function draftCaptions(user: User, episodeId: unknown, platform: unknown): Promise<Record<string, string>> {
+  const e = await ownEpisode(user, episodeId);
+  const p = CAPTION_PLATFORMS.find((x) => x.key === platform);
+  if (!p) throw new InputError("Pick YouTube or LinkedIn");
+  const [s] = await db().select().from(series).where(eq(series.id, e.seriesId));
+  if (!e.title.trim() && !e.mainIdea.trim() && !e.script.trim()) throw new InputError("Write a title, main idea or script first, so Claude knows what the episode is about");
+
+  const fields = p.fields.map((f) => `"${f.key}": ${f.label} (at most ${f.max} characters${f.key === "tags" ? ", comma-separated" : ""})`).join("; ");
+  const system = [
+    `You write the ${p.label} text that goes with a short video. Write in the language of the episode below.`,
+    p.key === "youtube"
+      ? "Title: specific and curiosity-led, no clickbait, no emojis. Description: two or three short paragraphs on what the viewer learns, then a one-line call to follow the series. Tags: 8 to 15 search phrases."
+      : "Post: a hook in the first line, then 3 to 6 short lines or bullets on the key point, a question to invite comments, and 3 to 5 hashtags at the end. Plain, confident, no hype.",
+    `Reply with only a JSON object with these keys: ${fields}. No other text.`,
+  ].join("\n");
+  const prompt = [
+    `Series: ${s?.name ?? ""}${s?.description ? ` (${s.description})` : ""}`,
+    `Episode ${e.number}: ${e.title}`,
+    e.mainIdea && `Main idea: ${e.mainIdea}`,
+    e.script && `Script:\n${e.script.slice(0, 12_000)}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const { text } = await runClaude({ prompt, systemPrompt: system, maxTurns: 1, effort: "low" });
+  const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(json) as Record<string, unknown>;
+  } catch {
+    throw new InputError("Claude's draft didn't come back in the right shape. Try again.");
+  }
+  return Object.fromEntries(p.fields.map((f) => [f.key, typeof parsed[f.key] === "string" ? (parsed[f.key] as string).slice(0, f.max) : ""]));
 }

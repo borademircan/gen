@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore, type DragEvent } from "react";
-import { Badge, Button, Field, IconButton, Input, Textarea, cn } from "@/components/ui";
+import { Badge, Button, Field, Icon, IconButton, Input, Textarea, cn } from "@/components/ui";
 import { Modal } from "@/components/ui/overlay";
 import type { EpisodeView, SeriesView } from "@/lib/calendar";
-import { SERIES_COLORS, dayLabel, monthGrid, statusOf, today } from "@/lib/calendar-shared";
+import { SERIES_COLORS, dayLabel, hasCaptions, monthGrid, statusOf, today } from "@/lib/calendar-shared";
 import { Menu, useMenu } from "../deck/menu";
 
 const noSubscribe = () => () => {};
@@ -221,11 +221,24 @@ export function SeriesBoard({ series }: { series: SeriesView[] }) {
                 const status = statusOf(e.status);
                 return (
                   <li key={e.id} className="border-b border-line last:border-b-0">
-                    <Link href={`/calendar/episodes/${e.id}`} className="grid grid-cols-[3.5rem_1fr_auto_7rem] items-center gap-3 px-4 py-2.5 hover:bg-white/[0.04]">
+                    <Link href={`/calendar/episodes/${e.id}`} className="grid grid-cols-[3.5rem_1fr_auto_auto_7rem] items-center gap-3 px-4 py-2.5 hover:bg-white/[0.04]">
                       <span className="font-mono text-caption text-ink-faint tabular-nums">Ep {e.number}</span>
                       <span className="min-w-0">
                         <span className="block truncate text-body text-ink">{e.title || "Untitled episode"}</span>
                         {e.mainIdea && <span className="block truncate text-caption text-ink-faint">{e.mainIdea}</span>}
+                      </span>
+                      <span className="flex gap-1.5" aria-label="What it has">
+                        {(
+                          [
+                            ["video", "Video", e.has.video],
+                            ["image", "Thumbnail", e.has.thumbnail],
+                            ["text", "Captions", hasCaptions(e.captions)],
+                          ] as const
+                        ).map(([icon, label, on]) => (
+                          <span key={label} title={`${label}: ${on ? "yes" : "not yet"}`}>
+                            <Icon name={icon} className={cn("size-3.5", on ? "text-success" : "text-ink-faint/40")} />
+                          </span>
+                        ))}
                       </span>
                       <Badge dot tone={status.tone}>
                         {status.label}

@@ -10,7 +10,7 @@ import type { GenerationView } from "@/lib/generations";
 import { useAssistant } from "../assistant";
 import { DeleteTileButton } from "../delete-tile-button";
 import { DesignThumb } from "../designs/design-thumb";
-import { FileButtons } from "../file-buttons";
+import { FileButtons, type EpisodeFiling } from "../file-buttons";
 import { StudioCover } from "../studio/studio-cover";
 import { AssetPreview, PendingState } from "../generation-card";
 import { useGenerationStreams } from "../use-generation-streams";
@@ -264,6 +264,7 @@ export function Deck({ data }: { data: DeckData }) {
                         downloadable={"assets" in it && it.status === "succeeded" && it.assets.length > 0}
                         projects={data.projects}
                         filed={data.filed[key] ?? []}
+                        episodes={{ choices: data.episodeChoices, in: data.inEpisodes[key] ?? [] }}
                         onDeleted={() => setGone((g) => new Set(g).add(key))}
                       />
                     );
@@ -446,6 +447,7 @@ function TileActions({
   downloadable,
   projects,
   filed,
+  episodes,
   onDeleted,
 }: {
   kind: FiledKind;
@@ -455,6 +457,7 @@ function TileActions({
   downloadable: boolean;
   projects: DeckData["projects"];
   filed: string[];
+  episodes: EpisodeFiling;
   onDeleted: () => void;
 }) {
   const d = DELETE[kind];
@@ -463,7 +466,7 @@ function TileActions({
       {downloadable && (
         <IconLink href={`/api/generations/${id}/download`} download icon="download" label="Download" tip="bottom" variant="glass" size="sm" />
       )}
-      <FileButtons kind={kind} id={id} projects={projects} filed={filed} />
+      <FileButtons kind={kind} id={id} projects={projects} filed={filed} episodes={episodes} />
       {deletable && <DeleteTileButton url={`${d.url}${id}`} label={d.label} question={d.question(name)} onDone={onDeleted} />}
     </div>
   );

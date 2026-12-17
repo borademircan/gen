@@ -1,3 +1,4 @@
+import type { EpisodeChoice } from "@/lib/calendar";
 import type { ModelCapabilities, ModelPricing } from "@/db/schema";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import type { DesignDoc } from "@/lib/design-doc";
@@ -40,6 +41,10 @@ export type DeckData = {
   designImages: Record<string, string>;
   /** The projects and folders each tile is in, keyed "generation:<id>", "design:<id>" or "studio:<id>". */
   filed: Record<string, string[]>;
+  /** Your episodes, for "Add to episode" on tiles. */
+  episodeChoices: EpisodeChoice[];
+  /** Which episodes each tile is in, keyed like `filed`. */
+  inEpisodes: Record<string, string[]>;
   view: DeckView;
   filters: DeckFilters;
   items: GenerationView[];
