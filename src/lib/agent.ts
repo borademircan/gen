@@ -10,7 +10,7 @@ import { quoteDryRun, spendSummary, startOfUtcMonth, type QuotePart } from "@/li
 import { AGENT_NODE_TYPES, createBoardFromNodes, getCanvas, listCanvases, quoteCanvas, resultViews, runCanvas, updateBoardFromNodes, type SavedGraph } from "@/lib/canvases";
 import { addToFolder, createFolder, listFolders, removeFromFolder } from "@/lib/folders";
 import { trainCharacterFromAssets } from "@/lib/graph";
-import { createEpisode, createSeries, episodeContent, getEpisode, listSeries, setEpisodeItem, updateEpisode, updateSeries, type EpisodeView } from "@/lib/calendar";
+import { createEpisode, createSeries, episodeContent, getEpisode, listSeries, setEpisodeItem, setEpisodePlatforms, updateEpisode, updateSeries, type EpisodeView } from "@/lib/calendar";
 import { CAPTION_PLATFORMS, EPISODE_STATUSES, PLATFORM_KEYS, captionsDone } from "@/lib/calendar-shared";
 import { createDesign, designForAgent, editDesign, exportDesign, getDesign, listDesigns } from "@/lib/design";
 import { addLayers, changeLayer, DESIGN_SIZES, emptyDesign } from "@/lib/design-doc";
@@ -144,7 +144,7 @@ Designs (still images made of layers: posters, covers, reel and story cards, thu
 Calendar (series of episodes, each with a publish day): see them with list_series and get_episode; link an episode as [Ep N · title](/calendar/episodes/<id>) and the calendar as [Calendar](/calendar). When the person is on an episode's page, that's the episode they mean.
 - create_series, update_series, add_episodes (several at once: title, main idea, script, day, status), update_episode (any field, captions too) and link_to_episode (a library item, design or Studio video as its video, thumbnail or voice) are free. Deleting series or episodes is done on the Calendar page, not by you.
 - To plan a series, agree the episode list with the person first (a short table: number, title, main idea, day), then add them in one add_episodes call.
-- Platforms: each episode has its own list of where it's posted (platforms, keys: ${PLATFORM_KEYS.join(", ")}). Add or take one off with update_episode's platforms (the whole list; taking one off drops its captions). A new episode starts with the series' last episode's list.
+- Platforms: each episode has its own list of where it's posted (keys: ${PLATFORM_KEYS.join(", ")}). You can turn them on and off yourself: set_episode_platforms does it for one or many episodes at once (taking one off drops its captions). Saving captions for a platform also turns it on. A new episode starts with the series' last episode's list.
 - Captions: write them yourself and save them with update_episode, only for the episode's platforms, each in that platform's own style and within its limits. Base them on the episode's title, main idea and script. Per platform, its fields (key: label, limit) and style:
 ${CAPTION_PLATFORMS.map((p) => `  - ${p.key}: ${p.fields.map((f) => `${f.key} ≤ ${f.max}${f.maxTags ? ` (at most ${f.maxTags}, comma-separated)` : f.kind === "tags" ? " (comma-separated)" : ""}${f.kind === "url" ? " (a full link or empty)" : ""}`).join(", ")}. ${p.guide}`).join("\n")}
 
@@ -619,6 +619,14 @@ const TOOLS = {
       publishedUrl: z.string().optional().describe("The link once it's out, or empty"),
       platforms: z.array(z.enum(PLATFORM_KEYS as [string, ...string[]])).optional().describe("Where it's posted: the whole list, in order"),
       captions: z.record(z.string(), z.record(z.string(), z.string())).optional().describe(`Per platform key, its fields (only these keys): ${CAPTION_PLATFORMS.map((p) => `${p.key}: { ${p.fields.map((f) => f.key).join(", ")} }`).join("; ")}`),
+    },
+  },
+  set_episode_platforms: {
+    description: "Turns platforms on (on) or off (off) for one or more episodes. Free. Turning one off deletes that platform's captions on those episodes. Returns each episode's platforms.",
+    shape: {
+      episodeIds: z.array(id).min(1).max(200),
+      on: z.array(z.enum(PLATFORM_KEYS as [string, ...string[]])).optional(),
+      off: z.array(z.enum(PLATFORM_KEYS as [string, ...string[]])).optional(),
     },
   },
   link_to_episode: {
@@ -1205,6 +1213,8 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         const { episodeId, ...rest } = input;
         return json(episodeForAgent(await updateEpisode(ctx.user, String(episodeId ?? ""), rest)));
       }
+      case "set_episode_platforms":
+        return json(await setEpisodePlatforms(ctx.user, input));
       case "link_to_episode":
         await setEpisodeItem(ctx.user, input.episodeId, { kind: input.kind, id: input.itemId, on: input.on ?? true });
         return json({ ok: true, link: `/calendar/episodes/${String(input.episodeId)}` });

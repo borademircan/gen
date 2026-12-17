@@ -211,6 +211,13 @@ export async function updateEpisode(user: User, id: unknown, body: unknown): Pro
   const e = await ownEpisode(user, id);
   const { captions, ...rest } = check(episodeFields.partial(), body);
   if (rest.seriesId && rest.seriesId !== e.seriesId) await ownSeries(user, rest.seriesId);
+  // Writing text for a platform the episode doesn't go to yet turns that platform on (at the end),
+  // rather than dropping the text.
+  if (captions && rest.platforms === undefined) {
+    const current = e.platforms ?? [];
+    const added = Object.keys(captions).filter((k) => !current.includes(k) && Object.values(captions[k] ?? {}).some((v) => v.trim()));
+    if (added.length) rest.platforms = [...current, ...added];
+  }
   const [next] = await db()
     .update(episodes)
     .set({
@@ -391,4 +398,21 @@ export async function episodeThumbs(user: User, episodeIds: string[]): Promise<{
   }
   const used = designs.filter((d) => Object.values(thumbs).some((t) => "doc" in t && t.doc === d.doc));
   return { thumbs, designImages: used.length ? await designImageUrls(used.map((d) => d.doc), true) : {} };
+}
+
+/**
+ * Turns platforms on or off for several episodes at once (on goes to the end of each list; off drops
+ * that platform's text). Returns each episode's new list.
+ */
+export async function setEpisodePlatforms(user: User, body: unknown): Promise<{ id: string; number: number; title: string; platforms: string[] }[]> {
+  const keys = z.array(z.enum(PLATFORM_KEYS as [string, ...string[]], { message: `Platforms: ${PLATFORM_KEYS.join(", ")}` }));
+  const f = check(z.object({ episodeIds: z.array(uuid).min(1).max(200), on: keys.optional(), off: keys.optional() }), body);
+  const out = [];
+  for (const id of f.episodeIds) {
+    const e = await ownEpisode(user, id);
+    const platforms = [...(e.platforms ?? []).filter((k) => !f.off?.includes(k)), ...(f.on ?? []).filter((k) => !e.platforms?.includes(k) && !f.off?.includes(k))];
+    const next = await updateEpisode(user, id, { platforms });
+    out.push({ id: next.id, number: next.number, title: next.title, platforms: next.platforms });
+  }
+  return out;
 }
