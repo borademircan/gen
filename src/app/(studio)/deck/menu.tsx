@@ -6,7 +6,27 @@ import { cn } from "@/components/ui";
 
 export type MenuItem =
   | { heading: string }
-  | { key: string; label: string; icon?: ReactNode; note?: string; active?: boolean; onSelect: () => void };
+  | { key: string; label: string; icon?: ReactNode; note?: string; active?: boolean; onSelect: () => void; keepOpen?: boolean };
+
+/** Long lists show this many, then a "Show more" row. */
+export const SHOW_FIRST = 5;
+
+/**
+ * The part of a list to show: the first SHOW_FIRST unless `all`, or everything when the chosen
+ * entry sits past them (so what you are looking at is never hidden). `more` is how many are hidden.
+ */
+export function firstFew<T>(list: T[], all: boolean, chosen?: (t: T) => boolean): { shown: T[]; more: number; long: boolean } {
+  const long = list.length > SHOW_FIRST;
+  if (!long || all || (chosen && list.slice(SHOW_FIRST).some(chosen))) return { shown: list, more: 0, long };
+  return { shown: list.slice(0, SHOW_FIRST), more: list.length - SHOW_FIRST, long };
+}
+
+/** The "Show N more" / "Show fewer" row for a menu list (it keeps the menu open). */
+export function moreItem(key: string, more: number, setAll: (all: boolean) => void): MenuItem {
+  return more
+    ? { key: `${key}:more`, label: `Show ${more} more`, keepOpen: true, onSelect: () => setAll(true) }
+    : { key: `${key}:less`, label: "Show fewer", keepOpen: true, onSelect: () => setAll(false) };
+}
 
 /**
  * A small pop-up list anchored to a button. Drawn on <body> (fixed), so scrolling rows such as
@@ -90,7 +110,7 @@ export function Menu({
             aria-selected={Boolean(it.active)}
             onClick={() => {
               it.onSelect();
-              onClose();
+              if (!it.keepOpen) onClose();
             }}
             className={cn(
               "flex w-full items-center justify-between gap-4 rounded-control px-2 py-1.5 text-left whitespace-nowrap outline-none hover:bg-surface-3 focus-visible:bg-surface-3",

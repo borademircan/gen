@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useContext, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChatPanelContext, ChatToggle } from "@/components/chat-toggle";
-import { Button, Icon, IconButton, cn, type IconName } from "@/components/ui";
+import { Button, Icon, IconButton, IconLink, cn, type IconName } from "@/components/ui";
 import type { FiledKind } from "@/lib/folders";
 import type { GenerationView } from "@/lib/generations";
 import { useAssistant } from "../assistant";
@@ -15,7 +15,7 @@ import { StudioCover } from "../studio/studio-cover";
 import { AssetPreview, PendingState } from "../generation-card";
 import { useGenerationStreams } from "../use-generation-streams";
 import { ChatBox } from "./chat-box";
-import { Menu, useMenu, type MenuItem } from "./menu";
+import { Menu, firstFew, moreItem, useMenu, type MenuItem } from "./menu";
 import { SideColumn, SideResizer, useSideWidth, useWide, type Note } from "./side-column";
 import type { DeckData, DeckWork } from "./types";
 
@@ -110,6 +110,8 @@ export function Deck({ data }: { data: DeckData }) {
   );
 
   const modelChoices = data.modelNames.filter((m) => !type.kind || m.kind === type.kind);
+  const [allModels, setAllModels] = useState(false);
+  const models = firstFew(modelChoices, allModels, (m) => m.id === filters.model);
   const typeItems: MenuItem[] = [
     ...TYPES.map((t) => ({
       key: t.value ?? "all",
@@ -124,7 +126,8 @@ export function Deck({ data }: { data: DeckData }) {
       ? [
           { heading: "Model" },
           { key: "m:any", label: "Any model", active: !filters.model, onSelect: () => go({ model: null }) },
-          ...modelChoices.map((m) => ({ key: `m:${m.id}`, label: m.name, active: filters.model === m.id, onSelect: () => go({ model: m.id }) })),
+          ...models.shown.map((m) => ({ key: `m:${m.id}`, label: m.name, active: filters.model === m.id, onSelect: () => go({ model: m.id }) })),
+          ...(models.long ? [moreItem("m", models.more, setAllModels)] : []),
         ]
       : []),
     { heading: "Status" },
@@ -211,6 +214,17 @@ export function Deck({ data }: { data: DeckData }) {
               )}
             </>
           )}
+          {view.kind === "project" && (
+            <IconLink
+              href={`/api/folders/${view.folderId ?? view.projectId}/download`}
+              download
+              icon="download"
+              label={`Download all of “${viewName}” (library items, in its folders)`}
+              tip="bottom"
+              variant="ghost"
+              size="sm"
+            />
+          )}
           <ChatToggle variant="ghost" size="sm" busy={a.busy} />
         </div>
 
@@ -247,6 +261,7 @@ export function Deck({ data }: { data: DeckData }) {
                         id={it.id}
                         name={"assets" in it ? null : it.name}
                         deletable={!("assets" in it) || it.status === "succeeded" || it.status === "failed"}
+                        downloadable={"assets" in it && it.status === "succeeded" && it.assets.length > 0}
                         projects={data.projects}
                         filed={data.filed[key] ?? []}
                         onDeleted={() => setGone((g) => new Set(g).add(key))}
@@ -428,6 +443,7 @@ function TileActions({
   id,
   name,
   deletable,
+  downloadable,
   projects,
   filed,
   onDeleted,
@@ -436,6 +452,7 @@ function TileActions({
   id: string;
   name: string | null;
   deletable: boolean;
+  downloadable: boolean;
   projects: DeckData["projects"];
   filed: string[];
   onDeleted: () => void;
@@ -443,6 +460,9 @@ function TileActions({
   const d = DELETE[kind];
   return (
     <div className="absolute top-1.5 right-1.5 flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      {downloadable && (
+        <IconLink href={`/api/generations/${id}/download`} download icon="download" label="Download" tip="bottom" variant="glass" size="sm" />
+      )}
       <FileButtons kind={kind} id={id} projects={projects} filed={filed} />
       {deletable && <DeleteTileButton url={`${d.url}${id}`} label={d.label} question={d.question(name)} onDone={onDeleted} />}
     </div>

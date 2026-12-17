@@ -7,6 +7,7 @@ import { Icon, cn, type IconName } from "@/components/ui";
 import { RibbonLogo } from "@/app/landing/ribbon-logo";
 import type { ProjectNode } from "@/lib/folders";
 import { CollapseButton } from "../collapse-button";
+import { firstFew } from "./menu";
 
 const NAV_COOKIE = "gen-nav";
 
@@ -49,6 +50,15 @@ export function DeckSidebar({
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(projectId ? [projectId] : []));
   /** The open name box: a new project (parent null) or a new folder in a project. */
   const [creating, setCreating] = useState<{ parent: string | null } | null>(null);
+  const [allProjects, setAllProjects] = useState(false);
+  const [allFolders, setAllFolders] = useState<Set<string>>(() => new Set());
+  const shownProjects = firstFew(projects, allProjects, (p) => p.id === projectId);
+  const moreRow = (key: string, more: number, onClick: () => void) => (
+    <button key={key} type="button" onClick={onClick} className={cn(row(false), "text-micro text-ink-faint md:group-data-[collapsed=true]:hidden")}>
+      <Icon name={more ? "chevronDown" : "chevronUp"} className="size-3.5 shrink-0" />
+      <span className="truncate">{more ? `Show ${more} more` : "Show fewer"}</span>
+    </button>
+  );
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -190,8 +200,9 @@ export function DeckSidebar({
         </div>
         {creating?.parent === null && nameBox}
         {projects.length === 0 && !creating && <p className="px-2.5 text-micro text-ink-faint md:group-data-[collapsed=true]:hidden">Group work into projects and folders.</p>}
-        {projects.map((p) => {
+        {shownProjects.shown.map((p) => {
           const open = expanded.has(p.id);
+          const folders = firstFew(p.folders, allFolders.has(p.id), (f) => f.id === folderId);
           const active = projectId === p.id && !folderId;
           return (
             <div key={p.id}>
@@ -236,19 +247,29 @@ export function DeckSidebar({
               </div>
               {open && (
                 <div className="ml-[22px] flex flex-col gap-0.5 border-l border-line pl-1.5 md:group-data-[collapsed=true]:hidden">
-                  {p.folders.map((f) => (
+                  {folders.shown.map((f) => (
                     <Link key={f.id} href={`/?project=${p.id}&folder=${f.id}`} aria-current={folderId === f.id ? "page" : undefined} className={row(folderId === f.id)}>
                       <Icon name="board" className="size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">{f.name}</span>
                       <span className="font-mono text-micro text-ink-faint tabular-nums">{f.items}</span>
                     </Link>
                   ))}
+                  {folders.long &&
+                    moreRow(`f:${p.id}`, folders.more, () =>
+                      setAllFolders((s) => {
+                        const n = new Set(s);
+                        if (folders.more) n.add(p.id);
+                        else n.delete(p.id);
+                        return n;
+                      }),
+                    )}
                   {creating?.parent === p.id && nameBox}
                 </div>
               )}
             </div>
           );
         })}
+        {shownProjects.long && moreRow("p", shownProjects.more, () => setAllProjects(Boolean(shownProjects.more)))}
       </div>
 
       {alerts}

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { IconButton, cn } from "@/components/ui";
 import type { FiledKind, ProjectNode } from "@/lib/folders";
-import { Menu, useMenu, type MenuItem } from "./deck/menu";
+import { Menu, firstFew, moreItem, useMenu, type MenuItem } from "./deck/menu";
 
 /**
  * "Add to project" and "Add to folder" for a design or Studio video tile. Each opens a list with a
@@ -15,6 +15,8 @@ export function FileButtons({ kind, id, projects, filed, className }: { kind: Fi
   const menu = useMenu();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [allProjects, setAllProjects] = useState(false);
+  const [allFolders, setAllFolders] = useState<Set<string>>(() => new Set());
   const inside = new Set(filed);
 
   async function toggle(folderId: string) {
@@ -32,9 +34,23 @@ export function FileButtons({ kind, id, projects, filed, className }: { kind: Fi
   }
 
   const row = (f: { id: string; name: string }): MenuItem => ({ key: f.id, label: f.name, active: inside.has(f.id), onSelect: () => void toggle(f.id) });
-  const projectItems: MenuItem[] = projects.length ? projects.map(row) : [{ heading: "No projects yet. Make one in the sidebar." }];
-  const folderItems: MenuItem[] = projects.some((p) => p.folders.length)
-    ? projects.filter((p) => p.folders.length).flatMap((p) => [{ heading: p.name }, ...p.folders.map(row)])
+  const shownProjects = firstFew(projects, allProjects);
+  const projectItems: MenuItem[] = projects.length
+    ? [...shownProjects.shown.map(row), ...(shownProjects.long ? [moreItem("p", shownProjects.more, setAllProjects)] : [])]
+    : [{ heading: "No projects yet. Make one in the sidebar." }];
+  const withFolders = projects.filter((p) => p.folders.length);
+  const folderItems: MenuItem[] = withFolders.length
+    ? withFolders.flatMap((p) => {
+        const f = firstFew(p.folders, allFolders.has(p.id));
+        const setAll = (all: boolean) =>
+          setAllFolders((s) => {
+            const n = new Set(s);
+            if (all) n.add(p.id);
+            else n.delete(p.id);
+            return n;
+          });
+        return [{ heading: p.name }, ...f.shown.map(row), ...(f.long ? [moreItem(`f:${p.id}`, f.more, setAll)] : [])];
+      })
     : [{ heading: "No folders yet. Make one inside a project in the sidebar." }];
 
   return (
