@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Badge, Button, Field, Input, Select, Textarea } from "@/components/ui";
+import { Badge, Button, Field, IconButton, Input, Select, Textarea } from "@/components/ui";
 import type { EpisodeView } from "@/lib/calendar";
 import { CAPTION_PLATFORMS, EPISODE_STATUSES, monthOf, statusOf, type Captions } from "@/lib/calendar-shared";
 
@@ -100,7 +100,7 @@ export function EpisodeForm({
 
   return (
     <form
-      className="mx-auto max-w-3xl space-y-6"
+      className="mx-auto max-w-3xl space-y-6 pb-40"
       onSubmit={(e) => {
         e.preventDefault();
         if (dirty) void save();
@@ -112,7 +112,8 @@ export function EpisodeForm({
         }
       }}
     >
-      <div className="flex items-center gap-3">
+      {/* Pinned at the top: the make box floats over the bottom of every page. */}
+      <div className="sticky top-2 z-10 flex items-center gap-3 rounded-card border border-line bg-surface-2/90 px-4 py-2.5 backdrop-blur">
         <Link href={back} className="text-caption text-ink-muted hover:text-ink">
           ‹ Calendar
         </Link>
@@ -120,9 +121,14 @@ export function EpisodeForm({
           <span className="size-2.5 shrink-0 rounded-full" style={{ background: s?.color }} />
           <span className="truncate">{s?.name}</span>
         </span>
-        <Badge dot tone={statusOf(f.status).tone} className="ml-auto">
+        <Badge dot tone={statusOf(f.status).tone}>
           {statusOf(f.status).label}
         </Badge>
+        <span className="ml-auto truncate text-caption text-ink-faint">{error ? <span className="text-danger">{error}</span> : dirty ? "Unsaved changes" : note}</span>
+        <IconButton icon="trash" label="Delete episode" tip="bottom" variant="ghost" onClick={remove} disabled={busy} />
+        <Button type="submit" variant="primary" size="sm" busy={busy} disabled={!dirty || busy}>
+          Save
+        </Button>
       </div>
 
       <div className="grid grid-cols-[6rem_1fr] gap-3">
@@ -202,15 +208,6 @@ export function EpisodeForm({
         <Input type="url" value={f.publishedUrl} onChange={(e) => set("publishedUrl", e.target.value)} placeholder="https://youtube.com/watch?v=…" />
       </Field>
 
-      <div className="sticky bottom-4 flex items-center gap-3 rounded-card border border-line bg-surface-2/90 px-4 py-3 backdrop-blur">
-        <Button variant="danger" icon="trash" onClick={remove} disabled={busy}>
-          Delete
-        </Button>
-        <span className="ml-auto text-caption text-ink-faint">{error ? <span className="text-danger">{error}</span> : dirty ? "Unsaved changes" : note}</span>
-        <Button type="submit" variant="primary" busy={busy} disabled={!dirty || busy}>
-          Save
-        </Button>
-      </div>
     </form>
   );
 }
