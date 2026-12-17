@@ -445,7 +445,9 @@ export const episodes = pgTable(
     // A day, not a moment: "2026-12-22". Null until it is scheduled.
     publishOn: date("publish_on", { mode: "string" }),
     publishedUrl: text("published_url").notNull().default(""),
-    // Text posted with the video, per platform (lib/calendar-shared.ts CAPTION_FIELDS).
+    // Where it's posted (keys of lib/calendar-shared.ts CAPTION_PLATFORMS), in the person's order.
+    platforms: jsonb("platforms").$type<string[]>().notNull().default(["youtube", "linkedin"]),
+    // Text posted with the video, per platform (lib/calendar-shared.ts CAPTION_PLATFORMS).
     captions: jsonb("captions").$type<Record<string, Record<string, string>>>().notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

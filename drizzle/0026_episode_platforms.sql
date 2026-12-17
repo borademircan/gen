@@ -1,0 +1,1 @@
+ALTER TABLE "episodes" ADD COLUMN "platforms" jsonb DEFAULT '["youtube","linkedin"]'::jsonb NOT NULL;

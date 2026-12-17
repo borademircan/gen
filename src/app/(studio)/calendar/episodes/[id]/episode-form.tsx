@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Badge, Button, Field, IconButton, Input, Select, Textarea } from "@/components/ui";
+import { Badge, Button, Field, IconButton, Input, Select, Textarea, cn } from "@/components/ui";
 import type { EpisodeView } from "@/lib/calendar";
-import { CAPTION_PLATFORMS, EPISODE_STATUSES, monthOf, statusOf, type Captions } from "@/lib/calendar-shared";
+import { CAPTION_PLATFORMS, EPISODE_STATUSES, fieldProblem, monthOf, platformOf, statusOf, tagList, type Captions } from "@/lib/calendar-shared";
 
-type Fields = Pick<EpisodeView, "seriesId" | "number" | "title" | "status" | "publishOn" | "mainIdea" | "script" | "publishedUrl" | "captions">;
+type Fields = Pick<EpisodeView, "seriesId" | "number" | "title" | "status" | "publishOn" | "mainIdea" | "script" | "publishedUrl" | "platforms" | "captions">;
 
 const pick = (e: EpisodeView): Fields => ({
   seriesId: e.seriesId,
@@ -18,6 +18,7 @@ const pick = (e: EpisodeView): Fields => ({
   mainIdea: e.mainIdea,
   script: e.script,
   publishedUrl: e.publishedUrl,
+  platforms: e.platforms,
   captions: e.captions,
 });
 
@@ -76,9 +77,21 @@ export function EpisodeForm({
   const setCaption = (platform: string, field: string, value: string) =>
     set("captions", { ...f.captions, [platform]: { ...f.captions[platform], [field]: value } } as Captions);
 
+  /** Adds a platform (at the end), or takes it off after asking if it has text. */
+  function togglePlatform(key: string) {
+    if (!f.platforms.includes(key)) return set("platforms", [...f.platforms, key]);
+    const label = platformOf(key)?.label ?? key;
+    if (Object.values(f.captions[key] ?? {}).some((v) => v.trim()) && !confirm(`Take ${label} off this episode? Its text goes when you save.`)) return;
+    set("platforms", f.platforms.filter((k) => k !== key));
+  }
+  const problems = f.platforms.flatMap((k) => {
+    const p = platformOf(k);
+    return p ? p.fields.map((x) => fieldProblem(p, x, caption(k, x.key))).filter(Boolean) : [];
+  });
+
   /** Claude drafts the platform's fields from what is saved; they fill the form, unsaved. */
   async function draft(platform: string) {
-    if (dirty && changed.some((k) => k !== "captions")) return setError("Save first, so Claude drafts from what you've written.");
+    if (dirty && changed.some((k) => k !== "captions" && k !== "platforms")) return setError("Save first, so Claude drafts from what you've written.");
     setDrafting(platform);
     setError(null);
     const res = await fetch(`/api/episodes/${episode.id}/captions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ platform }) }).catch(() => null);
@@ -103,12 +116,12 @@ export function EpisodeForm({
       className="mx-auto max-w-3xl space-y-6 pb-40"
       onSubmit={(e) => {
         e.preventDefault();
-        if (dirty) void save();
+        if (dirty && !problems.length) void save();
       }}
       onKeyDown={(e) => {
         if ((e.metaKey || e.ctrlKey) && e.key === "s") {
           e.preventDefault();
-          if (dirty && !busy) void save();
+          if (dirty && !busy && !problems.length) void save();
         }
       }}
     >
@@ -126,7 +139,7 @@ export function EpisodeForm({
         </Badge>
         <span className="ml-auto truncate text-caption text-ink-faint">{error ? <span className="text-danger">{error}</span> : dirty ? "Unsaved changes" : note}</span>
         <IconButton icon="trash" label="Delete episode" tip="bottom" variant="ghost" onClick={remove} disabled={busy} />
-        <Button type="submit" variant="primary" size="sm" busy={busy} disabled={!dirty || busy}>
+        <Button type="submit" variant="primary" size="sm" busy={busy} disabled={!dirty || busy || problems.length > 0}>
           Save
         </Button>
       </div>
@@ -179,23 +192,48 @@ export function EpisodeForm({
 
       <section className="space-y-4">
         <h2 className="text-body font-medium text-ink">Captions</h2>
-        {CAPTION_PLATFORMS.map((p) => (
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Posts to">
+          <span className="mr-1 text-caption text-ink-muted">Posts to</span>
+          {CAPTION_PLATFORMS.map((p) => {
+            const on = f.platforms.includes(p.key);
+            return (
+              <button
+                key={p.key}
+                type="button"
+                aria-pressed={on}
+                title={on ? `Take ${p.label} off this episode` : `Add ${p.label}`}
+                onClick={() => togglePlatform(p.key)}
+                className={cn(
+                  "rounded-full border px-2.5 py-1 text-caption",
+                  on ? "border-accent/50 bg-accent-soft text-ink" : "border-dashed border-line-strong text-ink-faint hover:text-ink",
+                )}
+              >
+                {on ? "✓ " : "+ "}
+                {p.label}
+              </button>
+            );
+          })}
+        </div>
+        {f.platforms.length === 0 && <p className="text-caption text-ink-faint">Pick where this episode goes to write its captions.</p>}
+        {f.platforms.map((k) => platformOf(k)).filter((p) => p !== undefined).map((p) => (
           <div key={p.key} className="space-y-3 rounded-card border border-line p-4">
             <div className="flex items-center gap-2">
               <h3 className="text-caption font-medium text-ink-soft">{p.label}</h3>
               <Button size="sm" variant="ghost" icon="sparkles" className="ml-auto" busy={drafting === p.key} disabled={drafting !== null || busy} onClick={() => void draft(p.key)}>
                 Draft with Claude
               </Button>
+              <IconButton icon="x" label={`Take ${p.label} off this episode`} tip="bottom" variant="ghost" size="sm" onClick={() => togglePlatform(p.key)} />
             </div>
             {p.fields.map((x) => {
               const value = caption(p.key, x.key);
-              const hint = `${value.length.toLocaleString("en")} / ${x.max.toLocaleString("en")}`;
+              const count = x.maxTags ? `${tagList(value).length} / ${x.maxTags} · ` : "";
+              const hint = `${x.hint} · ${count}${value.length.toLocaleString("en")} / ${x.max.toLocaleString("en")}`;
               return (
-                <Field key={x.key} label={x.label} hint={hint}>
+                <Field key={x.key} label={x.label} hint={hint} error={fieldProblem(p, x, value) ?? undefined}>
                   {x.long ? (
                     <Textarea value={value} onChange={(e) => setCaption(p.key, x.key, e.target.value)} maxLength={x.max} className="min-h-32" />
                   ) : (
-                    <Input value={value} onChange={(e) => setCaption(p.key, x.key, e.target.value)} maxLength={x.max} />
+                    <Input type={x.kind === "url" ? "url" : "text"} value={value} onChange={(e) => setCaption(p.key, x.key, e.target.value)} maxLength={x.max} />
                   )}
                 </Field>
               );

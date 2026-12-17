@@ -11,7 +11,7 @@ import { AGENT_NODE_TYPES, createBoardFromNodes, getCanvas, listCanvases, quoteC
 import { addToFolder, createFolder, listFolders, removeFromFolder } from "@/lib/folders";
 import { trainCharacterFromAssets } from "@/lib/graph";
 import { createEpisode, createSeries, episodeContent, getEpisode, listSeries, setEpisodeItem, updateEpisode, updateSeries, type EpisodeView } from "@/lib/calendar";
-import { CAPTION_PLATFORMS, EPISODE_STATUSES, hasCaptions } from "@/lib/calendar-shared";
+import { CAPTION_PLATFORMS, EPISODE_STATUSES, PLATFORM_KEYS, captionsDone } from "@/lib/calendar-shared";
 import { createDesign, designForAgent, editDesign, exportDesign, getDesign, listDesigns } from "@/lib/design";
 import { addLayers, changeLayer, DESIGN_SIZES, emptyDesign } from "@/lib/design-doc";
 import { createSong } from "@/lib/music";
@@ -144,7 +144,9 @@ Designs (still images made of layers: posters, covers, reel and story cards, thu
 Calendar (series of episodes, each with a publish day): see them with list_series and get_episode; link an episode as [Ep N · title](/calendar/episodes/<id>) and the calendar as [Calendar](/calendar). When the person is on an episode's page, that's the episode they mean.
 - create_series, update_series, add_episodes (several at once: title, main idea, script, day, status), update_episode (any field, captions too) and link_to_episode (a library item, design or Studio video as its video, thumbnail or voice) are free. Deleting series or episodes is done on the Calendar page, not by you.
 - To plan a series, agree the episode list with the person first (a short table: number, title, main idea, day), then add them in one add_episodes call.
-- Captions: write them yourself and save them with update_episode, within each platform's limits (${CAPTION_PLATFORMS.map((p) => `${p.label}: ${p.fields.map((f) => `${f.key} ≤ ${f.max}`).join(", ")}`).join("; ")}). Base them on the episode's title, main idea and script.
+- Platforms: each episode has its own list of where it's posted (platforms, keys: ${PLATFORM_KEYS.join(", ")}). Add or take one off with update_episode's platforms (the whole list; taking one off drops its captions). A new episode starts with the series' last episode's list.
+- Captions: write them yourself and save them with update_episode, only for the episode's platforms, each in that platform's own style and within its limits. Base them on the episode's title, main idea and script. Per platform, its fields (key: label, limit) and style:
+${CAPTION_PLATFORMS.map((p) => `  - ${p.key}: ${p.fields.map((f) => `${f.key} ≤ ${f.max}${f.maxTags ? ` (at most ${f.maxTags}, comma-separated)` : f.kind === "tags" ? " (comma-separated)" : ""}${f.kind === "url" ? " (a full link or empty)" : ""}`).join(", ")}. ${p.guide}`).join("\n")}
 
 Making a whole video from a script (in a Studio project: the open one, or create_studio_project with the right shape):
 1. Plan first: split the script into scenes, and for each give its picture (stock, a library item, a title card, or a generated clip), its length, and its voice-over line. Show the plan as a short table and agree it with the person.
@@ -570,7 +572,7 @@ const TOOLS = {
     shape: { designId: id },
   },
   list_series: {
-    description: "Lists your series with their episodes in order: id, number, title, status, publish day, and whether each has a video, a thumbnail and captions yet.",
+    description: "Lists your series with their episodes in order: id, number, title, status, publish day, platforms, and whether each has a video, a thumbnail and captions for all its platforms yet.",
     shape: {},
   },
   get_episode: {
@@ -615,7 +617,8 @@ const TOOLS = {
       number: z.number().int().min(0).max(9999).optional(),
       seriesId: id.optional().describe("Move it to another series"),
       publishedUrl: z.string().optional().describe("The link once it's out, or empty"),
-      captions: z.record(z.string(), z.record(z.string(), z.string())).optional().describe("{ youtube: { title, description, tags }, linkedin: { text } }"),
+      platforms: z.array(z.enum(PLATFORM_KEYS as [string, ...string[]])).optional().describe("Where it's posted: the whole list, in order"),
+      captions: z.record(z.string(), z.record(z.string(), z.string())).optional().describe("Per platform key, its fields, e.g. { instagram: { caption, hashtags }, youtube: { title, description, tags } }"),
     },
   },
   link_to_episode: {
@@ -980,7 +983,7 @@ export async function dismissQuote(user: User, sessionId: string, quoteId: strin
 /** A size preset, or width and height, from a design tool's input. */
 /** An episode's fields for the assistant, with its link (without the board's has-video marks). */
 function episodeForAgent(e: EpisodeView) {
-  return { id: e.id, seriesId: e.seriesId, number: e.number, title: e.title, status: e.status, publishOn: e.publishOn, mainIdea: e.mainIdea, script: e.script, captions: e.captions, publishedUrl: e.publishedUrl, link: `/calendar/episodes/${e.id}` };
+  return { id: e.id, seriesId: e.seriesId, number: e.number, title: e.title, status: e.status, publishOn: e.publishOn, mainIdea: e.mainIdea, script: e.script, platforms: e.platforms, captions: e.captions, publishedUrl: e.publishedUrl, link: `/calendar/episodes/${e.id}` };
 }
 
 function designSize(input: Record<string, unknown>): { width?: unknown; height?: unknown } {
@@ -1169,7 +1172,8 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
               publishOn: e.publishOn,
               hasVideo: e.has.video,
               hasThumbnail: e.has.thumbnail,
-              hasCaptions: hasCaptions(e.captions),
+              platforms: e.platforms,
+              captionsDone: captionsDone(e),
               link: `/calendar/episodes/${e.id}`,
             })),
           })),
