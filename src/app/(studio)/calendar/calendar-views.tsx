@@ -5,8 +5,9 @@ import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore, type DragEvent } from "react";
 import { Badge, Button, Field, Icon, IconButton, Input, Textarea, cn } from "@/components/ui";
 import { Modal } from "@/components/ui/overlay";
-import type { EpisodeView, SeriesView } from "@/lib/calendar";
-import { SERIES_COLORS, dayLabel, hasCaptions, monthGrid, statusOf, today } from "@/lib/calendar-shared";
+import type { EpisodeThumb, EpisodeView, SeriesView } from "@/lib/calendar";
+import { SERIES_COLORS, captionsDone, dayLabel, missingParts, monthGrid, statusOf, today } from "@/lib/calendar-shared";
+import { DesignThumb } from "../designs/design-thumb";
 import { Menu, useMenu } from "../deck/menu";
 
 const noSubscribe = () => () => {};
@@ -36,8 +37,32 @@ function useAddEpisode() {
 
 const epLabel = (e: EpisodeView) => `Ep ${e.number}${e.title ? ` · ${e.title}` : ""}`;
 
-/** An episode on the calendar: its series colour, number and title; drag it to another day. */
-function EpisodeChip({ e, s, onDragStart }: { e: EpisodeView; s: SeriesView; onDragStart: (ev: DragEvent, id: string) => void }) {
+type Thumbs = { thumbs: Record<string, EpisodeThumb>; designImages: Record<string, string> };
+
+/** An episode's thumbnail at 16:9, or nothing if it has none. */
+function Thumb({ thumb, designImages, className }: { thumb?: EpisodeThumb; designImages: Record<string, string>; className?: string }) {
+  if (!thumb) return null;
+  return (
+    <span className={cn("flex aspect-video items-center justify-center overflow-hidden rounded-[4px] bg-black", className)}>
+      {"url" in thumb ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={thumb.url} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
+      ) : (
+        <DesignThumb doc={thumb.doc} images={designImages} className="max-h-full" />
+      )}
+    </span>
+  );
+}
+
+/** An amber dot naming what the episode still lacks; nothing when it's complete or published. */
+function MissingDot({ e }: { e: EpisodeView }) {
+  const missing = missingParts(e);
+  if (!missing.length) return null;
+  return <span title={`Missing: ${missing.join(", ")}`} aria-label={`Missing: ${missing.join(", ")}`} className="size-1.5 shrink-0 rounded-full bg-warning" />;
+}
+
+/** An episode on the calendar: its thumbnail, series colour, number and title; drag it to another day. */
+function EpisodeChip({ e, s, onDragStart, thumbs, designImages }: { e: EpisodeView; s: SeriesView; onDragStart: (ev: DragEvent, id: string) => void } & Thumbs) {
   const status = statusOf(e.status);
   return (
     <Link
@@ -47,11 +72,15 @@ function EpisodeChip({ e, s, onDragStart }: { e: EpisodeView; s: SeriesView; onD
       title={`${s.name} · ${epLabel(e)} · ${status.label}`}
       style={{ borderLeftColor: s.color }}
       className={cn(
-        "block truncate rounded-chip border-l-[3px] bg-white/[0.06] px-1.5 py-1 text-micro text-ink-soft hover:bg-white/[0.1] hover:text-ink",
+        "block space-y-1 rounded-chip border-l-[3px] bg-white/[0.06] px-1.5 py-1 text-micro text-ink-soft hover:bg-white/[0.1] hover:text-ink",
         e.status === "published" && "opacity-60",
       )}
     >
-      {epLabel(e)}
+      <Thumb thumb={thumbs[e.id]} designImages={designImages} />
+      <span className="flex items-center gap-1">
+        <span className="min-w-0 flex-1 truncate">{epLabel(e)}</span>
+        <MissingDot e={e} />
+      </span>
     </Link>
   );
 }
@@ -60,7 +89,7 @@ function EpisodeChip({ e, s, onDragStart }: { e: EpisodeView; s: SeriesView; onD
  * The month grid: each episode on its publish day, and the ones with no day below it. Drag an
  * episode onto a day (or onto "Not scheduled") to move it; "+" on a day adds an episode there.
  */
-export function MonthView({ month, series }: { month: string; series: SeriesView[] }) {
+export function MonthView({ month, series, thumbs, designImages }: { month: string; series: SeriesView[] } & Thumbs) {
   const router = useRouter();
   const menu = useMenu();
   const { add, busy } = useAddEpisode();
@@ -148,7 +177,7 @@ export function MonthView({ month, series }: { month: string; series: SeriesView
                   />
                 </div>
                 {onDay(day).map(({ e, s }) => (
-                  <EpisodeChip key={e.id} e={e} s={s} onDragStart={dragStart} />
+                  <EpisodeChip key={e.id} e={e} s={s} onDragStart={dragStart} thumbs={thumbs} designImages={designImages} />
                 ))}
               </div>
             ))}
@@ -163,7 +192,7 @@ export function MonthView({ month, series }: { month: string; series: SeriesView
         ) : (
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-6">
             {unscheduled.map(({ e, s }) => (
-              <EpisodeChip key={e.id} e={e} s={s} onDragStart={dragStart} />
+              <EpisodeChip key={e.id} e={e} s={s} onDragStart={dragStart} thumbs={thumbs} designImages={designImages} />
             ))}
           </div>
         )}
@@ -183,7 +212,7 @@ export function MonthView({ month, series }: { month: string; series: SeriesView
 }
 
 /** Each series with its episodes in order: number, title, status and day. */
-export function SeriesBoard({ series }: { series: SeriesView[] }) {
+export function SeriesBoard({ series, thumbs, designImages, missingOnly }: { series: SeriesView[]; missingOnly?: boolean } & Thumbs) {
   const { add, busy } = useAddEpisode();
   const [adding, setAdding] = useState<string | null>(null);
   return (
@@ -197,7 +226,7 @@ export function SeriesBoard({ series }: { series: SeriesView[] }) {
               {s.description && <p className="text-caption text-ink-muted">{s.description}</p>}
             </div>
             <span className="mt-1 text-micro text-ink-faint tabular-nums">
-              {s.episodes.filter((e) => e.status === "published").length}/{s.episodes.length} published
+              {missingOnly ? `${s.episodes.length} missing content` : `${s.episodes.filter((e) => e.status === "published").length}/${s.episodes.length} published`}
             </span>
             <SeriesButton series={s} />
             <Button
@@ -221,8 +250,12 @@ export function SeriesBoard({ series }: { series: SeriesView[] }) {
                 const status = statusOf(e.status);
                 return (
                   <li key={e.id} className="border-b border-line last:border-b-0">
-                    <Link href={`/calendar/episodes/${e.id}`} className="grid grid-cols-[3.5rem_1fr_auto_auto_7rem] items-center gap-3 px-4 py-2.5 hover:bg-white/[0.04]">
-                      <span className="font-mono text-caption text-ink-faint tabular-nums">Ep {e.number}</span>
+                    <Link href={`/calendar/episodes/${e.id}`} className="grid grid-cols-[3.5rem_5.5rem_1fr_auto_auto_7rem] items-center gap-3 px-4 py-2.5 hover:bg-white/[0.04]">
+                      <span className="flex items-center gap-1.5 font-mono text-caption text-ink-faint tabular-nums">
+                        Ep {e.number}
+                        <MissingDot e={e} />
+                      </span>
+                      {thumbs[e.id] ? <Thumb thumb={thumbs[e.id]} designImages={designImages} /> : <span className="aspect-video rounded-[4px] border border-dashed border-line" />}
                       <span className="min-w-0">
                         <span className="block truncate text-body text-ink">{e.title || "Untitled episode"}</span>
                         {e.mainIdea && <span className="block truncate text-caption text-ink-faint">{e.mainIdea}</span>}
@@ -232,7 +265,7 @@ export function SeriesBoard({ series }: { series: SeriesView[] }) {
                           [
                             ["video", "Video", e.has.video],
                             ["image", "Thumbnail", e.has.thumbnail],
-                            ["text", "Captions", hasCaptions(e.captions)],
+                            ["text", "Captions", captionsDone(e)],
                           ] as const
                         ).map(([icon, label, on]) => (
                           <span key={label} title={`${label}: ${on ? "yes" : "not yet"}`}>

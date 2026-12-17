@@ -39,13 +39,41 @@ describe("dates", () => {
 
 describe("episode content", () => {
   it("gives each kind of item its role", async () => {
-    const { roleFor, hasCaptions } = await import("./calendar-shared");
+    const { roleFor, captionsDone } = await import("./calendar-shared");
     expect(roleFor("design")).toBe("thumbnail");
     expect(roleFor("studio")).toBe("video");
     expect(roleFor("generation", "lipsync")).toBe("video");
     expect(roleFor("generation", "image")).toBe("thumbnail");
     expect(roleFor("generation", "tts")).toBe("voice");
-    expect(hasCaptions({ youtube: { title: "  " } })).toBe(false);
-    expect(hasCaptions({ linkedin: { text: "Hi" } })).toBe(true);
+    expect(captionsDone({ platforms: ["youtube"], captions: { youtube: { title: "  " } } })).toBe(false);
+    expect(captionsDone({ platforms: ["linkedin"], captions: { linkedin: { text: "Hi" } } })).toBe(true);
+    expect(captionsDone({ platforms: ["linkedin", "threads"], captions: { linkedin: { text: "Hi" } } })).toBe(false);
+    expect(captionsDone({ platforms: [], captions: {} })).toBe(false);
+  });
+});
+
+describe("missing content", () => {
+  it("lists what an unpublished episode lacks", async () => {
+    const { missingParts } = await import("./calendar-shared");
+    const e = { status: "script", has: { video: true, thumbnail: false }, platforms: ["linkedin"], captions: {} };
+    expect(missingParts(e)).toEqual(["thumbnail", "captions"]);
+    expect(missingParts({ ...e, status: "published" })).toEqual([]);
+    expect(missingParts({ ...e, has: { video: true, thumbnail: true }, captions: { linkedin: { text: "Hi" } } })).toEqual([]);
+  });
+});
+
+describe("platform checks", () => {
+  it("caps Instagram hashtags and checks Pinterest links", async () => {
+    const { fieldProblem, platformOf, tagList } = await import("./calendar-shared");
+    const ig = platformOf("instagram")!;
+    expect(tagList("#ai, agents,, #tools ")).toEqual(["ai", "agents", "tools"]);
+    expect(fieldProblem(ig, ig.fields[1], "a,b,c,d,e")).toBeNull();
+    expect(fieldProblem(ig, ig.fields[1], "a,b,c,d,e,f")).toMatch(/at most 5/);
+    const pin = platformOf("pinterest")!;
+    const link = pin.fields.find((f) => f.key === "link")!;
+    expect(fieldProblem(pin, link, "example.com")).toMatch(/full link/);
+    expect(fieldProblem(pin, link, "https://example.com/v")).toBeNull();
+    const snap = platformOf("snapchat")!;
+    expect(fieldProblem(snap, snap.fields[0], "x".repeat(161))).toMatch(/160/);
   });
 });

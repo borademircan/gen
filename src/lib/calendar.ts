@@ -1,9 +1,9 @@
 import "server-only";
-import { and, asc, eq, inArray, max } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
-import { CAPTION_PLATFORMS, DAY, EPISODE_STATUSES, SERIES_COLORS, roleFor, type Captions, type EpisodeItemKind, type ItemRole } from "@/lib/calendar-shared";
+import { CAPTION_PLATFORMS, DAY, DEFAULT_PLATFORMS, EPISODE_STATUSES, PLATFORM_KEYS, SERIES_COLORS, fieldProblem, platformOf, roleFor, tagList, type Captions, type EpisodeItemKind, type ItemRole } from "@/lib/calendar-shared";
 import { runClaude } from "@/lib/claude-cli";
 import { designImageUrls, designsByIds, type Design } from "@/lib/design";
 import { listGenerations, type GenerationView } from "@/lib/generations";
@@ -24,6 +24,8 @@ export type EpisodeView = {
   status: string;
   publishOn: string | null;
   publishedUrl: string;
+  /** Where it's posted (platform keys), in order. */
+  platforms: string[];
   captions: Captions;
   /** What is linked to it, by role (filled in by listSeries). */
   has: { video: boolean; thumbnail: boolean };
@@ -44,6 +46,7 @@ const episodeView = (e: typeof episodes.$inferSelect): EpisodeView => ({
   status: e.status,
   publishOn: e.publishOn,
   publishedUrl: e.publishedUrl,
+  platforms: (e.platforms ?? []).filter((k) => PLATFORM_KEYS.includes(k)),
   captions: e.captions ?? {},
   has: { video: false, thumbnail: false },
   updatedAt: e.updatedAt.toISOString(),
@@ -143,19 +146,28 @@ const episodeFields = z.object({
   status: z.enum(STATUS_VALUES, { message: "Pick a status" }),
   publishOn: z.string().regex(DAY, "Pick a day").nullable(),
   publishedUrl: z.union([z.literal(""), z.string().url("Enter the full link, starting with https://").max(2000)]),
-  captions: z.object(
-    Object.fromEntries(
-      CAPTION_PLATFORMS.map((p) => [
-        p.key,
-        z.object(Object.fromEntries(p.fields.map((f) => [f.key, z.string().max(f.max, `Keep the ${p.label} ${f.label.toLowerCase()} under ${f.max.toLocaleString("en")} characters`).optional()]))).strict().optional(),
-      ]),
-    ),
-  ).strict(),
+  platforms: z.array(z.enum(PLATFORM_KEYS as [string, ...string[]], { message: "Unknown platform" })).max(PLATFORM_KEYS.length),
+  // Each platform's fields, checked against that platform's limits (calendar-shared.ts fieldProblem).
+  captions: z
+    .object(Object.fromEntries(CAPTION_PLATFORMS.map((p) => [p.key, z.object(Object.fromEntries(p.fields.map((f) => [f.key, z.string().optional()]))).strict().optional()])))
+    .strict()
+    .superRefine((c, ctx) => {
+      for (const p of CAPTION_PLATFORMS)
+        for (const f of p.fields) {
+          const problem = fieldProblem(p, f, (c as Captions)[p.key]?.[f.key] ?? "");
+          if (problem) ctx.addIssue({ code: "custom", message: problem });
+        }
+    }),
 });
 
-function cleanCaptions(c: Record<string, Record<string, string | undefined> | undefined>): Captions {
+/** The captions to store: only the episode's platforms, only fields with text, tags tidied. */
+function cleanCaptions(c: Record<string, Record<string, string | undefined> | undefined>, platforms: string[]): Captions {
   const out: Captions = {};
-  for (const [platform, fields] of Object.entries(c)) {
+  for (const [platform, raw] of Object.entries(c)) {
+    if (!platforms.includes(platform)) continue;
+    const fields = Object.fromEntries(
+      Object.entries(raw ?? {}).map(([k, v]) => [k, platformOf(platform)?.fields.find((f) => f.key === k)?.kind === "tags" && v ? tagList(v).join(", ") : v]),
+    );
     const kept = Object.fromEntries(Object.entries(fields ?? {}).filter((x): x is [string, string] => Boolean(x[1]?.trim())));
     if (Object.keys(kept).length) out[platform] = kept;
   }
@@ -166,10 +178,11 @@ function cleanCaptions(c: Record<string, Record<string, string | undefined> | un
 export async function createEpisode(user: User, body: unknown): Promise<EpisodeView> {
   const f = check(episodeFields.pick({ seriesId: true, title: true, publishOn: true }).partial({ title: true, publishOn: true }), body);
   const s = await ownSeries(user, f.seriesId);
-  const [{ last }] = await db().select({ last: max(episodes.number) }).from(episodes).where(eq(episodes.seriesId, s.id));
+  const [prev] = await db().select({ number: episodes.number, platforms: episodes.platforms }).from(episodes).where(eq(episodes.seriesId, s.id)).orderBy(desc(episodes.number)).limit(1);
   const [e] = await db()
     .insert(episodes)
-    .values({ seriesId: s.id, number: (last ?? 0) + 1, title: f.title?.trim() ?? "", publishOn: f.publishOn ?? null })
+    // A new episode goes where the series' last one went.
+    .values({ seriesId: s.id, number: (prev?.number ?? 0) + 1, title: f.title?.trim() ?? "", publishOn: f.publishOn ?? null, platforms: prev?.platforms ?? DEFAULT_PLATFORMS })
     .returning();
   return episodeView(e);
 }
@@ -194,7 +207,10 @@ export async function updateEpisode(user: User, id: unknown, body: unknown): Pro
       ...rest,
       ...(rest.title !== undefined ? { title: rest.title.trim() } : {}),
       // Empty fields are dropped, so the stored captions hold only text.
-      ...(captions !== undefined ? { captions: cleanCaptions(captions) } : {}),
+      // Taking a platform off drops its text too.
+      ...(captions !== undefined || rest.platforms !== undefined
+        ? { captions: cleanCaptions(captions ?? e.captions ?? {}, rest.platforms ?? e.platforms ?? []) }
+        : {}),
       updatedAt: new Date(),
     })
     .where(eq(episodes.id, e.id))
@@ -295,16 +311,16 @@ export async function episodeContent(user: User, episodeId: string): Promise<Epi
 export async function draftCaptions(user: User, episodeId: unknown, platform: unknown): Promise<Record<string, string>> {
   const e = await ownEpisode(user, episodeId);
   const p = CAPTION_PLATFORMS.find((x) => x.key === platform);
-  if (!p) throw new InputError("Pick YouTube or LinkedIn");
+  if (!p) throw new InputError("Unknown platform");
   const [s] = await db().select().from(series).where(eq(series.id, e.seriesId));
   if (!e.title.trim() && !e.mainIdea.trim() && !e.script.trim()) throw new InputError("Write a title, main idea or script first, so Claude knows what the episode is about");
 
-  const fields = p.fields.map((f) => `"${f.key}": ${f.label} (at most ${f.max} characters${f.key === "tags" ? ", comma-separated" : ""})`).join("; ");
+  const fields = p.fields
+    .map((f) => `"${f.key}": ${f.label} (at most ${f.max} characters${f.kind === "tags" ? `, comma-separated${f.maxTags ? `, at most ${f.maxTags}` : ""}` : ""}${f.kind === "url" ? ", a full https link or empty" : ""})`)
+    .join("; ");
   const system = [
     `You write the ${p.label} text that goes with a short video. Write in the language of the episode below.`,
-    p.key === "youtube"
-      ? "Title: specific and curiosity-led, no clickbait, no emojis. Description: two or three short paragraphs on what the viewer learns, then a one-line call to follow the series. Tags: 8 to 15 search phrases."
-      : "Post: a hook in the first line, then 3 to 6 short lines or bullets on the key point, a question to invite comments, and 3 to 5 hashtags at the end. Plain, confident, no hype.",
+    p.guide,
     `Reply with only a JSON object with these keys: ${fields}. No other text.`,
   ].join("\n");
   const prompt = [
@@ -312,6 +328,7 @@ export async function draftCaptions(user: User, episodeId: unknown, platform: un
     `Episode ${e.number}: ${e.title}`,
     e.mainIdea && `Main idea: ${e.mainIdea}`,
     e.script && `Script:\n${e.script.slice(0, 12_000)}`,
+    e.publishedUrl && `Published at: ${e.publishedUrl}`,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -324,5 +341,44 @@ export async function draftCaptions(user: User, episodeId: unknown, platform: un
   } catch {
     throw new InputError("Claude's draft didn't come back in the right shape. Try again.");
   }
-  return Object.fromEntries(p.fields.map((f) => [f.key, typeof parsed[f.key] === "string" ? (parsed[f.key] as string).slice(0, f.max) : ""]));
+  return Object.fromEntries(
+    p.fields.map((f) => {
+      let v = typeof parsed[f.key] === "string" ? (parsed[f.key] as string).trim() : "";
+      if (f.kind === "tags") v = tagList(v).slice(0, f.maxTags ?? 99).join(", ");
+      if (f.kind === "url" && !/^https?:\/\/\S+$/.test(v)) v = "";
+      return [f.key, v.slice(0, f.max)];
+    }),
+  );
+}
+
+/** An episode's thumbnail: a library image, or a design (drawn in the browser from its layers). */
+export type EpisodeThumb = { url: string } | { doc: Design["doc"] };
+
+/**
+ * Each episode's thumbnail (the one linked last), for the calendar, and the images its designs use.
+ * Episodes with no thumbnail, or whose thumbnail was deleted, are left out.
+ */
+export async function episodeThumbs(user: User, episodeIds: string[]): Promise<{ thumbs: Record<string, EpisodeThumb>; designImages: Record<string, string> }> {
+  if (!episodeIds.length) return { thumbs: {}, designImages: {} };
+  const links = await db()
+    .select()
+    .from(episodeItems)
+    .where(and(inArray(episodeItems.episodeId, episodeIds), eq(episodeItems.role, "thumbnail")))
+    .orderBy(desc(episodeItems.addedAt));
+  const ids = (k: EpisodeItemKind) => [...new Set(links.filter((l) => l.kind === k).map((l) => l.itemId))];
+  const [gens, designs] = await Promise.all([ids("generation").length ? listGenerations({ ids: ids("generation"), limit: 200 }) : Promise.resolve([]), designsByIds(user, ids("design"))]);
+  const thumbs: Record<string, EpisodeThumb> = {};
+  for (const l of links) {
+    if (thumbs[l.episodeId]) continue;
+    if (l.kind === "design") {
+      const d = designs.find((x) => x.id === l.itemId);
+      if (d) thumbs[l.episodeId] = { doc: d.doc };
+    } else if (l.kind === "generation") {
+      const g = gens.find((x) => x.id === l.itemId && (!x.privateTo || x.privateTo === user.id));
+      const a = g?.assets.find((x) => x.type === "image");
+      if (a) thumbs[l.episodeId] = { url: a.url.startsWith("/media/") ? `${a.url}?w=400` : a.url };
+    }
+  }
+  const used = designs.filter((d) => Object.values(thumbs).some((t) => "doc" in t && t.doc === d.doc));
+  return { thumbs, designImages: used.length ? await designImageUrls(used.map((d) => d.doc), true) : {} };
 }

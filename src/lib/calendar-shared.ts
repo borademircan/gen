@@ -71,29 +71,124 @@ export function monthGrid(month: string): { day: string; inMonth: boolean }[][] 
   return weeks;
 }
 
-/** Where an episode is posted, and the text each place takes (limits are the platforms' own). */
-export const CAPTION_PLATFORMS = [
+/** One piece of text a platform takes with the video. */
+export type CaptionField = {
+  key: string;
+  label: string;
+  max: number;
+  long: boolean;
+  hint: string;
+  /** "tags": a comma-separated list (maxTags caps the count); "url": a link. */
+  kind?: "tags" | "url";
+  maxTags?: number;
+};
+
+export type CaptionPlatformSpec = {
+  key: string;
+  label: string;
+  /** The first field is the one an episode needs before its captions count as done. */
+  fields: CaptionField[];
+  /** How Claude writes for this platform. */
+  guide: string;
+};
+
+/**
+ * Where an episode can be posted, and the text each place takes. Limits are each platform's own as
+ * of December 2026; where published figures disagree, the lower one is used (noted in the hint).
+ */
+export const CAPTION_PLATFORMS: CaptionPlatformSpec[] = [
+  {
+    key: "instagram",
+    label: "Instagram",
+    fields: [
+      { key: "caption", label: "Caption", max: 2200, long: true, hint: "Up to 2,200 characters; about the first 125 show before “more”" },
+      { key: "hashtags", label: "Hashtags", max: 300, long: false, kind: "tags", maxTags: 5, hint: "Up to 5, comma-separated (Instagram's current cap)" },
+    ],
+    guide: "Caption: a hook in the first 125 characters, then 2–4 short lines on the point, a call to save or share, line breaks between ideas, a few emojis at most. Hashtags: 3–5 specific ones, no #.",
+  },
+  {
+    key: "facebook",
+    label: "Facebook",
+    fields: [{ key: "text", label: "Post", max: 5000, long: true, hint: "Up to 5,000 here (Facebook allows far more, but short posts read better)" }],
+    guide: "Post: conversational, 2–4 short paragraphs, a question at the end to start comments, at most 2 hashtags.",
+  },
+  {
+    key: "threads",
+    label: "Threads",
+    fields: [
+      { key: "text", label: "Post", max: 500, long: true, hint: "Up to 500 characters" },
+      { key: "topic", label: "Topic", max: 50, long: false, hint: "One topic tag, without #" },
+    ],
+    guide: "Post: one sharp, opinionated take in 1–3 sentences, plain words, no hashtags in the text. Topic: one short topic tag, no #.",
+  },
+  {
+    key: "pinterest",
+    label: "Pinterest",
+    fields: [
+      { key: "title", label: "Pin title", max: 100, long: false, hint: "Up to 100 characters" },
+      { key: "description", label: "Description", max: 500, long: true, hint: "Up to 500 characters (some guides say 800)" },
+      { key: "link", label: "Destination link", max: 2000, long: false, kind: "url", hint: "Where the Pin leads, e.g. the video" },
+      { key: "altText", label: "Alt text", max: 500, long: false, hint: "What the image shows, for screen readers" },
+    ],
+    guide: "Title: keyword-first and descriptive, like a search phrase. Description: 2–3 sentences with the words people would search for, no hashtags. Alt text: what the thumbnail shows. Leave link empty unless the episode has a published link.",
+  },
+  {
+    key: "tiktok",
+    label: "TikTok",
+    fields: [{ key: "caption", label: "Caption", max: 4000, long: true, hint: "Up to 4,000 characters in the app (2,200 through scheduling tools)" }],
+    guide: "Caption: short and punchy, one line that adds to the video (not a summary), then 3–5 hashtags mixing broad and niche, with #.",
+  },
+  {
+    key: "linkedin",
+    label: "LinkedIn",
+    fields: [{ key: "text", label: "Post", max: 3000, long: true, hint: "Up to 3,000 characters; about the first 210 show before “more”" }],
+    guide: "Post: a hook in the first line, then 3 to 6 short lines or bullets on the key point, a question to invite comments, and 3 to 5 hashtags at the end. Plain, confident, no hype.",
+  },
   {
     key: "youtube",
     label: "YouTube",
     fields: [
       { key: "title", label: "Title", max: 100, long: false, hint: "Up to 100 characters" },
       { key: "description", label: "Description", max: 5000, long: true, hint: "Up to 5,000 characters" },
-      { key: "tags", label: "Tags", max: 500, long: false, hint: "Comma-separated, up to 500 characters in all" },
+      { key: "tags", label: "Tags", max: 500, long: false, kind: "tags", hint: "Comma-separated, up to 500 characters in all" },
     ],
+    guide: "Title: specific and curiosity-led, no clickbait, no emojis. Description: two or three short paragraphs on what the viewer learns, then a one-line call to follow the series. Tags: 8 to 15 search phrases.",
   },
   {
-    key: "linkedin",
-    label: "LinkedIn",
-    fields: [{ key: "text", label: "Post", max: 3000, long: true, hint: "Up to 3,000 characters" }],
+    key: "snapchat",
+    label: "Snapchat",
+    fields: [{ key: "caption", label: "Spotlight caption", max: 160, long: false, hint: "Up to 160 characters, hashtags included" }],
+    guide: "Spotlight caption: one casual line under 120 characters plus 1–3 hashtags, with #.",
   },
-] as const;
+];
 
-export type CaptionPlatform = (typeof CAPTION_PLATFORMS)[number]["key"];
+export const PLATFORM_KEYS = CAPTION_PLATFORMS.map((p) => p.key);
+/** Where an episode goes when nothing else says so. */
+export const DEFAULT_PLATFORMS = ["youtube", "linkedin"];
+
+export const platformOf = (key: string) => CAPTION_PLATFORMS.find((p) => p.key === key);
+
 export type Captions = Record<string, Record<string, string>>;
 
-/** Whether any caption field has text. */
-export const hasCaptions = (c: Captions) => Object.values(c).some((p) => Object.values(p).some((v) => v.trim()));
+/** The items of a comma-separated list (hashtags or tags), without # and blanks. */
+export const tagList = (value: string) =>
+  value
+    .split(",")
+    .map((t) => t.trim().replace(/^#/, ""))
+    .filter(Boolean);
+
+/** What's wrong with a caption field's text, or null when it's fine. */
+export function fieldProblem(platform: CaptionPlatformSpec, field: CaptionField, value: string): string | null {
+  if (value.length > field.max) return `Keep the ${platform.label} ${field.label.toLowerCase()} under ${field.max.toLocaleString("en")} characters`;
+  if (field.maxTags && tagList(value).length > field.maxTags) return `${platform.label} takes at most ${field.maxTags} ${field.label.toLowerCase()}`;
+  if (field.kind === "url" && value.trim() && !/^https?:\/\/\S+$/.test(value.trim())) return `The ${platform.label} ${field.label.toLowerCase()} must be a full link, starting with https://`;
+  return null;
+}
+
+/** Whether every platform the episode goes to has its main text written. */
+export function captionsDone(e: { platforms: string[]; captions: Captions }): boolean {
+  return e.platforms.length > 0 && e.platforms.every((k) => Boolean(e.captions[k]?.[platformOf(k)?.fields[0].key ?? ""]?.trim()));
+}
 
 /** What a linked item is to its episode. */
 export const ITEM_ROLES = ["video", "thumbnail", "voice", "other"] as const;
@@ -108,4 +203,10 @@ export function roleFor(kind: EpisodeItemKind, generationKind?: string): ItemRol
   if (generationKind === "image") return "thumbnail";
   if (generationKind === "tts") return "voice";
   return "other";
+}
+
+/** What an episode still lacks (video, thumbnail, captions); nothing once it's published. */
+export function missingParts(e: { status: string; has: { video: boolean; thumbnail: boolean }; platforms: string[]; captions: Captions }): string[] {
+  if (e.status === "published") return [];
+  return [!e.has.video && "video", !e.has.thumbnail && "thumbnail", !captionsDone(e) && "captions"].filter((x): x is string => Boolean(x));
 }

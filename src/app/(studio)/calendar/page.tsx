@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { EmptyState, PageHeader, cn } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
-import { listSeries } from "@/lib/calendar";
-import { MONTH, monthLabel, shiftMonth, today } from "@/lib/calendar-shared";
+import { episodeThumbs, listSeries } from "@/lib/calendar";
+import { MONTH, missingParts, monthLabel, shiftMonth, today } from "@/lib/calendar-shared";
 import { MonthView, SeriesBoard, SeriesButton } from "./calendar-views";
 
 // Calendar: your series and their episodes, on a month grid (by publish day) or as a board (by series).
@@ -11,11 +11,19 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
   const sp = await searchParams;
   const view = sp.view === "series" ? "series" : "month";
   const month = typeof sp.month === "string" && MONTH.test(sp.month) ? sp.month : today().slice(0, 7);
-  const series = await listSeries(user);
+  const missing = sp.missing === "1";
+  const all = await listSeries(user);
+  const { thumbs, designImages } = await episodeThumbs(user, all.flatMap((s) => s.episodes.map((e) => e.id)));
+  const missingCount = all.reduce((n, s) => n + s.episodes.filter((e) => missingParts(e).length).length, 0);
+  // With "Missing content" on: only episodes that still lack something (and, on the board, only their series).
+  const series = missing
+    ? all.map((s) => ({ ...s, episodes: s.episodes.filter((e) => missingParts(e).length) })).filter((s) => view === "month" || s.episodes.length)
+    : all;
+  const keep = (q: string) => `/calendar?${q}${missing ? "&missing=1" : ""}`;
 
   const tab = (v: "month" | "series", label: string) => (
     <Link
-      href={v === "month" ? `/calendar?month=${month}` : `/calendar?view=series&month=${month}`}
+      href={keep(v === "month" ? `month=${month}` : `view=series&month=${month}`)}
       aria-current={view === v ? "page" : undefined}
       className={cn("rounded-full px-3 py-1.5 text-caption font-medium", view === v ? "bg-white/10 text-ink" : "text-ink-muted hover:text-ink")}
     >
@@ -43,22 +51,41 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
               {tab("month", "Month")}
               {tab("series", "Series")}
             </nav>
+            <Link
+              href={`/calendar?${view === "series" ? "view=series&" : ""}month=${month}${missing ? "" : "&missing=1"}`}
+              aria-pressed={missing}
+              title="Episodes not yet published that still lack a video, a thumbnail or captions"
+              className={cn(
+                "rounded-full border px-3 py-1 text-caption font-medium",
+                missing ? "border-warning/50 bg-warning/15 text-warning" : "border-line text-ink-muted hover:text-ink",
+              )}
+            >
+              Missing content · {missingCount}
+            </Link>
             {view === "month" && (
               <div className="flex items-center gap-2">
-                <Link href={`/calendar?month=${shiftMonth(month, -1)}`} aria-label="Previous month" className="rounded-full px-2 py-1 text-ink-muted hover:bg-white/[0.06] hover:text-ink">
+                <Link href={keep(`month=${shiftMonth(month, -1)}`)} aria-label="Previous month" className="rounded-full px-2 py-1 text-ink-muted hover:bg-white/[0.06] hover:text-ink">
                   ‹
                 </Link>
                 <h2 className="min-w-36 text-center text-body font-semibold">{monthLabel(month)}</h2>
-                <Link href={`/calendar?month=${shiftMonth(month, 1)}`} aria-label="Next month" className="rounded-full px-2 py-1 text-ink-muted hover:bg-white/[0.06] hover:text-ink">
+                <Link href={keep(`month=${shiftMonth(month, 1)}`)} aria-label="Next month" className="rounded-full px-2 py-1 text-ink-muted hover:bg-white/[0.06] hover:text-ink">
                   ›
                 </Link>
-                <Link href="/calendar" className="rounded-full px-3 py-1 text-caption text-ink-muted hover:bg-white/[0.06] hover:text-ink">
+                <Link href={keep("")} className="rounded-full px-3 py-1 text-caption text-ink-muted hover:bg-white/[0.06] hover:text-ink">
                   Today
                 </Link>
               </div>
             )}
           </div>
-          {view === "month" ? <MonthView month={month} series={series} /> : <SeriesBoard series={series} />}
+          {view === "month" ? (
+            <MonthView month={month} series={series} thumbs={thumbs} designImages={designImages} />
+          ) : series.length === 0 ? (
+            <EmptyState icon="check" title="Nothing missing.">
+              Every episode not yet published has its video, thumbnail and captions.
+            </EmptyState>
+          ) : (
+            <SeriesBoard series={series} thumbs={thumbs} designImages={designImages} missingOnly={missing} />
+          )}
         </>
       )}
     </div>
