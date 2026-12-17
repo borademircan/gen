@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useContext, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChatPanelContext, ChatToggle } from "@/components/chat-toggle";
-import { Icon, cn, type IconName } from "@/components/ui";
+import { Button, Icon, IconButton, cn, type IconName } from "@/components/ui";
 import type { FiledKind } from "@/lib/folders";
 import type { GenerationView } from "@/lib/generations";
 import { useAssistant } from "../assistant";
@@ -28,7 +28,7 @@ const TYPES: { value: string | null; label: string; icon: IconName; kind: string
   { value: "voice", label: "Voice", icon: "voice", kind: "tts" },
   { value: "music", label: "Music", icon: "music", kind: "tts" },
   { value: "design", label: "Designs", icon: "palette", kind: "design" },
-  { value: "studio", label: "Studio videos", icon: "studio", kind: "studio" },
+  { value: "studio", label: "Studio projects", icon: "studio", kind: "studio" },
 ];
 const STATUS = [
   { value: null, label: "Any status" },
@@ -59,6 +59,13 @@ export function Deck({ data }: { data: DeckData }) {
   const noteId = useRef(0);
   // Tiles deleted on this page: hidden at once (items made this session would otherwise linger).
   const [gone, setGone] = useState<Set<string>>(() => new Set());
+  // The make box opens from the Generate button; closed, it keeps what was typed.
+  const [composing, setComposing] = useState(false);
+  const composer = useRef<HTMLDivElement>(null);
+  function openComposer() {
+    setComposing(true);
+    requestAnimationFrame(() => composer.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus());
+  }
 
   const { view, filters } = data;
   const project = view.kind === "project" ? data.projects.find((p) => p.id === view.projectId) : undefined;
@@ -260,7 +267,20 @@ export function Deck({ data }: { data: DeckData }) {
         </div>
 
         <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center px-2 pb-3">
-          <div className="pointer-events-auto flex w-full max-w-[520px] justify-center">
+          {!composing && (
+            <Button variant="primary" size="lg" icon="sparkles" onClick={openComposer} className="pointer-events-auto shadow-float">
+              Generate
+            </Button>
+          )}
+          <div
+            ref={composer}
+            className={cn("pointer-events-auto relative w-full max-w-[520px] flex-col items-center", composing ? "flex" : "hidden")}
+            onKeyDown={(e) => {
+              // Only from the box itself: its menus are drawn elsewhere and close on their own Escape.
+              if (e.key === "Escape" && composer.current?.contains(e.target as Node)) setComposing(false);
+            }}
+          >
+            <IconButton icon="chevronDown" label="Hide (Esc)" tip="top" variant="glass" size="sm" onClick={() => setComposing(false)} className="mb-1.5 self-end" />
             <ChatBox
               data={data}
               onCreated={(g) => void onCreated(g)}
