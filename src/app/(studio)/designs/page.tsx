@@ -2,10 +2,8 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { designImageUrls, listDesigns } from "@/lib/design";
-import { DesignView } from "./design-view";
+import { DesignThumb } from "./design-thumb";
 import { NewDesignButton } from "./new-design-button";
-
-const THUMB = 260;
 
 // Designs: still images built from layers, exported to the library as PNGs.
 export default async function DesignsPage() {
@@ -24,19 +22,21 @@ export default async function DesignsPage() {
       {designs.length === 0 ? (
         <EmptyState icon="palette" title="No designs yet." />
       ) : (
-        <ul className="flex flex-wrap gap-5">
+        <ul className="grid grid-cols-3 gap-5">
           {designs.map((d) => {
-            const scale = THUMB / Math.max(d.doc.width, d.doc.height);
+            const meta = `${d.doc.width}×${d.doc.height} · ${d.doc.layers.length} layer${d.doc.layers.length === 1 ? "" : "s"} · edited ${new Date(d.updatedAt).toLocaleDateString()}`;
             return (
-              <li key={d.id}>
+              <li key={d.id} className="min-w-0">
                 <Link href={`/designs/${d.id}`} className="group block space-y-2">
-                  <div className="flex items-center justify-center rounded-card bg-dots p-3 shadow-card transition-transform duration-(--dur-fast) group-hover:-translate-y-0.5" style={{ width: THUMB + 24, height: THUMB + 24 }}>
-                    <DesignView doc={d.doc} images={images} scale={scale} className="rounded-control shadow-card" />
+                  <div className="aspect-square rounded-card bg-dots p-3 shadow-card transition-transform duration-(--dur-fast) group-hover:-translate-y-0.5">
+                    <DesignThumb doc={d.doc} images={images} className="rounded-control shadow-card" />
                   </div>
-                  <div className="px-1">
-                    <p className="line-clamp-1 text-body font-medium text-ink">{d.name}</p>
-                    <p className="text-caption text-ink-faint">
-                      {d.doc.width}×{d.doc.height} · {d.doc.layers.length} layer{d.doc.layers.length === 1 ? "" : "s"} · edited {new Date(d.updatedAt).toLocaleDateString()}
+                  <div className="min-w-0 px-1">
+                    <p className="truncate text-body font-medium text-ink" title={d.name}>
+                      {d.name}
+                    </p>
+                    <p className="truncate text-caption text-ink-faint" title={meta}>
+                      {meta}
                     </p>
                   </div>
                 </Link>
