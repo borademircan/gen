@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Icon, IconButton, IconLink, Spinner, cn, type IconName } from "@/components/ui";
 import { Modal } from "@/components/ui/overlay";
@@ -182,7 +183,10 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
   // ---------- Saving and export ----------
 
   const saved = useRef(JSON.stringify({ name: design.name, doc: design.doc }));
+  // Set once the design is deleted: nothing saves it again (that would fail, or race the delete).
+  const deleted = useRef(false);
   const saveNow = useCallback(async (): Promise<boolean> => {
+    if (deleted.current) return false;
     const body = JSON.stringify({ name: name.trim() || "Untitled design", doc: docRef.current });
     if (body === saved.current) return true;
     setSave({ state: "saving" });
@@ -217,6 +221,16 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
     window.addEventListener(DESIGN_CHANGED, reload);
     return () => window.removeEventListener(DESIGN_CHANGED, reload);
   }, [design.id]);
+
+  const router = useRouter();
+  async function deleteThis() {
+    if (!window.confirm(`Delete “${name.trim() || "Untitled design"}”? Its exported PNGs stay in the library.`)) return;
+    deleted.current = true;
+    const res = await fetch(`/api/designs/${design.id}`, { method: "DELETE" }).catch(() => null);
+    if (res?.ok) return router.push("/designs");
+    deleted.current = false;
+    setNote("Couldn't delete the design. Try again.");
+  }
 
   async function exportPng() {
     setStarting(true);
@@ -398,6 +412,7 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
           <span aria-hidden="true" className={cn("size-1.5 rounded-full", save.state === "error" ? "bg-danger" : save.state === "saving" ? "animate-pulse bg-warning" : "bg-success")} />
           {save.state === "saving" ? "Saving…" : save.state === "error" ? save.error : "Saved"}
         </span>
+        <IconButton icon="trash" label="Delete this design" tip="bottom" variant="danger" onClick={deleteThis} />
         <IconButton icon="undo" label="Undo (⌘Z)" tip="bottom" variant="ghost" onClick={undo} disabled={!hist.past.length} />
         <IconButton icon="redo" label="Redo (⇧⌘Z)" tip="bottom" variant="ghost" onClick={redo} disabled={!hist.future.length} />
         <IconButton icon="export" label="Export a PNG to the library" tip="bottom" variant="primary" onClick={exportPng} busy={exporting} disabled={exporting} />
