@@ -1,15 +1,15 @@
 import { NextResponse } from "next/server";
 import { errorResponse } from "@/lib/api-errors";
 import { getCurrentUser } from "@/lib/auth";
-import { deleteDesign, getDesign, saveDesign } from "@/lib/design";
+import { deleteDesign, designImageUrls, getDesign, saveDesign } from "@/lib/design";
 
-// GET: the design and its layers. PATCH { name?, doc? }: save it. DELETE: remove it (its exports stay in the library).
+// GET: the design and its layers, with where its images load from. PATCH { name?, doc? }: save it. DELETE: remove it (its exports stay in the library).
 export async function GET(_req: Request, ctx: RouteContext<"/api/designs/[id]">) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const design = await getDesign(user, (await ctx.params).id);
   if (!design) return NextResponse.json({ error: "Design not found" }, { status: 404 });
-  return NextResponse.json({ design });
+  return NextResponse.json({ design, imageUrls: await designImageUrls([design.doc]) });
 }
 
 export async function PATCH(req: Request, ctx: RouteContext<"/api/designs/[id]">) {

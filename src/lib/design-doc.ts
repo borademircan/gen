@@ -362,3 +362,53 @@ html,body{margin:0;padding:0;width:${d.width}px;height:${d.height}px;overflow:hi
 ${designCss(d)}
 </style></head><body>${designBody(d, imageSrc)}</body></html>`;
 }
+
+// ---------- Changes the Assistant makes (checked afterwards with designDocSchema) ----------
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** A short, unused layer id: "text-1", "rect-2", … */
+function freshId(type: string, used: Set<string>): string {
+  const base = /^[a-z]+$/.test(type) ? type : "layer";
+  for (let n = 1; ; n++) if (!used.has(`${base}-${n}`)) return `${base}-${n}`;
+}
+
+/**
+ * Adds layers at `index` in the stack (0 = bottom; omitted = on top), giving each an id if it has none.
+ * Returns the new document unchecked: pass it through designDocSchema.
+ */
+export function addLayers(d: DesignDoc, raw: unknown[], index?: number): { doc: unknown; ids: string[] } {
+  const used = new Set(d.layers.map((l) => l.id));
+  const added = raw.map((r, i) => {
+    if (!isPlainObject(r)) throw new Error(`New layer ${i + 1} must be an object with a type`);
+    const id = typeof r.id === "string" && r.id.trim() ? r.id.trim() : freshId(String(r.type ?? "layer"), used);
+    if (used.has(id)) throw new Error(`There is already a layer with the id “${id}”`);
+    used.add(id);
+    return { ...r, id };
+  });
+  const at = index === undefined ? d.layers.length : Math.max(0, Math.min(d.layers.length, Math.trunc(index)));
+  return { doc: { ...d, layers: [...d.layers.slice(0, at), ...added, ...d.layers.slice(at)] }, ids: added.map((a) => a.id) };
+}
+
+/**
+ * Changes one layer: `changes` are merged into it (an object such as a border or shadow is merged
+ * too, so { border: { color } } keeps its width; null removes a setting, back to its default);
+ * `moveTo` puts it at that place in the stack (0 = bottom); `remove` deletes it.
+ */
+export function changeLayer(d: DesignDoc, layerId: string, opts: { changes?: Record<string, unknown>; moveTo?: number; remove?: boolean }): unknown {
+  const i = d.layers.findIndex((l) => l.id === layerId);
+  if (i < 0) throw new Error(`No layer has the id “${layerId}” (the design has: ${d.layers.map((l) => l.id).join(", ") || "no layers"})`);
+  if (opts.remove) return { ...d, layers: d.layers.filter((_, j) => j !== i) };
+  const current = d.layers[i] as Record<string, unknown>;
+  const next: Record<string, unknown> = { ...current };
+  for (const [k, v] of Object.entries(opts.changes ?? {})) {
+    if (k === "type" && v !== current.type) throw new Error("A layer's type can't change: remove it and add a new one");
+    if (k === "id" || k === "type") continue;
+    if (v === null) delete next[k];
+    else next[k] = isPlainObject(v) && isPlainObject(current[k]) ? { ...(current[k] as Record<string, unknown>), ...v } : v;
+  }
+  const layers: unknown[] = d.layers.filter((_, j) => j !== i);
+  const to = opts.moveTo === undefined ? i : Math.max(0, Math.min(layers.length, Math.trunc(opts.moveTo)));
+  layers.splice(to, 0, next);
+  return { ...d, layers };
+}

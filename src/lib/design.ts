@@ -28,8 +28,12 @@ export function parseDesignDoc(raw: unknown): DesignDoc {
   if (parsed.success) return parsed.data;
   const issue = parsed.error.issues[0];
   const at = issue?.path ?? [];
+  // Name the layer by its place and id, so whoever wrote it (a person or the Assistant) can find it.
+  const raws = (raw as { layers?: unknown } | null)?.layers;
+  const layerRaw = at[0] === "layers" && typeof at[1] === "number" && Array.isArray(raws) ? (raws[at[1]] as Record<string, unknown> | undefined) : undefined;
+  const label = layerRaw && typeof layerRaw.id === "string" ? ` “${layerRaw.id}”` : "";
   const where =
-    at[0] === "layers" && typeof at[1] === "number" ? `Layer ${at[1] + 1}${at.length > 2 ? ` (${at.slice(2).join(".")})` : ""}: ` : at.length ? `${at.join(".")}: ` : "";
+    at[0] === "layers" && typeof at[1] === "number" ? `Layer ${at[1] + 1}${label}${at.length > 2 ? ` (${at.slice(2).join(".")})` : ""}: ` : at.length ? `${at.join(".")}: ` : "";
   throw new InputError(`${where}${issue?.message ?? "The design is not valid"}`);
 }
 
@@ -152,4 +156,34 @@ export async function designImageUrls(docs: DesignDoc[]): Promise<Record<string,
   if (!ids.length) return {};
   const rows = await db().select({ id: assets.id, key: assets.storageKey }).from(assets).where(inArray(assets.id, ids));
   return Object.fromEntries(rows.map((r) => [r.id, publicUrl(r.key)]));
+}
+
+/**
+ * Changes a design the way the Assistant does: `change` gets the saved design and returns the new
+ * one (unchecked); it's checked and saved like an edit in the editor. A mistake comes back as one
+ * sentence, so the Assistant can fix its call.
+ */
+export async function editDesign(user: User, id: string, change: (d: Design) => { name?: unknown; doc?: unknown }): Promise<Design> {
+  const current = view(await ownDesign(user, id));
+  let next: { name?: unknown; doc?: unknown };
+  try {
+    next = change(current);
+  } catch (e) {
+    if (e instanceof InputError) throw e;
+    throw new InputError(e instanceof Error ? e.message : String(e));
+  }
+  return saveDesign(user, id, next);
+}
+
+/** A design for the Assistant to read: its size, background and layers (bottom first), with a link. */
+export function designForAgent(d: Design) {
+  return {
+    id: d.id,
+    name: d.name,
+    link: `/designs/${d.id}`,
+    width: d.doc.width,
+    height: d.doc.height,
+    background: d.doc.background ?? "none (see-through PNG)",
+    layers: d.doc.layers,
+  };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cssFill, designAssetIds, designDocSchema, designHtml, polygonPoints } from "./design-doc";
+import { addLayers, changeLayer, cssFill, designAssetIds, designDocSchema, designHtml, polygonPoints } from "./design-doc";
 
 const ASSET = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
@@ -110,5 +110,48 @@ describe("shapes and fills", () => {
   it("writes gradients as CSS with the stops in order", () => {
     expect(cssFill({ type: "linear", angle: 90, stops: [{ color: "#ffffff", at: 1 }, { color: "#000000", at: 0 }] })).toBe("linear-gradient(90deg, #000000 0%, #ffffff 100%)");
     expect(cssFill("#123456")).toBe("#123456");
+  });
+});
+
+describe("changes the Assistant makes", () => {
+  const start = designDocSchema.parse({
+    width: 1080,
+    height: 1920,
+    background: "#ffffff",
+    layers: [
+      { id: "bg", type: "rect", x: 0, y: 0, w: 1080, h: 1920, fill: "#1d2a4d" },
+      { id: "title", type: "text", x: 80, y: 200, w: 920, text: "ONE AGENT", border: { width: 4, color: "#ffffff" } },
+    ],
+  });
+
+  it("adds layers on top with fresh ids, or at a place in the stack", () => {
+    const { doc, ids } = addLayers(start, [{ type: "text", x: 0, y: 0, w: 100, text: "a" }, { type: "ellipse", x: 0, y: 0, w: 10, h: 10 }]);
+    expect(ids).toEqual(["text-1", "ellipse-1"]);
+    expect(designDocSchema.parse(doc).layers.map((l) => l.id)).toEqual(["bg", "title", "text-1", "ellipse-1"]);
+    const under = addLayers(start, [{ id: "glow", type: "ellipse", x: 0, y: 0, w: 10, h: 10 }], 1);
+    expect(designDocSchema.parse(under.doc).layers.map((l) => l.id)).toEqual(["bg", "glow", "title"]);
+  });
+
+  it("refuses an id that's taken", () => {
+    expect(() => addLayers(start, [{ id: "title", type: "rect", x: 0, y: 0, w: 1, h: 1 }])).toThrow(/already a layer/);
+  });
+
+  it("merges changes, keeping the rest of a border, and null removes a setting", () => {
+    const doc = designDocSchema.parse(changeLayer(start, "title", { changes: { text: "TWO AGENTS", size: 120, border: { color: "#5ff2ff" } } }));
+    const t = doc.layers[1];
+    expect(t.type === "text" && [t.text, t.size, t.border]).toEqual(["TWO AGENTS", 120, { width: 4, color: "#5ff2ff", style: "solid" }]);
+    const plain = designDocSchema.parse(changeLayer(start, "title", { changes: { border: null } }));
+    expect(plain.layers[1].type === "text" && plain.layers[1].border).toBeUndefined();
+  });
+
+  it("moves and removes layers, and names the ids when one is missing", () => {
+    expect(designDocSchema.parse(changeLayer(start, "title", { moveTo: 0 })).layers.map((l) => l.id)).toEqual(["title", "bg"]);
+    expect(designDocSchema.parse(changeLayer(start, "bg", { remove: true })).layers.map((l) => l.id)).toEqual(["title"]);
+    expect(() => changeLayer(start, "nope", { remove: true })).toThrow(/bg, title/);
+    expect(() => changeLayer(start, "bg", { changes: { type: "ellipse" } })).toThrow(/type can't change/);
+  });
+
+  it("leaves a bad change for the schema to catch", () => {
+    expect(designDocSchema.safeParse(changeLayer(start, "title", { changes: { color: "red" } })).success).toBe(false);
   });
 });

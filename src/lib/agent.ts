@@ -10,6 +10,8 @@ import { quoteDryRun, spendSummary, startOfUtcMonth, type QuotePart } from "@/li
 import { AGENT_NODE_TYPES, createBoardFromNodes, getCanvas, listCanvases, quoteCanvas, resultViews, runCanvas, updateBoardFromNodes, type SavedGraph } from "@/lib/canvases";
 import { addToFolder, createFolder, listFolders, removeFromFolder } from "@/lib/folders";
 import { trainCharacterFromAssets } from "@/lib/graph";
+import { createDesign, designForAgent, editDesign, exportDesign, getDesign, listDesigns } from "@/lib/design";
+import { addLayers, changeLayer, DESIGN_SIZES, emptyDesign } from "@/lib/design-doc";
 import { createSong } from "@/lib/music";
 import { createBoxMask } from "@/lib/uploads";
 import { getCharacter, listCharacters } from "@/lib/characters";
@@ -99,7 +101,7 @@ Working rules:
 - Look up ids with the list/search tools; never guess a model, character, avatar, app or asset id.
 - If a quote tool returns an error, fix the inputs (or explain the problem) rather than repeating the same call.
 - After run_quote succeeds, say what was started; the results appear in the Library as they finish.
-- Each message starts with the page the person has open. "This character", "this avatar", "this app", "this board" or "this project" is the one on that page, and a request that names nothing is usually about it. They can move between messages in one chat, so go by the latest.
+- Each message starts with the page the person has open. "This character", "this avatar", "this app", "this board", "this project" or "this design" is the one on that page, and a request that names nothing is usually about it. They can move between messages in one chat, so go by the latest.
 - Be brief. Write prompts for image and video models as concrete visual descriptions.
 - The gallery behind the chat shows the person's work. When they ask to see, show, find or list work, call show_in_gallery with matching filters as well as answering, so the gallery shows the same things.
 - The chat renders Markdown (GitHub style: lists, bold, tables, links, code). Use it where it helps, e.g. a table to compare models; keep it compact. Link generations as [label](/library/<id>).
@@ -132,6 +134,11 @@ Studio (video projects: scenes on a timeline): see them with list_studio_project
 - Overlays: add_studio_overlay has Claude write animated text or graphics (an HTML page with a see-through background) laid over the video from startS for lengthS seconds, over whatever scenes show then. Free, no quote needed. change_studio_overlay changes one (Claude edits it), moves it or removes it.
 - add_stock_to_studio puts the picked one in the project: mode "replace" swaps scene \`index\` (keeping its place and length), "after" inserts a new scene after scene \`index\`, "end" appends. It's free, but only do it once the person has chosen. Scene indexes count from 0; when talking to the person, call scene 0 "scene 1".
 
+Designs (still images made of layers: posters, covers, reel and story cards, thumbnails): see them with list_designs and get_design; link one as [name](/designs/<id>). When the person is on a design's page, that's the one they mean.
+- create_design makes a new one with all its layers in one call; add_design_layers, change_design_layer (by layer id; merge changes, move or remove) and update_design (name, size, background) change it. All free. Read get_design before changing a design the person may have edited.
+- Lay it out like a designer: a background (a fill, or an image layer covering the canvas with fit "cover"), then shapes, then text on top. Keep text inside the canvas with margins (about 6% of the width), make headlines big (a 1080-wide canvas: 90–160 px), and use "fit": "content" with a "background" and "padding" for pills, labels and caption bars. Library images come from search_library (asset ids).
+- export_design draws it to a PNG in the library (free). Offer it when the design is ready, or do it when asked.
+
 Making a whole video from a script (in a Studio project: the open one, or create_studio_project with the right shape):
 1. Plan first: split the script into scenes, and for each give its picture (stock, a library item, a title card, or a generated clip), its length, and its voice-over line. Show the plan as a short table and agree it with the person.
 2. Lay out the free parts: add_studio_scene for title cards, library items and placeholders (a dark color screen with the scene's description, to be replaced), stock via search_stock choices + add_stock_to_studio. Set lengths, order (moveTo), transitions and image camera moves (Ken Burns keeps stills alive) with update_studio_scene.
@@ -142,6 +149,20 @@ Making a whole video from a script (in a Studio project: the open one, or create
 7. When everything is made (get_studio_project shows no pending parts), offer render_studio_project (free). Link the project as [name](/studio/<id>).`;
 
 const id = z.string();
+
+/** The layer format, for the design tools' descriptions (lib/design-doc.ts checks every field). */
+const LAYER_HELP = `A layer is an object with a "type"; the stack is bottom first. Coordinates are pixels of the finished image, from the top-left. Colours are hex (#rgb, #rrggbb, #rrggbbaa). A fill is a colour or a gradient { "type": "linear"|"radial", "angle" (linear: 180 = top to bottom, 90 = left to right), "stops": [{ "color", "at": 0–1 }, …] }.
+Every layer: optional "id" (short; made for you if left out), "name", "opacity" 0–1, "rotation" (degrees), "hidden", "shadow" { x, y, blur, spread, color }.
+- "text": x, y, w (it wraps at this width), h optional (a fixed box; then "valign" top|middle|bottom), "text", "font" sans|serif|mono, "size" (px), "weight" 100–900, "italic", "uppercase", "color", "align" left|center|right, "lineHeight" (× size, default 1.15), "letterSpacing" (px), "stroke" { width, color } (outlined letters), "background" (a fill: a box behind the text), "padding" (number or [top/bottom, left/right]), "radius", "border" { width, color, style solid|dashed|dotted }, "fit": "box" (the box spans w) or "content" (the box hugs the words: pills, highlights, captions).
+- "rect": x, y, w, h, "fill", "border", "radius" (number or [top-left, top-right, bottom-right, bottom-left]).
+- "ellipse": x, y, w, h, "fill", "border".
+- "polygon": x, y, w, h, "sides" 3–24 (3 = triangle), "star" true for a star with that many points, "innerRatio" 0.1–0.95, "fill", "border".
+- "line": x1, y1, x2, y2, "color", "width", "style" solid|dashed|dotted, "cap" round|butt|square, "arrowStart", "arrowEnd".
+- "image": x, y, w, h, "assetId" (a library image's asset id from search_library), "fit" cover|contain|fill, "focusX"/"focusY" 0–1 (what stays in view with cover), "flipX", "radius", "border".`;
+
+const designLayers = z.array(z.record(z.string(), z.unknown())).max(200);
+const designFill = z.union([z.string(), z.record(z.string(), z.unknown())]);
+
 const TOOLS = {
   list_models: {
     description: "Lists the models that are set up for one kind of output, with prices and the options each accepts. lipsync = talking clips, tts = voices.",
@@ -501,6 +522,46 @@ const TOOLS = {
       style: z.string().max(300).optional(),
     },
   },
+  list_designs: { description: "Lists your designs (still images made of layers): id, name, size, number of layers, when last changed.", shape: {} },
+  get_design: {
+    description: "Gets one design: its size, background and every layer (bottom first) with all its settings and ids. Read it before changing a design.",
+    shape: { designId: id },
+  },
+  create_design: {
+    description: `Creates a NEW design, free. Size: "size" (story 1080×1920, portrait 1080×1350, square 1080×1080, landscape 1920×1080) or width and height (16–4096). Background: a fill, or null for a see-through PNG (default white). You can send all its layers at once. Returns the design with its layers' ids and a link.\n${LAYER_HELP}`,
+    shape: {
+      name: z.string().max(80).optional(),
+      size: z.enum(["story", "portrait", "square", "landscape"]).optional(),
+      width: z.number().int().optional(),
+      height: z.number().int().optional(),
+      background: designFill.nullable().optional(),
+      layers: designLayers.optional(),
+    },
+  },
+  update_design: {
+    description: 'Renames a design, changes its size (layers keep their pixel positions) or its background (a fill, or null for see-through). Free. Returns the design.',
+    shape: {
+      designId: id,
+      name: z.string().max(80).optional(),
+      size: z.enum(["story", "portrait", "square", "landscape"]).optional(),
+      width: z.number().int().optional(),
+      height: z.number().int().optional(),
+      background: designFill.nullable().optional(),
+    },
+  },
+  add_design_layers: {
+    description: `Adds one or more layers to a design, free: on top, or at "index" in the stack (0 = bottom). Returns the design with the new ids.\n${LAYER_HELP}`,
+    shape: { designId: id, layers: designLayers.min(1), index: z.number().int().min(0).optional() },
+  },
+  change_design_layer: {
+    description:
+      'Changes one layer (by its id from get_design), free: "changes" are merged into it (e.g. { "text": "New title", "size": 96 }; an object such as a border or shadow is merged too; null removes a setting), "moveTo" puts it at that place in the stack (0 = bottom), "remove": true deletes it. A layer\'s type can\'t change. Returns the design.',
+    shape: { designId: id, layerId: z.string(), changes: z.record(z.string(), z.unknown()).optional(), moveTo: z.number().int().min(0).optional(), remove: z.boolean().optional() },
+  },
+  export_design: {
+    description: "Exports a design, as saved, to a PNG in the library. Free (drawn on this server). Returns the generation id; link it as [name](/library/<id>).",
+    shape: { designId: id },
+  },
   list_folders: { description: "Lists the library's folders: id, name, how many items.", shape: {} },
   create_folder: { description: "Creates a library folder. Free.", shape: { name: z.string().max(80) } },
   add_to_folder: { description: "Puts a library item (generation id) in a folder. Free.", shape: { folderId: id, generationId: id } },
@@ -856,6 +917,22 @@ export async function dismissQuote(user: User, sessionId: string, quoteId: strin
     .where(and(eq(agentQuotes.id, quoteId), eq(agentQuotes.sessionId, sessionId), isNull(agentQuotes.usedAt)));
 }
 
+/** A size preset, or width and height, from a design tool's input. */
+function designSize(input: Record<string, unknown>): { width?: unknown; height?: unknown } {
+  const preset = DESIGN_SIZES[input.size as keyof typeof DESIGN_SIZES];
+  if (preset) return { width: preset.width, height: preset.height };
+  return { ...(input.width !== undefined ? { width: input.width } : {}), ...(input.height !== undefined ? { height: input.height } : {}) };
+}
+
+/** Runs a document change; its mistakes become input errors the Assistant can fix. */
+function asInput<T>(f: () => T): T {
+  try {
+    return f();
+  } catch (e) {
+    throw new InputError(e instanceof Error ? e.message : String(e));
+  }
+}
+
 export async function runTool(ctx: Ctx, name: string, input: Record<string, unknown>): Promise<ToolResult> {
   try {
     switch (name) {
@@ -968,6 +1045,54 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       case "render_studio_project": {
         const g = await renderStudioProject(ctx.user, String(input.projectId ?? ""));
         return json({ started: true, generation_id: g.id, note: "It appears under Renders in the project and in the library when done." });
+      }
+      case "list_designs":
+        return json(
+          (await listDesigns(ctx.user)).map((d) => ({ id: d.id, name: d.name, width: d.doc.width, height: d.doc.height, layers: d.doc.layers.length, updatedAt: d.updatedAt, link: `/designs/${d.id}` })),
+        );
+      case "get_design": {
+        const d = await getDesign(ctx.user, String(input.designId ?? ""));
+        return d ? json(designForAgent(d)) : fail("Design not found");
+      }
+      case "create_design": {
+        const doc: Record<string, unknown> = { ...emptyDesign(), ...designSize(input) };
+        if (input.background === null) delete doc.background;
+        else if (input.background !== undefined) doc.background = input.background;
+        const withLayers = Array.isArray(input.layers) && input.layers.length ? asInput(() => addLayers(emptyDesign(), input.layers as unknown[]).doc as Record<string, unknown>).layers : [];
+        const d = await createDesign(ctx.user, { name: input.name ?? "Untitled design", doc: { ...doc, layers: withLayers } });
+        return json(designForAgent(d));
+      }
+      case "update_design": {
+        const d = await editDesign(ctx.user, String(input.designId ?? ""), (cur) => {
+          const doc: Record<string, unknown> = { ...cur.doc, ...designSize(input) };
+          if (input.background === null) delete doc.background;
+          else if (input.background !== undefined) doc.background = input.background;
+          return { name: input.name, doc };
+        });
+        return json(designForAgent(d));
+      }
+      case "add_design_layers": {
+        let ids: string[] = [];
+        const d = await editDesign(ctx.user, String(input.designId ?? ""), (cur) => {
+          const r = addLayers(cur.doc, Array.isArray(input.layers) ? input.layers : [], typeof input.index === "number" ? input.index : undefined);
+          ids = r.ids;
+          return { doc: r.doc };
+        });
+        return json({ added: ids, design: designForAgent(d) });
+      }
+      case "change_design_layer": {
+        const d = await editDesign(ctx.user, String(input.designId ?? ""), (cur) => ({
+          doc: changeLayer(cur.doc, String(input.layerId ?? ""), {
+            changes: input.changes && typeof input.changes === "object" ? (input.changes as Record<string, unknown>) : undefined,
+            moveTo: typeof input.moveTo === "number" ? input.moveTo : undefined,
+            remove: input.remove === true,
+          }),
+        }));
+        return json(designForAgent(d));
+      }
+      case "export_design": {
+        const g = await exportDesign(ctx.user, String(input.designId ?? ""));
+        return json({ started: true, generation_id: g.id, link: `/library/${g.id}`, note: "The PNG appears in the library in a few seconds." });
       }
       case "search_library": {
         const kind = z.enum(["image", "video", "lipsync"]).optional().safeParse(input.kind ?? undefined);
@@ -1243,6 +1368,7 @@ async function pageSubject(user: User, page: string): Promise<string | null> {
   if (section === "studio") return named("Studio project", await getStudioProject(user, id));
   if (section === "canvas") return named("board", await getCanvas(user, id));
   if (section === "apps") return named("app", await getApp(id));
+  if (section === "designs") return named("design", await getDesign(user, id));
   return null;
 }
 

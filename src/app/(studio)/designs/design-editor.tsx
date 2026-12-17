@@ -10,6 +10,7 @@ import { layerSchema, type DesignDoc, type Layer } from "@/lib/design-doc";
 import { postGeneration, useGenerationStreams } from "../use-generation-streams";
 import { CanvasPanel, LayerPanel, type Change } from "./design-panel";
 import { DesignView } from "./design-view";
+import { DESIGN_CHANGED } from "./design-events";
 
 // The design editor: the canvas in the middle (drag to move, corner handles to resize, line ends
 // to drag), the layers on the left, the selected layer's settings on the right. Saves as you edit;
@@ -200,6 +201,22 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
     const t = setTimeout(() => void saveNow(), 700);
     return () => clearTimeout(t);
   }, [doc, name, saveNow]);
+
+  // The Assistant changed this design: load it (one step you can undo), so the next save doesn't put the old copy back.
+  useEffect(() => {
+    const reload = async () => {
+      const res = await fetch(`/api/designs/${design.id}`).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as { design?: Design; imageUrls?: Record<string, string> } | null;
+      if (!res?.ok || !data?.design) return;
+      const fresh = data.design;
+      saved.current = JSON.stringify({ name: fresh.name, doc: fresh.doc });
+      if (data.imageUrls) setImages((m) => ({ ...m, ...data.imageUrls }));
+      setName(fresh.name);
+      setHist((h) => (JSON.stringify(h.now) === JSON.stringify(fresh.doc) ? h : { past: [...h.past.slice(1 - MAX_STEPS), h.now], now: fresh.doc, future: [], key: null, at: 0 }));
+    };
+    window.addEventListener(DESIGN_CHANGED, reload);
+    return () => window.removeEventListener(DESIGN_CHANGED, reload);
+  }, [design.id]);
 
   async function exportPng() {
     setStarting(true);

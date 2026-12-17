@@ -10,6 +10,7 @@ import { Badge, Button, Icon, Notice, Spinner, cn } from "@/components/ui";
 import { ChatMarkdown } from "./chat-markdown";
 import { CANVAS_CHANGED } from "./canvas/canvas-events";
 import { STUDIO_CHANGED } from "./studio/studio-events";
+import { DESIGN_CHANGED } from "./designs/design-events";
 
 /** The chat open on Home and the other pages without chats of their own. */
 const SHARED_CHAT_KEY = "gen-shared-chat";
@@ -83,7 +84,16 @@ const ACTIVE_LABELS: Record<string, string> = {
   quote_studio_voice: "Pricing a voice-over line",
   quote_studio_music: "Pricing the music",
   render_studio_project: "Starting the render",
+  list_designs: "Looking up designs",
+  get_design: "Reading the design",
+  create_design: "Making the design",
+  update_design: "Changing the design",
+  add_design_layers: "Adding layers",
+  change_design_layer: "Changing a layer",
+  export_design: "Exporting the PNG",
 };
+/** Tools that change a design; the open editor reloads it after the turn. */
+const DESIGN_EDITS = new Set(["update_design", "add_design_layers", "change_design_layer"]);
 /** Tools that change a Studio project; the open editor reloads it after the turn. */
 const STUDIO_EDITS = new Set(["add_stock_to_studio", "add_studio_scene", "update_studio_scene", "add_studio_sound", "add_studio_overlay", "change_studio_overlay", "run_quote", "run_quotes", "render_studio_project"]);
 
@@ -432,6 +442,7 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
     let startingJob = false;
     let editedStudio = false;
     let editedBoard = false;
+    let editedDesign = false;
     let openGallery: string | null = null;
     for (;;) {
       const { value, done } = await reader.read();
@@ -453,6 +464,7 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
           if (payload.name === "run_quote" || payload.name === "run_quotes") startingJob = true;
           if (STUDIO_EDITS.has(payload.name)) editedStudio = true;
           if (payload.name === "update_board") editedBoard = true;
+          if (DESIGN_EDITS.has(payload.name)) editedDesign = true;
         } else if (event === "message" && payload.type === "message") {
           addMessage(payload.message);
           // The assistant filtered the gallery: on home the gallery follows now; elsewhere home opens
@@ -478,6 +490,7 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
             });
           if (editedStudio) window.dispatchEvent(new Event(STUDIO_CHANGED));
           if (editedBoard) window.dispatchEvent(new Event(CANVAS_CHANGED));
+          if (editedDesign) window.dispatchEvent(new Event(DESIGN_CHANGED));
           if (openGallery) {
             // Home opens with this chat, so the answer that filtered its gallery is still there.
             saveShared(id);
