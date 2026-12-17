@@ -1,0 +1,338 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, useSyncExternalStore, type DragEvent } from "react";
+import { Badge, Button, Field, IconButton, Input, Textarea, cn } from "@/components/ui";
+import { Modal } from "@/components/ui/overlay";
+import type { EpisodeView, SeriesView } from "@/lib/calendar";
+import { SERIES_COLORS, dayLabel, monthGrid, statusOf, today } from "@/lib/calendar-shared";
+import { Menu, useMenu } from "../deck/menu";
+
+const noSubscribe = () => () => {};
+
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+async function send(url: string, method: string, body?: unknown): Promise<{ ok: boolean; data: Record<string, unknown> }> {
+  const res = await fetch(url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }).catch(() => null);
+  const data = ((await res?.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
+  return { ok: Boolean(res?.ok), data };
+}
+
+/** Adds an episode at the end of a series (on `day` if given) and opens it. */
+function useAddEpisode() {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  async function add(seriesId: string, publishOn?: string) {
+    setBusy(true);
+    const { ok, data } = await send("/api/episodes", "POST", { seriesId, ...(publishOn ? { publishOn } : {}) });
+    setBusy(false);
+    const episode = data.episode as EpisodeView | undefined;
+    if (ok && episode) router.push(`/calendar/episodes/${episode.id}`);
+    else alert((data.error as string) ?? "Couldn't add the episode. Try again.");
+  }
+  return { add, busy };
+}
+
+const epLabel = (e: EpisodeView) => `Ep ${e.number}${e.title ? ` · ${e.title}` : ""}`;
+
+/** An episode on the calendar: its series colour, number and title; drag it to another day. */
+function EpisodeChip({ e, s, onDragStart }: { e: EpisodeView; s: SeriesView; onDragStart: (ev: DragEvent, id: string) => void }) {
+  const status = statusOf(e.status);
+  return (
+    <Link
+      href={`/calendar/episodes/${e.id}`}
+      draggable
+      onDragStart={(ev) => onDragStart(ev, e.id)}
+      title={`${s.name} · ${epLabel(e)} · ${status.label}`}
+      style={{ borderLeftColor: s.color }}
+      className={cn(
+        "block truncate rounded-chip border-l-[3px] bg-white/[0.06] px-1.5 py-1 text-micro text-ink-soft hover:bg-white/[0.1] hover:text-ink",
+        e.status === "published" && "opacity-60",
+      )}
+    >
+      {epLabel(e)}
+    </Link>
+  );
+}
+
+/**
+ * The month grid: each episode on its publish day, and the ones with no day below it. Drag an
+ * episode onto a day (or onto "Not scheduled") to move it; "+" on a day adds an episode there.
+ */
+export function MonthView({ month, series }: { month: string; series: SeriesView[] }) {
+  const router = useRouter();
+  const menu = useMenu();
+  const { add, busy } = useAddEpisode();
+  // Moves shown at once, before the page reloads with them saved.
+  const [moved, setMoved] = useState<Record<string, string | null>>({});
+  const [over, setOver] = useState<string | null>(null);
+  // Today in the browser's own time zone (the server's day may differ); none while rendering on the server.
+  const now = useSyncExternalStore(noSubscribe, today, () => null);
+
+  const all = series.flatMap((s) => s.episodes.map((e) => ({ e, s, day: e.id in moved ? moved[e.id] : e.publishOn })));
+  const onDay = (day: string) => all.filter((x) => x.day === day);
+  const unscheduled = all.filter((x) => !x.day);
+
+  function dragStart(ev: DragEvent, id: string) {
+    ev.dataTransfer.setData("text/episode", id);
+    ev.dataTransfer.effectAllowed = "move";
+  }
+  async function drop(ev: DragEvent, day: string | null) {
+    ev.preventDefault();
+    setOver(null);
+    const id = ev.dataTransfer.getData("text/episode");
+    if (!id) return;
+    setMoved((m) => ({ ...m, [id]: day }));
+    const { ok, data } = await send(`/api/episodes/${id}`, "PATCH", { publishOn: day });
+    if (!ok) {
+      setMoved((m) => {
+        const next = { ...m };
+        delete next[id];
+        return next;
+      });
+      alert((data.error as string) ?? "Couldn't move the episode. Try again.");
+    }
+    router.refresh();
+  }
+  const target = (key: string, day: string | null) => ({
+    onDragOver: (ev: DragEvent) => {
+      ev.preventDefault();
+      setOver(key);
+    },
+    onDragLeave: () => setOver((o) => (o === key ? null : o)),
+    onDrop: (ev: DragEvent) => void drop(ev, day),
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="overflow-hidden rounded-card border border-line">
+        <div className="grid grid-cols-7 border-b border-line bg-white/[0.03]">
+          {WEEKDAYS.map((d) => (
+            <div key={d} className="px-2 py-1.5 text-micro font-medium text-ink-faint">
+              {d}
+            </div>
+          ))}
+        </div>
+        {monthGrid(month).map((week) => (
+          <div key={week[0].day} className="grid grid-cols-7 border-b border-line last:border-b-0">
+            {week.map(({ day, inMonth }) => (
+              <div
+                key={day}
+                {...target(day, day)}
+                className={cn(
+                  "group/day relative flex min-h-28 min-w-0 flex-col gap-1 border-r border-line p-1.5 last:border-r-0",
+                  !inMonth && "bg-black/20",
+                  over === day && "bg-accent-soft",
+                )}
+              >
+                <div className="flex items-center justify-between">
+                  <span
+                    className={cn(
+                      "flex size-6 items-center justify-center rounded-full text-micro tabular-nums",
+                      inMonth ? "text-ink-muted" : "text-ink-faint",
+                      day === now && "bg-accent font-semibold text-canvas",
+                    )}
+                  >
+                    {Number(day.slice(8))}
+                  </span>
+                  <IconButton
+                    icon="plus"
+                    label={`Add an episode on ${dayLabel(day)}`}
+                    tip="bottom"
+                    variant="ghost"
+                    size="sm"
+                    busy={busy && menu.open?.key === day}
+                    className="opacity-0 group-hover/day:opacity-100 focus-visible:opacity-100"
+                    onClick={(ev) => (series.length === 1 ? void add(series[0].id, day) : menu.toggle(day, ev.currentTarget))}
+                  />
+                </div>
+                {onDay(day).map(({ e, s }) => (
+                  <EpisodeChip key={e.id} e={e} s={s} onDragStart={dragStart} />
+                ))}
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+
+      <section {...target("none", null)} className={cn("rounded-card border border-dashed border-line-strong p-3", over === "none" && "bg-accent-soft")}>
+        <h3 className="mb-2 text-caption font-medium text-ink-muted">Not scheduled · {unscheduled.length}</h3>
+        {unscheduled.length === 0 ? (
+          <p className="text-micro text-ink-faint">Every episode has a day. Drag one here to take it off the calendar.</p>
+        ) : (
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-6">
+            {unscheduled.map(({ e, s }) => (
+              <EpisodeChip key={e.id} e={e} s={s} onDragStart={dragStart} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {menu.open && (
+        <Menu
+          anchor={menu.open.el}
+          dir="down"
+          title="Add an episode to"
+          onClose={menu.close}
+          items={series.map((s) => ({ key: s.id, label: s.name, onSelect: () => void add(s.id, menu.open!.key) }))}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Each series with its episodes in order: number, title, status and day. */
+export function SeriesBoard({ series }: { series: SeriesView[] }) {
+  const { add, busy } = useAddEpisode();
+  const [adding, setAdding] = useState<string | null>(null);
+  return (
+    <div className="space-y-6">
+      {series.map((s) => (
+        <section key={s.id} className="rounded-card border border-line bg-surface-2/60">
+          <header className="flex items-start gap-3 border-b border-line px-4 py-3">
+            <span className="mt-1.5 size-3 shrink-0 rounded-full" style={{ background: s.color }} />
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate text-body font-semibold">{s.name}</h2>
+              {s.description && <p className="text-caption text-ink-muted">{s.description}</p>}
+            </div>
+            <span className="mt-1 text-micro text-ink-faint tabular-nums">
+              {s.episodes.filter((e) => e.status === "published").length}/{s.episodes.length} published
+            </span>
+            <SeriesButton series={s} />
+            <Button
+              size="sm"
+              variant="glass"
+              icon="plus"
+              busy={busy && adding === s.id}
+              onClick={() => {
+                setAdding(s.id);
+                void add(s.id);
+              }}
+            >
+              Episode
+            </Button>
+          </header>
+          {s.episodes.length === 0 ? (
+            <p className="px-4 py-4 text-caption text-ink-faint">No episodes yet.</p>
+          ) : (
+            <ol>
+              {s.episodes.map((e) => {
+                const status = statusOf(e.status);
+                return (
+                  <li key={e.id} className="border-b border-line last:border-b-0">
+                    <Link href={`/calendar/episodes/${e.id}`} className="grid grid-cols-[3.5rem_1fr_auto_7rem] items-center gap-3 px-4 py-2.5 hover:bg-white/[0.04]">
+                      <span className="font-mono text-caption text-ink-faint tabular-nums">Ep {e.number}</span>
+                      <span className="min-w-0">
+                        <span className="block truncate text-body text-ink">{e.title || "Untitled episode"}</span>
+                        {e.mainIdea && <span className="block truncate text-caption text-ink-faint">{e.mainIdea}</span>}
+                      </span>
+                      <Badge dot tone={status.tone}>
+                        {status.label}
+                      </Badge>
+                      <span className="text-right text-caption text-ink-muted">{e.publishOn ? dayLabel(e.publishOn) : "Not scheduled"}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** "New series", or with `series` a pencil that edits (or deletes) that series. */
+export function SeriesButton({ series }: { series?: SeriesView }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState(series?.name ?? "");
+  const [description, setDescription] = useState(series?.description ?? "");
+  const [color, setColor] = useState<string | undefined>(series?.color);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function show() {
+    setName(series?.name ?? "");
+    setDescription(series?.description ?? "");
+    setColor(series?.color);
+    setError(null);
+    setOpen(true);
+  }
+  async function save() {
+    setBusy(true);
+    setError(null);
+    const { ok, data } = series
+      ? await send(`/api/series/${series.id}`, "PATCH", { name, description, color })
+      : await send("/api/series", "POST", { name, description, ...(color ? { color } : {}) });
+    setBusy(false);
+    if (!ok) return setError((data.error as string) ?? "Couldn't save. Try again.");
+    setOpen(false);
+    router.refresh();
+  }
+  async function remove() {
+    if (!series || !confirm(`Delete “${series.name}” and its ${series.episodes.length} episode${series.episodes.length === 1 ? "" : "s"}?`)) return;
+    setBusy(true);
+    const { ok, data } = await send(`/api/series/${series.id}`, "DELETE");
+    setBusy(false);
+    if (!ok) return setError((data.error as string) ?? "Couldn't delete. Try again.");
+    setOpen(false);
+    router.refresh();
+  }
+
+  return (
+    <>
+      {series ? (
+        <IconButton icon="edit" label="Edit series" tip="bottom" variant="ghost" size="sm" onClick={show} />
+      ) : (
+        <IconButton icon="plus" label="New series" variant="primary" size="lg" onClick={show} />
+      )}
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title={series ? "Edit series" : "New series"}
+        actions={
+          <>
+            {series && (
+              <Button variant="danger" icon="trash" onClick={remove} disabled={busy} className="mr-auto">
+                Delete
+              </Button>
+            )}
+            <Button variant="ghost" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" busy={busy} disabled={busy || !name.trim()} onClick={save}>
+              {series ? "Save" : "Create"}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Field label="Name">
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Agentic AI for Organizations" maxLength={120} autoFocus />
+          </Field>
+          <Field label="What it's about" hint="Optional">
+            <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="10 episodes on running AI agents in a company" maxLength={2000} />
+          </Field>
+          <Field label="Colour">
+            <div className="flex gap-2">
+              {SERIES_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  aria-label={`Colour ${c}`}
+                  aria-pressed={color === c}
+                  onClick={() => setColor(c)}
+                  style={{ background: c }}
+                  className={cn("size-7 rounded-full ring-offset-2 ring-offset-canvas", color === c && "ring-2 ring-ink")}
+                />
+              ))}
+            </div>
+          </Field>
+          {error && <p className="text-caption text-danger">{error}</p>}
+        </div>
+      </Modal>
+    </>
+  );
+}

@@ -113,6 +113,7 @@ export const ICON_PATHS = {
   info: `${c(12, 12, 9)} M12 11v5 M12 8h.01`,
   warning: "M10.3 4.9 3 17.5a2 2 0 0 0 1.7 3h14.6a2 2 0 0 0 1.7-3L13.7 4.9a2 2 0 0 0-3.4 0z M12 10v3.5 M12 17h.01",
   clock: `${c(12, 12, 9)} M12 7v5l3 2`,
+  calendar: `${rr(3, 5, 18, 16, 2)} M3 10h18 M8 3v4 M16 3v4 M8 14h.01 M12 14h.01 M16 14h.01 M8 17h.01 M12 17h.01`,
   color: rr(5, 5, 14, 14, 3),
   // Design shapes and layer controls
   circle: c(12, 12, 8),

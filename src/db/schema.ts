@@ -1,6 +1,7 @@
 import {
   bigint,
   boolean,
+  date,
   index,
   integer,
   jsonb,
@@ -414,6 +415,41 @@ export const designs = pgTable("designs", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// Calendar: a series (a run of episodes, e.g. a YouTube playlist) and its episodes. Each episode
+// has a number in its series, a status from idea to published, and a publish day (lib/calendar.ts).
+export const series = pgTable("series", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  color: text("color").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const episodes = pgTable(
+  "episodes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    seriesId: uuid("series_id")
+      .notNull()
+      .references(() => series.id, { onDelete: "cascade" }),
+    number: integer("number").notNull(),
+    title: text("title").notNull().default(""),
+    mainIdea: text("main_idea").notNull().default(""),
+    script: text("script").notNull().default(""),
+    status: text("status").notNull().default("idea"),
+    // A day, not a moment: "2026-12-22". Null until it is scheduled.
+    publishOn: date("publish_on", { mode: "string" }),
+    publishedUrl: text("published_url").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("episodes_series_idx").on(t.seriesId, t.number), index("episodes_publish_idx").on(t.publishOn)],
+);
 
 // Shared team folders in the library.
 // A folder with no parent is a project; a folder with a parent sits inside that project.

@@ -169,6 +169,13 @@
       "when": 1797522153686,
       "tag": "0023_folder_designs_studio",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797541237317,
+      "tag": "0024_calendar",
+      "breakpoints": true
     }
   ]
 }
