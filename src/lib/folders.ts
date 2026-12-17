@@ -111,8 +111,8 @@ export async function deleteFolder(folderId: string) {
 
 // ---------- Designs and Studio videos in folders ----------
 
-/** What else can be filed: a design or a Studio video. Both are private, so only their owner files or sees them. */
-export type FiledKind = "design" | "studio";
+/** What can be filed: a library item (shared), or a design or Studio video (private: only their owner files or sees them). */
+export type FiledKind = "generation" | "design" | "studio";
 
 const LINKS = {
   design: { table: folderDesigns, item: folderDesigns.designId, owner: designs, ownerId: designs.id, ownerUser: designs.userId, notFound: "Design not found" },
@@ -137,6 +137,14 @@ async function ownFiledCounts(user: User): Promise<Map<string, number>> {
 
 /** Puts one of the user's designs or Studio videos in a project or folder (`on`), or takes it out. */
 export async function setFiled(user: User, folderId: string, kind: FiledKind, itemId: string, on: boolean) {
+  if (kind === "generation") {
+    // Library items are shared with the team, as they are on their own page.
+    if (!on) return removeFromFolder(folderId, itemId);
+    if (!uuid.safeParse(folderId).success) throw new InputError("Folder not found");
+    const [f] = await db().select({ id: folders.id }).from(folders).where(eq(folders.id, folderId));
+    if (!f) throw new InputError("Folder not found");
+    return addToFolder(user, folderId, itemId);
+  }
   const l = LINKS[kind];
   if (!l) throw new InputError("Unknown item");
   if (!uuid.safeParse(folderId).success) throw new InputError("Folder not found");
@@ -157,8 +165,10 @@ export async function setFiled(user: User, folderId: string, kind: FiledKind, it
 export async function filedFolders(kind: FiledKind, itemIds: string[]): Promise<Record<string, string[]>> {
   const out: Record<string, string[]> = {};
   if (!itemIds.length) return out;
-  const l = LINKS[kind];
-  const rows = await db().select({ folderId: l.table.folderId, itemId: l.item }).from(l.table).where(inArray(l.item, itemIds));
+  const rows =
+    kind === "generation"
+      ? await db().select({ folderId: folderGenerations.folderId, itemId: folderGenerations.generationId }).from(folderGenerations).where(inArray(folderGenerations.generationId, itemIds))
+      : await db().select({ folderId: LINKS[kind].table.folderId, itemId: LINKS[kind].item }).from(LINKS[kind].table).where(inArray(LINKS[kind].item, itemIds));
   for (const r of rows) (out[r.itemId] ??= []).push(r.folderId);
   return out;
 }

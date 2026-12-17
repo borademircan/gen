@@ -7,11 +7,11 @@ import { listApps } from "@/lib/apps";
 import { listAvatars } from "@/lib/avatars";
 import { listCharacters } from "@/lib/characters";
 import { designImageUrls, listDesigns, type Design } from "@/lib/design";
-import { filedIn, folderAndChildren, listProjects } from "@/lib/folders";
+import { filedFolders, filedIn, folderAndChildren, listProjects } from "@/lib/folders";
 import { keyframeModel, listGenerations, listModels, type GenerationView, type LibraryFilters } from "@/lib/generations";
 import { SUNO_MODEL_ID } from "@/lib/music";
 import { secret } from "@/lib/secrets";
-import { listStudioProjects, type StudioProject } from "@/lib/studio";
+import { listStudioProjects, studioCovers, type StudioProject } from "@/lib/studio";
 import { timecode, totalLength } from "@/lib/studio-timeline";
 import { listRecentImages, listUploadedImages } from "@/lib/uploads";
 import type { ChatData, DeckData, DeckFilters, DeckWork, DeckModel, DeckView } from "./types";
@@ -85,7 +85,15 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
     loadWorks(user, view, filters),
   ]);
 
-  return { ...chat, view, filters, items: page.items, more: page.more, uploads, projects, modelNames: names, ...works };
+  const [fg, fd, fs] = await Promise.all([
+    filedFolders("generation", page.items.map((g) => g.id)),
+    filedFolders("design", works.works.filter((w) => w.kind === "design").map((w) => w.id)),
+    filedFolders("studio", works.works.filter((w) => w.kind === "studio").map((w) => w.id)),
+  ]);
+  const filed: Record<string, string[]> = {};
+  for (const [kind, map] of [["generation", fg], ["design", fd], ["studio", fs]] as const) for (const [id, f] of Object.entries(map)) filed[`${kind}:${id}`] = f;
+
+  return { ...chat, view, filters, items: page.items, more: page.more, uploads, projects, modelNames: names, ...works, filed };
 }
 
 /**
@@ -109,6 +117,7 @@ async function loadWorks(user: User, view: DeckView, filters: DeckFilters): Prom
     designs = designs.filter((d) => d.name.toLowerCase().includes(q));
     studio = studio.filter((p) => p.name.toLowerCase().includes(q));
   }
+  const covers = await studioCovers(user, studio);
   const works: DeckWork[] = [
     ...designs.map((d) => ({ kind: "design" as const, id: d.id, name: d.name, updatedAt: d.updatedAt, doc: d.doc })),
     ...studio.map((p) => ({
@@ -119,6 +128,7 @@ async function loadWorks(user: User, view: DeckView, filters: DeckFilters): Prom
       scenes: p.timeline.scenes.length,
       length: timecode(totalLength(p.timeline)),
       ratio: p.timeline.ratio,
+      cover: covers[p.id] ?? null,
     })),
   ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return { works, designImages: await designImageUrls(designs.map((d) => d.doc)) };

@@ -5,9 +5,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useContext, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChatPanelContext, ChatToggle } from "@/components/chat-toggle";
 import { Icon, cn, type IconName } from "@/components/ui";
+import type { FiledKind } from "@/lib/folders";
 import type { GenerationView } from "@/lib/generations";
 import { useAssistant } from "../assistant";
+import { DeleteTileButton } from "../delete-tile-button";
 import { DesignThumb } from "../designs/design-thumb";
+import { FileButtons } from "../file-buttons";
+import { StudioCover } from "../studio/studio-cover";
 import { AssetPreview, PendingState } from "../generation-card";
 import { useGenerationStreams } from "../use-generation-streams";
 import { ChatBox } from "./chat-box";
@@ -53,6 +57,8 @@ export function Deck({ data }: { data: DeckData }) {
   const [searching, setSearching] = useState(Boolean(data.filters.q));
   const [q, setQ] = useState(data.filters.q ?? "");
   const noteId = useRef(0);
+  // Tiles deleted on this page: hidden at once (items made this session would otherwise linger).
+  const [gone, setGone] = useState<Set<string>>(() => new Set());
 
   const { view, filters } = data;
   const project = view.kind === "project" ? data.projects.find((p) => p.id === view.projectId) : undefined;
@@ -224,9 +230,23 @@ export function Deck({ data }: { data: DeckData }) {
           ) : (
             <>
               <Masonry>
-                {mixByDate(streams.items, data.works).map((it) =>
-                  "assets" in it ? <Tile key={it.id} g={it} /> : <WorkTile key={`${it.kind}:${it.id}`} w={it} images={data.designImages} />,
-                )}
+                {mixByDate(streams.items, data.works)
+                  .filter((it) => !gone.has(tileKey(it)))
+                  .map((it) => {
+                    const key = tileKey(it);
+                    const actions = (
+                      <TileActions
+                        kind={"assets" in it ? "generation" : it.kind}
+                        id={it.id}
+                        name={"assets" in it ? null : it.name}
+                        deletable={!("assets" in it) || it.status === "succeeded" || it.status === "failed"}
+                        projects={data.projects}
+                        filed={data.filed[key] ?? []}
+                        onDeleted={() => setGone((g) => new Set(g).add(key))}
+                      />
+                    );
+                    return "assets" in it ? <Tile key={key} g={it} actions={actions} /> : <WorkTile key={key} w={it} images={data.designImages} actions={actions} />;
+                  })}
               </Masonry>
               {data.more && (
                 <div className="flex justify-center py-4">
@@ -296,7 +316,7 @@ function Masonry({ children }: { children: ReactNode[] }) {
   );
 }
 
-function Tile({ g }: { g: GenerationView }) {
+function Tile({ g, actions }: { g: GenerationView; actions: ReactNode }) {
   const first = g.assets[0];
   const audio = first?.type === "audio";
   return (
@@ -317,8 +337,9 @@ function Tile({ g }: { g: GenerationView }) {
       </Link>
       {audio && <audio src={first.url} controls preload="none" className="h-8 w-full px-2 pb-2" />}
       {g.assets.length > 1 && !audio && (
-        <span className="pointer-events-none absolute top-1.5 right-1.5 rounded-chip bg-black/60 px-1.5 py-0.5 font-mono text-micro text-white">{g.assets.length}</span>
+        <span className="pointer-events-none absolute top-1.5 left-1.5 rounded-chip bg-black/60 px-1.5 py-0.5 font-mono text-micro text-white">{g.assets.length}</span>
       )}
+      {actions}
       {!audio && first && (
         <p className="pointer-events-none absolute inset-x-0 bottom-0 line-clamp-2 bg-gradient-to-t from-black/80 to-transparent px-2 pt-6 pb-1.5 text-micro text-white opacity-0 transition-opacity group-hover:opacity-100">
           {g.prompt || g.modelName}
@@ -343,7 +364,7 @@ function mixByDate(items: GenerationView[], works: DeckWork[]): (GenerationView 
 const RATIO: Record<string, string> = { "16:9": "16 / 9", "9:16": "9 / 16", "1:1": "1 / 1", "4:5": "4 / 5" };
 
 /** A design or Studio video as a gallery tile, shaped like what it makes. */
-function WorkTile({ w, images }: { w: DeckWork; images: Record<string, string> }) {
+function WorkTile({ w, images, actions }: { w: DeckWork; images: Record<string, string>; actions: ReactNode }) {
   return (
     <div className="group relative overflow-hidden rounded-card border border-line bg-surface-2/80 transition-colors hover:border-line-strong">
       <Link href={w.kind === "design" ? `/designs/${w.id}` : `/studio/${w.id}`} title={w.name} className="block">
@@ -352,18 +373,58 @@ function WorkTile({ w, images }: { w: DeckWork; images: Record<string, string> }
             <DesignThumb doc={w.doc} images={images} className="rounded-control" />
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-center gap-1.5 bg-surface-1 bg-dots text-ink-muted" style={{ aspectRatio: RATIO[w.ratio] ?? "16 / 9" }}>
-            <Icon name="studio" className="size-7" />
-            <span className="text-micro">
-              {w.scenes} scene{w.scenes === 1 ? "" : "s"} · <span className="font-mono tabular-nums">{w.length}</span>
-            </span>
+          <div className="relative flex items-center justify-center bg-surface-1 bg-dots text-ink-muted" style={{ aspectRatio: RATIO[w.ratio] ?? "16 / 9" }}>
+            {w.cover ? <StudioCover cover={w.cover} /> : <Icon name="studio" className="size-7" />}
           </div>
         )}
       </Link>
       <span className="pointer-events-none absolute top-1.5 left-1.5 flex size-6 items-center justify-center rounded-full bg-black/60 text-white" title={w.kind === "design" ? "Design" : "Studio video"}>
         <Icon name={w.kind === "design" ? "palette" : "studio"} className="size-3.5" />
       </span>
-      <p className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/80 to-transparent px-2 pt-6 pb-1.5 text-micro text-white">{w.name}</p>
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pt-6 pb-1.5 text-micro text-white">
+        <p className="truncate">{w.name}</p>
+        {w.kind === "studio" && (
+          <p className="text-white/70">
+            {w.scenes} scene{w.scenes === 1 ? "" : "s"} · <span className="font-mono tabular-nums">{w.length}</span>
+          </p>
+        )}
+      </div>
+      {actions}
+    </div>
+  );
+}
+
+const tileKey = (it: GenerationView | DeckWork) => ("assets" in it ? `generation:${it.id}` : `${it.kind}:${it.id}`);
+
+const DELETE: Record<FiledKind, { url: string; label: string; question: (name: string | null) => string }> = {
+  generation: { url: "/api/generations/", label: "Delete", question: () => "Delete it and its files for good?" },
+  design: { url: "/api/designs/", label: "Delete this design", question: (n) => `Delete “${n?.trim() || "Untitled design"}”? Its exported PNGs stay in the library.` },
+  studio: { url: "/api/studio/", label: "Delete this video", question: (n) => `Delete “${n?.trim() || "Untitled video"}”? Its renders stay in the library.` },
+};
+
+/** A tile's Add to project, Add to folder and Delete, top right, shown on hover or keyboard focus. */
+function TileActions({
+  kind,
+  id,
+  name,
+  deletable,
+  projects,
+  filed,
+  onDeleted,
+}: {
+  kind: FiledKind;
+  id: string;
+  name: string | null;
+  deletable: boolean;
+  projects: DeckData["projects"];
+  filed: string[];
+  onDeleted: () => void;
+}) {
+  const d = DELETE[kind];
+  return (
+    <div className="absolute top-1.5 right-1.5 flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      <FileButtons kind={kind} id={id} projects={projects} filed={filed} />
+      {deletable && <DeleteTileButton url={`${d.url}${id}`} label={d.label} question={d.question(name)} onDone={onDeleted} />}
     </div>
   );
 }

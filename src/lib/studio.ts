@@ -77,6 +77,33 @@ export async function listStudioProjects(user: User): Promise<StudioProject[]> {
   return rows.map(view);
 }
 
+/** What a Studio video's tile shows: its first scene (a picture, a frame of a clip, or a colour or title card). */
+export type StudioCover =
+  | { type: "image"; url: string }
+  | { type: "video"; url: string; at: number }
+  | { type: "color"; color: string; text?: string; textColor?: string };
+
+/** Each project's cover, from its first scene. A clip still being made shows the still it starts from; missing media gives none. */
+export async function studioCovers(user: User, projects: StudioProject[]): Promise<Record<string, StudioCover>> {
+  const firstMedia = (sc: StudioProject["timeline"]["scenes"][number] | undefined) =>
+    sc?.type === "video" || sc?.type === "image" ? sc.assetId : sc?.type === "gen" ? sc.startAssetId : undefined;
+  const ids = [...new Set(projects.flatMap((p) => firstMedia(p.timeline.scenes[0]) ?? []))];
+  const media = new Map((await studioMediaByIds(user, ids)).map((m) => [m.id, m]));
+  const out: Record<string, StudioCover> = {};
+  for (const p of projects) {
+    const sc = p.timeline.scenes[0];
+    if (!sc) continue;
+    if (sc.type === "color") out[p.id] = { type: "color", color: sc.color };
+    else if (sc.type === "text") out[p.id] = { type: "color", color: sc.color, text: sc.text, textColor: sc.textColor };
+    else {
+      const m = media.get(firstMedia(sc) ?? "");
+      if (!m) continue;
+      out[p.id] = m.type === "video" ? { type: "video", url: m.url, at: sc.type === "video" ? sc.inS : 0 } : { type: "image", url: m.url };
+    }
+  }
+  return out;
+}
+
 /** The user's Studio videos among `ids`, newest edit first (for a project or folder view). */
 export async function studioProjectsByIds(user: User, ids: string[]): Promise<StudioProject[]> {
   if (!ids.length) return [];

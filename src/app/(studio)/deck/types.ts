@@ -2,6 +2,7 @@ import type { ModelCapabilities, ModelPricing } from "@/db/schema";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import type { DesignDoc } from "@/lib/design-doc";
 import type { ProjectNode } from "@/lib/folders";
+import type { StudioCover } from "@/lib/studio";
 
 /** A model as the chat box needs it. */
 export type DeckModel = {
@@ -30,13 +31,15 @@ export type ChatData = Pick<DeckData, "recentImages" | "models" | "characters" |
 /** A design or Studio video shown as a gallery tile (yours: all of them in All work, the filed ones in a project). */
 export type DeckWork =
   | { kind: "design"; id: string; name: string; updatedAt: string; doc: DesignDoc }
-  | { kind: "studio"; id: string; name: string; updatedAt: string; scenes: number; length: string; ratio: string };
+  | { kind: "studio"; id: string; name: string; updatedAt: string; scenes: number; length: string; ratio: string; cover: StudioCover | null };
 
 export type DeckData = {
   /** Designs and Studio videos for this view and filters, newest edit first. */
   works: DeckWork[];
   /** Where the designs' pictures load from. */
   designImages: Record<string, string>;
+  /** The projects and folders each tile is in, keyed "generation:<id>", "design:<id>" or "studio:<id>". */
+  filed: Record<string, string[]>;
   view: DeckView;
   filters: DeckFilters;
   items: GenerationView[];

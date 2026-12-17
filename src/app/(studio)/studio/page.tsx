@@ -1,11 +1,12 @@
 import { requireUser } from "@/lib/auth";
 import { EmptyState, MediaCard, PageHeader } from "@/components/ui";
 import { filedFolders, listProjects } from "@/lib/folders";
-import { listStudioProjects } from "@/lib/studio";
+import { listStudioProjects, studioCovers } from "@/lib/studio";
 import { timecode, totalLength } from "@/lib/studio-timeline";
 import { DeleteTileButton } from "../delete-tile-button";
 import { FileButtons } from "../file-buttons";
 import { NewProjectButton } from "./new-project-button";
+import { StudioCover } from "./studio-cover";
 
 // Clip colours on a project tile's strip, by kind (colour screens and title cards use their own colour).
 const KIND_COLOR = { video: "var(--color-port-video)", gen: "var(--color-accent)", image: "var(--color-port-image)" } as const;
@@ -14,7 +15,7 @@ const KIND_COLOR = { video: "var(--color-port-video)", gen: "var(--color-accent)
 export default async function StudioListPage() {
   const user = await requireUser();
   const projects = await listStudioProjects(user);
-  const [folderTree, filed] = await Promise.all([listProjects(user), filedFolders("studio", projects.map((p) => p.id))]);
+  const [folderTree, filed, covers] = await Promise.all([listProjects(user), filedFolders("studio", projects.map((p) => p.id)), studioCovers(user, projects)]);
   return (
     <div>
       <PageHeader icon="studio"
@@ -42,7 +43,7 @@ export default async function StudioListPage() {
                   </>
                 }
               >
-                <div className="absolute inset-0 bg-dots opacity-60" />
+                {covers[p.id] ? <StudioCover cover={covers[p.id]} /> : <div className="absolute inset-0 bg-dots opacity-60" />}
                 {p.timeline.scenes.length > 0 && (
                   <div className="absolute inset-x-4 bottom-4 flex h-2.5 gap-0.5 overflow-hidden rounded-full">
                     {p.timeline.scenes.map((s) => (
