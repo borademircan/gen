@@ -109,7 +109,15 @@ const ACTIVE_LABELS: Record<string, string> = {
 /** Tools that change a design; the open editor reloads it after the turn. */
 const DESIGN_EDITS = new Set(["update_design", "add_design_layers", "change_design_layer"]);
 /** Tools that change a Studio project; the open editor reloads it after the turn. */
-const STUDIO_EDITS = new Set(["add_stock_to_studio", "add_studio_scene", "update_studio_scene", "add_studio_sound", "add_studio_overlay", "change_studio_overlay", "run_quote", "run_quotes", "render_studio_project"]);
+/** Tools that may change a Studio project: every Studio tool that isn't a lookup, and starting jobs (clips, voice, music). */
+const editsStudio = (name: string) => (/studio/.test(name) && !/^(list_|get_)/.test(name)) || name === "run_quote" || name === "run_quotes" || name === "edit_animation";
+
+/** Tells open editors (Studio, a board, a design) to load what the assistant changed. */
+function announceEdits(studio: boolean, board: boolean, design: boolean) {
+  if (studio) window.dispatchEvent(new Event(STUDIO_CHANGED));
+  if (board) window.dispatchEvent(new Event(CANVAS_CHANGED));
+  if (design) window.dispatchEvent(new Event(DESIGN_CHANGED));
+}
 
 function resultText(b: AnyBlock): string {
   if (typeof b.content === "string") return b.content;
@@ -609,6 +617,10 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
     let editedSkill = false;
     // Tools started since the last results came back; a change refreshes the page behind the chat right away.
     let pendingWrite = false;
+    // The same for open editors: they load the change as soon as its result is in.
+    let pendingStudio = false;
+    let pendingBoard = false;
+    let pendingDesign = false;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     let openPage: string | null = null;
     let reloadPage = false;
@@ -631,9 +643,9 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
         } else if (event === "tool" && payload.type === "tool") {
           setActivity(ACTIVE_LABELS[payload.name] ?? payload.name);
           if (payload.name === "run_quote" || payload.name === "run_quotes") startingJob = true;
-          if (STUDIO_EDITS.has(payload.name)) editedStudio = true;
-          if (payload.name === "update_board") editedBoard = true;
-          if (DESIGN_EDITS.has(payload.name)) editedDesign = true;
+          if (editsStudio(payload.name)) editedStudio = pendingStudio = true;
+          if (payload.name === "update_board") editedBoard = pendingBoard = true;
+          if (DESIGN_EDITS.has(payload.name)) editedDesign = pendingDesign = true;
           if (payload.name === "create_skill" || payload.name === "update_skill") editedSkill = true;
           if (!READ_ONLY.test(payload.name)) pendingWrite = true;
         } else if (event === "message" && payload.type === "message") {
@@ -644,6 +656,10 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
           if (gallery && window.location.pathname === "/") router.push(gallery, { scroll: false });
           else if (gallery) openGallery = gallery;
           // A change's result has arrived: lists and pages behind the chat show it without a manual refresh.
+          if (payload.message.role === "user" && (pendingStudio || pendingBoard || pendingDesign)) {
+            announceEdits(pendingStudio, pendingBoard, pendingDesign);
+            pendingStudio = pendingBoard = pendingDesign = false;
+          }
           if (pendingWrite && payload.message.role === "user") {
             pendingWrite = false;
             if (refreshTimer) clearTimeout(refreshTimer);
@@ -668,9 +684,7 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
               const kept = s?.id === latest.id && first ? s.messages.filter((x) => x.id !== "pending" && x.createdAt < first) : [];
               return kept.length ? { ...latest, messages: [...kept, ...latest.messages], older: s!.older } : latest;
             });
-          if (editedStudio) window.dispatchEvent(new Event(STUDIO_CHANGED));
-          if (editedBoard) window.dispatchEvent(new Event(CANVAS_CHANGED));
-          if (editedDesign) window.dispatchEvent(new Event(DESIGN_CHANGED));
+          announceEdits(editedStudio, editedBoard, editedDesign);
           // The Skills pages show the assistant's change (an open editor reloads with it).
           if (editedSkill) router.refresh();
           if (openPage) {
@@ -730,12 +744,24 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
   const followId = session?.id;
   const following = !busy && Boolean(session?.answering || session?.waitingForJobs);
   const wasAnswering = useRef(false);
+  const lastSeen = useRef<string | undefined>(undefined);
+  // What this tab already shows, so a check only announces messages that are new.
+  useEffect(() => {
+    if (!following) lastSeen.current = lastId;
+  }, [following, lastId]);
   useEffect(() => {
     if (!following || !followId) return;
     const t = setInterval(async () => {
       const s = await fetchSession(`/api/agent/sessions/${followId}`);
       if (!s) return;
-      if (wasAnswering.current && !s.answering) router.refresh();
+      // New messages from a reply running elsewhere (e.g. woken when its jobs finished): the page
+      // and any open editor load what it changed.
+      const changed = s.messages.at(-1)?.id !== lastSeen.current;
+      lastSeen.current = s.messages.at(-1)?.id;
+      if (changed || (wasAnswering.current && !s.answering)) {
+        announceEdits(true, true, true);
+        router.refresh();
+      }
       wasAnswering.current = Boolean(s.answering);
       showSession((cur) => (cur?.id === s.id ? s : cur));
     }, 4000);
