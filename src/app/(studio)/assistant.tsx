@@ -46,6 +46,7 @@ const TOOL_LABELS: Record<string, string> = {
   list_skills: "Looked up skills",
   create_skill: "Saved a skill",
   update_skill: "Changed a skill",
+  ask_question: "Asked you",
   WebSearch: "Searched the web",
   WebFetch: "Read a web page",
 };
@@ -75,6 +76,7 @@ const ACTIVE_LABELS: Record<string, string> = {
   list_skills: "Looking up skills",
   create_skill: "Saving the skill",
   update_skill: "Changing the skill",
+  ask_question: "Asking you",
   WebSearch: "Searching the web",
   WebFetch: "Reading a web page",
   list_studio_projects: "Looking up Studio projects",
@@ -226,8 +228,78 @@ export function PendingQuotes({ a }: { a: AssistantState }) {
   );
 }
 
-/** A skill checkpoint: the assistant has stopped to ask, or for your review. The latest one can be passed with a click. */
-function CheckpointCard({ kind, step, message, onContinue }: { kind: "ask" | "review"; step: number; message: string; onContinue?: () => void }) {
+/** Answers to pick from: one click sends it, or with `multiple` tick several and send them. */
+function Choices({ options, multiple, reply }: { options: string[]; multiple: boolean; reply?: (text: string) => void }) {
+  const [picked, setPicked] = useState<string[]>([]);
+  if (!multiple) {
+    return (
+      <div className="flex flex-wrap gap-1.5">
+        {options.map((o) => (
+          <button
+            key={o}
+            type="button"
+            disabled={!reply}
+            onClick={() => reply?.(o)}
+            className="rounded-full border border-accent/40 bg-surface-2/60 px-3 py-1.5 text-left text-caption text-ink transition-colors enabled:hover:border-accent enabled:hover:bg-accent-soft disabled:opacity-60"
+          >
+            {o}
+          </button>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-1.5">
+        {options.map((o) => {
+          const on = picked.includes(o);
+          return (
+            <button
+              key={o}
+              type="button"
+              role="checkbox"
+              aria-checked={on}
+              disabled={!reply}
+              onClick={() => setPicked((p) => (on ? p.filter((x) => x !== o) : [...p, o]))}
+              className={cn(
+                "rounded-full border px-3 py-1.5 text-left text-caption transition-colors disabled:opacity-60",
+                on ? "border-accent bg-accent-soft text-ink" : "border-line-strong bg-surface-2/60 text-ink-muted enabled:hover:text-ink",
+              )}
+            >
+              {on ? "✓ " : ""}
+              {o}
+            </button>
+          );
+        })}
+      </div>
+      {reply && (
+        <Button variant="flare" size="sm" icon="check" disabled={!picked.length} onClick={() => reply(options.filter((o) => picked.includes(o)).join(", "))}>
+          Send {picked.length ? `(${picked.length})` : ""}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The assistant has stopped for you: a question (with answers to pick from), a skill step that asks
+ * first, or one waiting for your review. Only the latest one in the chat can be answered here.
+ */
+function QuestionCard({
+  kind,
+  label,
+  message,
+  options,
+  multiple,
+  reply,
+}: {
+  kind: "ask" | "review";
+  label: string;
+  message: string;
+  options?: string[];
+  multiple?: boolean;
+  reply?: (text: string) => void;
+}) {
   const ask = kind === "ask";
   return (
     <div className={cn("space-y-3 rounded-card border p-4 text-body shadow-card", ask ? "border-accent/30 bg-accent-soft" : "border-warning/25 bg-warning-soft")}>
@@ -236,37 +308,40 @@ function CheckpointCard({ kind, step, message, onContinue }: { kind: "ask" | "re
           <Icon name={ask ? "info" : "eye"} className="size-4" />
         </span>
         <div className="min-w-0 space-y-1">
-          <p className="text-micro font-medium tracking-wider text-ink-muted uppercase">{ask ? `Before step ${step}` : `Review step ${step}`}</p>
+          <p className="text-micro font-medium tracking-wider text-ink-muted uppercase">{label}</p>
           <p className="whitespace-pre-wrap text-ink">{message}</p>
         </div>
       </div>
-      {onContinue ? (
-        ask ? (
-          <p className="text-caption text-ink-muted">Answer in the box below.</p>
+      {ask && options && options.length > 0 && <Choices options={options} multiple={Boolean(multiple)} reply={reply} />}
+      {reply &&
+        (ask ? (
+          <p className="text-caption text-ink-muted">{options?.length ? "Or write your own answer in the box below." : "Answer in the box below."}</p>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="flare" size="sm" icon="check" onClick={onContinue}>
+            <Button variant="flare" size="sm" icon="check" onClick={() => reply("Looks good, continue.")}>
               Looks good, continue
             </Button>
             <span className="text-caption text-ink-muted">or write what to change.</span>
           </div>
-        )
-      ) : null}
+        ))}
     </div>
   );
 }
+
+/** The answers in a saved result, if it carries a usable list. */
+const optionList = (v: unknown) => (Array.isArray(v) && v.every((x) => typeof x === "string") && v.length ? (v as string[]) : undefined);
 
 function Message({
   blocks,
   role,
   quotes,
-  onContinue,
+  reply,
 }: {
   blocks: AnyBlock[];
   role: "user" | "assistant";
   quotes: Map<string, AgentQuoteView>;
-  /** Set while this message's checkpoint is the one the chat is waiting at. */
-  onContinue?: () => void;
+  /** Set while this message's question or checkpoint is the one the chat is waiting at: sends your answer. */
+  reply?: (text: string) => void;
 }) {
   const out: React.ReactNode[] = [];
   blocks.forEach((b, i) => {
@@ -313,7 +388,21 @@ function Message({
       const q = typeof data?.quote_id === "string" ? quotes.get(data.quote_id) : undefined;
       if (q) out.push(<QuoteCard key={i} q={q} />);
       if ((data?.checkpoint === "ask" || data?.checkpoint === "review") && typeof data.message === "string") {
-        out.push(<CheckpointCard key={i} kind={data.checkpoint} step={Number(data.step) || 0} message={data.message} onContinue={onContinue} />);
+        const step = Number(data.step) || 0;
+        out.push(
+          <QuestionCard
+            key={i}
+            kind={data.checkpoint}
+            label={data.checkpoint === "ask" ? `Before step ${step}` : `Review step ${step}`}
+            message={data.message}
+            options={optionList(data.options)}
+            multiple={data.multiple === true}
+            reply={reply}
+          />,
+        );
+      }
+      if (typeof data?.ask === "string") {
+        out.push(<QuestionCard key={i} kind="ask" label={data.multiple === true ? "Question · pick any" : "Question"} message={data.ask} options={optionList(data.options)} multiple={data.multiple === true} reply={reply} />);
       }
     }
   });
@@ -642,7 +731,7 @@ export function AssistantMessages({ a, empty, end }: { a: AssistantState; empty?
           role={m.role}
           blocks={m.content as AnyBlock[]}
           quotes={a.quotes}
-          onContinue={i > lastAsked && !a.answering ? () => void a.send("Looks good, continue.") : undefined}
+          reply={i > lastAsked && !a.answering ? (text) => void a.send(text) : undefined}
         />
       ))}
       {a.live && <ChatMarkdown text={a.live} />}

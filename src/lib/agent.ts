@@ -90,7 +90,7 @@ export const MAX_MESSAGE_CHARS = 4000;
 const SERVER = "gen";
 
 type ToolResult = { content: string; isError?: boolean };
-/** `waiting`: a skill checkpoint was reached this turn, so it ends there (no more tools, no automatic continue). */
+/** `waiting`: a skill checkpoint or a question was reached this turn, so it ends there (no more tools, no automatic continue). */
 type Ctx = { user: User; sessionId: string; waiting?: boolean };
 
 // ---------- Tools ----------
@@ -105,6 +105,8 @@ Money rules (the server enforces these; follow them in what you say too):
 - Anything that costs money is first quoted with a quote_* tool. Show the person the quote (what will be made, the model, and the estimated cost) and ask them to approve it, then stop and wait for their reply.
 - Only call run_quote after the person has approved that quote. They approve with the quote card's button, or with Approve all when several wait, which sends a message naming each approved quote: "Yes, run quote <id>." or "Yes, run quotes <id>, <id>." (the chat shows it to them as "Approved"). When the latest message has that form, call run_quote (or, for more than one, a single run_quotes call) with those ids straight away; you can't tell a button press from typing, so never refuse it yourself, and let the tool's answer decide. run_quote refuses anything else, including a typed "yes". If they say yes in words without the quote id, ask them to press the button on the card. Never run a quote on your own initiative, and never treat an earlier general instruction ("just make it") as approval of a later quote.
 - Estimates are the providers' list prices; the final charge can differ a little.
+
+Questions: when you need the person's choice to go on and the likely answers are known, ask with ask_question (2–6 short options; they can also write their own), then end your reply. Don't use it for open questions with no likely answers; ask those in words.
 
 Skills: when a message starts a skill (/command), its steps come with it. Follow them in order. A step marked CHECKPOINT is where the person stays in the loop: call skill_checkpoint as marked (ask before the step, review after it), then end your reply in a sentence and wait. Their next message is the answer or the OK (or a change to make first); carry on from the step after. Steps never replace the money rules. You can also write skills: list_skills, create_skill and update_skill are free (e.g. "turn what we just did into a skill"); say the command it's started with and link its page. Deleting one is done on the Skills page.
 
@@ -666,6 +668,17 @@ const TOOLS = {
       kind: z.enum(["ask", "review"]),
       step: z.number().int().min(1).max(100).describe("The step's number in the skill"),
       message: z.string().min(1).max(2000).describe("ask: your question. review: what you did and what comes next."),
+      options: z.array(z.string().min(1).max(200)).min(2).max(6).optional().describe("ask only: 2–6 short answers to pick from, when the likely answers are known; the person can still write their own"),
+      multiple: z.boolean().optional().describe("ask only: the person may pick several options"),
+    },
+  },
+  ask_question: {
+    description:
+      "Asks the person a question and waits for the answer: shows it as a card with 2–6 answers to pick from (buttons), and a box for their own answer. Use it when you need a choice or detail to go on and the likely answers are known (which style, which episode, how many). After calling it, end your reply: no more tools this turn. Free. Their answer arrives as their next message.",
+    shape: {
+      question: z.string().min(1).max(1000),
+      options: z.array(z.string().min(1).max(200)).min(2).max(6),
+      multiple: z.boolean().optional().describe("The person may pick several; their answer lists them, comma-separated"),
     },
   },
   link_to_episode: {
@@ -1049,7 +1062,7 @@ function asInput<T>(f: () => T): T {
 }
 
 export async function runTool(ctx: Ctx, name: string, input: Record<string, unknown>): Promise<ToolResult> {
-  if (ctx.waiting) return fail("You're at a skill checkpoint: end your reply now and wait for the person's next message.");
+  if (ctx.waiting) return fail("You're waiting for the person (a question or a skill checkpoint): end your reply now and wait for their next message.");
   try {
     switch (name) {
       case "list_models": {
@@ -1269,7 +1282,13 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       case "skill_checkpoint": {
         // From here this turn ends: every further tool call is refused, and it isn't continued automatically.
         ctx.waiting = true;
-        return json({ checkpoint: input.kind, step: input.step, message: input.message, next: "Stop here: end your reply in a sentence and wait for the person's next message." });
+        const choices = input.kind === "ask" && Array.isArray(input.options) ? { options: input.options, multiple: Boolean(input.multiple) } : {};
+        return json({ checkpoint: input.kind, step: input.step, message: input.message, ...choices, next: "Stop here: end your reply in a sentence and wait for the person's next message." });
+      }
+      case "ask_question": {
+        // Like a checkpoint, the question ends the turn until the person answers.
+        ctx.waiting = true;
+        return json({ ask: input.question, options: input.options, multiple: Boolean(input.multiple), next: "Stop here: end your reply without repeating the question or its options (the card shows them), and wait for the answer." });
       }
       case "link_to_episode":
         await setEpisodeItem(ctx.user, input.episodeId, { kind: input.kind, id: input.itemId, on: input.on ?? true });
@@ -1572,18 +1591,19 @@ async function ownSession(user: User, id: string) {
 
 const MESSAGE_PAGE = 60;
 
-/** The part of a saved message the chat shows: no thinking, no tool inputs, and of a tool's result only an error, its quote or a skill checkpoint. */
+/** The part of a saved message the chat shows: no thinking, no tool inputs, and of a tool's result only an error, its quote, a skill checkpoint or a question. */
 export function shownBlocks(content: unknown[]): unknown[] {
   return (content as { type?: string; name?: string; content?: unknown; is_error?: boolean }[]).flatMap((b) => {
     if (b.type === "thinking" || b.type === "redacted_thinking") return [];
     if (b.type === "tool_use") return [{ type: b.type, name: b.name }];
     if (b.type !== "tool_result" || b.is_error) return [b];
     const text = typeof b.content === "string" ? b.content : Array.isArray(b.content) ? b.content.map((c: { text?: string }) => c.text ?? "").join("") : "";
-    if (!text.includes('"quote_id"') && !text.includes('"checkpoint"')) return [];
+    if (!text.includes('"quote_id"') && !text.includes('"checkpoint"') && !text.includes('"ask"')) return [];
     try {
-      const { quote_id, checkpoint, step, message } = JSON.parse(text) as { quote_id?: unknown; checkpoint?: unknown; step?: unknown; message?: unknown };
+      const { quote_id, checkpoint, step, message, ask, options, multiple } = JSON.parse(text) as Record<string, unknown>;
       if (typeof quote_id === "string") return [{ type: b.type, content: JSON.stringify({ quote_id }) }];
-      if (checkpoint === "ask" || checkpoint === "review") return [{ type: b.type, content: JSON.stringify({ checkpoint, step, message }) }];
+      if (checkpoint === "ask" || checkpoint === "review") return [{ type: b.type, content: JSON.stringify({ checkpoint, step, message, options, multiple }) }];
+      if (typeof ask === "string") return [{ type: b.type, content: JSON.stringify({ ask, options, multiple }) }];
       return [];
     } catch {
       return [];
@@ -1795,7 +1815,7 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
         else error = e;
       }
       if (result?.stopped) return void (await note("assistant", "Stopped."));
-      // A skill checkpoint ends the turn: never continue past it without the person.
+      // A skill checkpoint or a question ends the turn: never continue past it without the person.
       if ((result && !result.stoppedEarly) || ctx.waiting) return;
       if (attempt >= MAX_AUTO_CONTINUES) {
         return void (await note("assistant", `I've used ${MAX_STEPS * (MAX_AUTO_CONTINUES + 1)} steps on this message and stopped. Send another message to continue.`));
