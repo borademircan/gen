@@ -1928,9 +1928,11 @@ function watchJobs(user: User, sessionId: string, ids: string[]) {
         items: files.filter((f) => f.generationId === r.id).map((f) => ({ n: ++n, assetId: f.id, type: f.type, url: publicUrl(f.storageKey) })),
       }));
       const listed = jobs.flatMap((j) => j.items.map((x) => `${x.n} = ${x.type}, generation ${j.generationId}, asset ${x.assetId}`));
+      const goThere =
+        "[Then take the person to where the work is: if you put the results into something (a Studio project, an episode, a design, a board), open that page with open_page once you're done changing it.]";
       const note = listed.length
-        ? `[The results show in the chat above this message as numbered thumbnails (each links to its page): ${listed.join("; ")}. Refer to them by these numbers. When one result is what the person should look at now (e.g. a single finished video), open its page with open_page /library/<generation id>.]`
-        : "";
+        ? `[The results show in the chat above this message as numbered thumbnails (each links to its page): ${listed.join("; ")}. Refer to them by these numbers. Then take the person to where the work is: if you put the results into something (a Studio project, an episode, a design, a board), open that page with open_page once you're done changing it; if one result is what they should look at (e.g. a single finished video), open /library/<generation id>.]`
+        : goThere;
       await runTurn(user, sessionId, text, () => {}, { jobs, note });
     } catch (e) {
       watches.delete(sessionId);

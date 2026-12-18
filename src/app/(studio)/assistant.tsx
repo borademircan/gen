@@ -786,6 +786,7 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
   const following = !busy && Boolean(session?.answering || session?.waitingForJobs);
   const wasAnswering = useRef(false);
   const lastSeen = useRef<string | undefined>(undefined);
+  const goTo = useRef<string | null>(null);
   // What this tab already shows, so a check only announces messages that are new.
   useEffect(() => {
     if (!following) lastSeen.current = lastId;
@@ -798,6 +799,15 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
       // New messages from a reply running elsewhere (e.g. woken when its jobs finished): the page
       // and any open editor load what it changed.
       const changed = s.messages.at(-1)?.id !== lastSeen.current;
+      // Pages it asked to open (open_page, show_in_gallery) in the messages new since the last check.
+      const from = s.messages.findIndex((m) => m.id === lastSeen.current);
+      for (const m of from >= 0 ? s.messages.slice(from + 1) : []) {
+        const ask = pageRequest(m);
+        if (ask?.open) goTo.current = ask.open;
+        else if (ask?.reload) goTo.current = goTo.current ?? "reload";
+        const gallery = galleryTarget(m);
+        if (gallery) goTo.current = goTo.current ?? gallery;
+      }
       lastSeen.current = s.messages.at(-1)?.id;
       if (changed || (wasAnswering.current && !s.answering)) {
         announceEdits(true, true, true);
@@ -805,6 +815,15 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
       }
       wasAnswering.current = Boolean(s.answering);
       showSession((cur) => (cur?.id === s.id ? s : cur));
+      // Once the reply is done, go where it asked, with this chat still open.
+      if (!s.answering && goTo.current) {
+        const to = goTo.current;
+        goTo.current = null;
+        if (to !== "reload") {
+          saveShared(s.id);
+          router.push(to);
+        }
+      }
     }, 4000);
     return () => clearInterval(t);
   }, [following, followId, router]);
