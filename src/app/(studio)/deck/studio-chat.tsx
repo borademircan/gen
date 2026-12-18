@@ -9,7 +9,7 @@ import { ChatBox } from "./chat-box";
 import { SideColumn, SideResizer, useSideWidth, useWide, type Note } from "./side-column";
 import type { ChatData } from "./types";
 
-/** Pages with no generation box: the chat stays beside them, and opens the last one started there. */
+/** Pages with no generation box: the chat stays beside them. */
 const CHAT_PAGE = /^\/(characters|avatars|studio|canvas|apps|designs)(\/|$)/;
 /** The video studio's editor and a board fill the whole height; the other pages scroll. */
 const FULL = /^\/(studio|canvas|designs)\/[^/]+/;
@@ -28,7 +28,8 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
   const router = useRouter();
   const wide = useWide();
   const docked = CHAT_PAGE.test(path);
-  const a = useAssistant(true, { path, ownChat: docked });
+  // One chat everywhere: changing page keeps the chat you have open (Home shares it too).
+  const a = useAssistant(true, { path, ownChat: false });
   // Beside the page (open unless you close it), or over it (closed until you open it).
   const pinned = wide && (docked || path === "/");
   const [beside, setBeside] = useState(true);
