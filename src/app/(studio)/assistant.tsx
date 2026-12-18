@@ -43,6 +43,9 @@ const TOOL_LABELS: Record<string, string> = {
   run_quote: "Started a job",
   run_quotes: "Started the approved jobs",
   skill_checkpoint: "Stopped for you",
+  list_skills: "Looked up skills",
+  create_skill: "Saved a skill",
+  update_skill: "Changed a skill",
   WebSearch: "Searched the web",
   WebFetch: "Read a web page",
 };
@@ -69,6 +72,9 @@ const ACTIVE_LABELS: Record<string, string> = {
   run_quote: "Starting the job",
   run_quotes: "Starting the jobs",
   skill_checkpoint: "Stopping for you",
+  list_skills: "Looking up skills",
+  create_skill: "Saving the skill",
+  update_skill: "Changing the skill",
   WebSearch: "Searching the web",
   WebFetch: "Reading a web page",
   list_studio_projects: "Looking up Studio projects",
@@ -489,6 +495,7 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
     let editedStudio = false;
     let editedBoard = false;
     let editedDesign = false;
+    let editedSkill = false;
     let openGallery: string | null = null;
     for (;;) {
       const { value, done } = await reader.read();
@@ -511,6 +518,7 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
           if (STUDIO_EDITS.has(payload.name)) editedStudio = true;
           if (payload.name === "update_board") editedBoard = true;
           if (DESIGN_EDITS.has(payload.name)) editedDesign = true;
+          if (payload.name === "create_skill" || payload.name === "update_skill") editedSkill = true;
         } else if (event === "message" && payload.type === "message") {
           addMessage(payload.message);
           // The assistant filtered the gallery: on home the gallery follows now; elsewhere home opens
@@ -537,6 +545,8 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
           if (editedStudio) window.dispatchEvent(new Event(STUDIO_CHANGED));
           if (editedBoard) window.dispatchEvent(new Event(CANVAS_CHANGED));
           if (editedDesign) window.dispatchEvent(new Event(DESIGN_CHANGED));
+          // The Skills pages show the assistant's change (an open editor reloads with it).
+          if (editedSkill) router.refresh();
           if (openGallery) {
             // Home opens with this chat, so the answer that filtered its gallery is still there.
             saveShared(id);

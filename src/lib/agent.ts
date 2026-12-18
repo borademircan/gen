@@ -20,7 +20,7 @@ import { getCharacter, listCharacters } from "@/lib/characters";
 import { lookupLoraLink, searchLoras, type LoraHit } from "@/lib/loras";
 import { refreshSecrets } from "@/lib/secrets";
 import { isFinalError, runClaude } from "@/lib/claude-cli";
-import { skillBrief, skillByCommand } from "@/lib/skills";
+import { createSkill, listSkills, skillBrief, skillByCommand, updateSkill } from "@/lib/skills";
 import { parseSlash } from "@/lib/skills-shared";
 import { publicUrl, readObject } from "@/lib/storage";
 import {
@@ -106,7 +106,7 @@ Money rules (the server enforces these; follow them in what you say too):
 - Only call run_quote after the person has approved that quote. They approve with the quote card's button, or with Approve all when several wait, which sends a message naming each approved quote: "Yes, run quote <id>." or "Yes, run quotes <id>, <id>." (the chat shows it to them as "Approved"). When the latest message has that form, call run_quote (or, for more than one, a single run_quotes call) with those ids straight away; you can't tell a button press from typing, so never refuse it yourself, and let the tool's answer decide. run_quote refuses anything else, including a typed "yes". If they say yes in words without the quote id, ask them to press the button on the card. Never run a quote on your own initiative, and never treat an earlier general instruction ("just make it") as approval of a later quote.
 - Estimates are the providers' list prices; the final charge can differ a little.
 
-Skills: when a message starts a skill (/command), its steps come with it. Follow them in order. A step marked CHECKPOINT is where the person stays in the loop: call skill_checkpoint as marked (ask before the step, review after it), then end your reply in a sentence and wait. Their next message is the answer or the OK (or a change to make first); carry on from the step after. Steps never replace the money rules.
+Skills: when a message starts a skill (/command), its steps come with it. Follow them in order. A step marked CHECKPOINT is where the person stays in the loop: call skill_checkpoint as marked (ask before the step, review after it), then end your reply in a sentence and wait. Their next message is the answer or the OK (or a change to make first); carry on from the step after. Steps never replace the money rules. You can also write skills: list_skills, create_skill and update_skill are free (e.g. "turn what we just did into a skill"); say the command it's started with and link its page. Deleting one is done on the Skills page.
 
 Working rules:
 - Look up ids with the list/search tools; never guess a model, character, avatar, app or asset id.
@@ -155,7 +155,7 @@ Calendar (series of episodes, each with a publish day): see them with list_serie
 - To plan a series, agree the episode list with the person first (a short table: number, title, main idea, day), then add them in one add_episodes call.
 - Platforms: each episode has its own list of where it's posted (keys: ${PLATFORM_KEYS.join(", ")}). You can turn them on and off yourself: set_episode_platforms does it for one or many episodes at once (taking one off drops its captions). Saving captions for a platform also turns it on. A new episode starts with the series' last episode's list.
 - Captions: write them yourself and save them with update_episode, only for the episode's platforms, each in that platform's own style and within its limits. Base them on the episode's title, main idea and script. Per platform, its fields (key: label, limit) and style:
-${CAPTION_PLATFORMS.map((p) => `  - ${p.key}: ${p.fields.map((f) => `${f.key} ≤ ${f.max}${f.maxTags ? ` (at most ${f.maxTags}, comma-separated)` : f.kind === "tags" ? " (comma-separated)" : ""}${f.kind === "url" ? " (a full link or empty)" : ""}`).join(", ")}. ${p.guide}`).join("\n")}
+${CAPTION_PLATFORMS.map((p) => `  - ${p.key}: ${p.fields.map((f) => `${f.key} ≤ ${f.max}${f.maxHashtags ? ` (hashtags written in it with #, at most ${f.maxHashtags})` : f.kind === "tags" ? " (comma-separated, no #)" : ""}${f.kind === "url" ? " (a full link or empty)" : ""}`).join(", ")}. ${p.guide}`).join("\n")}
 
 Making a whole video from a script (in a Studio project: the open one, or create_studio_project with the right shape):
 1. Plan first: split the script into scenes, and for each give its picture (stock, a library item, a title card, or a generated clip), its length, and its voice-over line. Show the plan as a short table and agree it with the person.
@@ -636,6 +636,27 @@ const TOOLS = {
       episodeIds: z.array(id).min(1).max(200),
       on: z.array(z.enum(PLATFORM_KEYS as [string, ...string[]])).optional(),
       off: z.array(z.enum(PLATFORM_KEYS as [string, ...string[]])).optional(),
+    },
+  },
+  list_skills: { description: "Lists the person's skills (step-by-step instructions started with /command): id, name, command, description and steps with their checkpoints.", shape: {} },
+  create_skill: {
+    description:
+      "Saves a new skill, started later with /command. Free. Write each step as one clear instruction; mark where the person should stay in the loop (ask before a step that needs their choice, review after one whose result they should see). command is made from the name if left out. Returns the skill with its page link.",
+    shape: {
+      name: z.string().min(1).max(80),
+      command: z.string().max(40).optional().describe("lower-case letters, digits and dashes, starting with a letter"),
+      description: z.string().max(500).optional(),
+      steps: z.array(z.object({ text: z.string().min(1).max(4000), check: z.enum(["none", "ask", "review"]).describe('none = just do it; ask = ask the person before this step; review = wait for their OK after it') })).max(30),
+    },
+  },
+  update_skill: {
+    description: "Changes a skill: send only what changes. steps replaces the whole list (list_skills has the current one). Free. Deleting a skill is done on the Skills page, not by you.",
+    shape: {
+      skillId: id,
+      name: z.string().min(1).max(80).optional(),
+      command: z.string().max(40).optional(),
+      description: z.string().max(500).optional(),
+      steps: z.array(z.object({ text: z.string().min(1).max(4000), check: z.enum(["none", "ask", "review"]).describe('none = just do it; ask = ask the person before this step; review = wait for their OK after it') })).max(30).optional(),
     },
   },
   skill_checkpoint: {
@@ -1234,6 +1255,17 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       }
       case "set_episode_platforms":
         return json(await setEpisodePlatforms(ctx.user, input));
+      case "list_skills":
+        return json((await listSkills(ctx.user)).map((k) => ({ id: k.id, name: k.name, command: k.command, description: k.description, steps: k.steps, link: `/skills/${k.id}` })));
+      case "create_skill": {
+        const k = await createSkill(ctx.user, input);
+        return json({ ...k, link: `/skills/${k.id}`, start: `/${k.command}` });
+      }
+      case "update_skill": {
+        const { skillId, ...rest } = input;
+        const k = await updateSkill(ctx.user, skillId, rest);
+        return json({ ...k, link: `/skills/${k.id}`, start: `/${k.command}` });
+      }
       case "skill_checkpoint": {
         // From here this turn ends: every further tool call is refused, and it isn't continued automatically.
         ctx.waiting = true;
@@ -1540,17 +1572,19 @@ async function ownSession(user: User, id: string) {
 
 const MESSAGE_PAGE = 60;
 
-/** The part of a saved message the chat shows: no thinking, no tool inputs, and of a tool's result only an error or its quote. */
+/** The part of a saved message the chat shows: no thinking, no tool inputs, and of a tool's result only an error, its quote or a skill checkpoint. */
 export function shownBlocks(content: unknown[]): unknown[] {
   return (content as { type?: string; name?: string; content?: unknown; is_error?: boolean }[]).flatMap((b) => {
     if (b.type === "thinking" || b.type === "redacted_thinking") return [];
     if (b.type === "tool_use") return [{ type: b.type, name: b.name }];
     if (b.type !== "tool_result" || b.is_error) return [b];
     const text = typeof b.content === "string" ? b.content : Array.isArray(b.content) ? b.content.map((c: { text?: string }) => c.text ?? "").join("") : "";
-    if (!text.includes('"quote_id"')) return [];
+    if (!text.includes('"quote_id"') && !text.includes('"checkpoint"')) return [];
     try {
-      const { quote_id } = JSON.parse(text) as { quote_id?: unknown };
-      return typeof quote_id === "string" ? [{ type: b.type, content: JSON.stringify({ quote_id }) }] : [];
+      const { quote_id, checkpoint, step, message } = JSON.parse(text) as { quote_id?: unknown; checkpoint?: unknown; step?: unknown; message?: unknown };
+      if (typeof quote_id === "string") return [{ type: b.type, content: JSON.stringify({ quote_id }) }];
+      if (checkpoint === "ask" || checkpoint === "review") return [{ type: b.type, content: JSON.stringify({ checkpoint, step, message }) }];
+      return [];
     } catch {
       return [];
     }
