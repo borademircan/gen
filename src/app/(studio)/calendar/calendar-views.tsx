@@ -62,7 +62,7 @@ function PlatformToggles({ e }: { e: EpisodeView }) {
     router.refresh();
   }
   return (
-    <span className="flex flex-wrap justify-end gap-1" aria-label="Posts to">
+    <span className="grid grid-cols-5 gap-1" aria-label="Posts to">
       {CAPTION_PLATFORMS.map((p) => {
         const on = platforms.includes(p.key);
         return (
@@ -325,7 +325,7 @@ export function SeriesBoard({ series, thumbs, designImages, missingOnly }: { ser
                       </Badge>
                       <span className="text-right text-caption text-ink-muted">{e.publishOn ? dayLabel(e.publishOn) : "Not scheduled"}</span>
                     </Link>
-                    <span className="w-44 shrink-0 py-2.5 pr-4 pl-3">
+                    <span className="shrink-0 py-2.5 pr-4 pl-3">
                       <PlatformToggles key={e.platforms.join()} e={e} />
                     </span>
                   </li>
