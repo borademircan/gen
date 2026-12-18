@@ -2,8 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 
 // Optimistic check only (cookie present). Real session validation happens in server code.
 const SESSION_COOKIE = "mf_session"; // keep in sync with src/lib/session.ts
-// /api/mcp signs in with a connector key instead of the cookie, and checks it itself.
-const PUBLIC_PREFIXES = ["/login", "/setup", "/auth/", "/api/webhooks/", "/landing", "/api/mcp"];
+// /api/mcp signs in with a connector key instead of the cookie, and checks it itself. The OAuth
+// pages are for apps connecting to it (/oauth/authorize sends signed-out people to sign in itself).
+const PUBLIC_PREFIXES = ["/login", "/setup", "/auth/", "/api/webhooks/", "/landing", "/api/mcp", "/api/oauth/", "/oauth/", "/.well-known/"];
 
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;

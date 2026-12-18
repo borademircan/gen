@@ -20,8 +20,15 @@ export async function listConnectorKeys(user: User): Promise<ConnectorKeyView[]>
 }
 
 /** Makes a key and returns it: the only time it can be seen. */
-export async function createConnectorKey(user: User, name: string): Promise<string> {
+export async function createConnectorKey(user: User, name: string, opts: { replace?: boolean } = {}): Promise<string> {
   const label = name.trim().slice(0, 60) || "Claude";
+  // An app signing in again (OAuth) replaces the key it had, so reconnecting doesn't pile them up.
+  if (opts.replace) {
+    await db()
+      .update(connectorKeys)
+      .set({ revokedAt: new Date() })
+      .where(and(eq(connectorKeys.userId, user.id), eq(connectorKeys.name, label), isNull(connectorKeys.revokedAt)));
+  }
   if ((await listConnectorKeys(user)).length >= 10) throw new InputError("You have 10 keys already. Remove one first.");
   const key = `gen_${randomBytes(30).toString("base64url")}`;
   await db().insert(connectorKeys).values({ userId: user.id, name: label, keyHash: hash(key), last4: key.slice(-4) });

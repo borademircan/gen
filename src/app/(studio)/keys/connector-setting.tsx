@@ -16,11 +16,11 @@ export function ConnectorSetting({ url, keys, canEdit }: { url: string; keys: Co
     });
 
   return (
-    <Panel title="Claude connector" bodyClassName="space-y-4 pt-2 text-body">
+    <Panel title="Connector for ChatGPT and Claude" bodyClassName="space-y-4 pt-2 text-body">
       <p className="text-ink-muted">
-        Use Gen from Claude on claude.ai and in the Claude mobile apps. On claude.ai: Settings → Connectors → Add custom connector, paste the address below, choose
-        API key and paste a key from here. It then works in the mobile apps too. Claude can look things up and make changes; paid jobs only start when you
-        press Approve on the link it gives you.
+        Use Gen from ChatGPT or Claude, on the web and in their mobile apps. Add a custom connector there with the address below and choose OAuth: you&apos;ll
+        sign in to Gen and press Allow. (Claude can also use an API key made here.) Connected apps can look things up and make changes; paid jobs only start
+        when you press Approve on the link they give you. Connected apps and keys are listed below; remove one to cut its access.
       </p>
       <div className="flex items-center gap-2">
         <code className="min-w-0 flex-1 truncate rounded-control border border-line bg-surface-2/60 px-3 py-2 font-mono text-caption text-ink">{url}</code>

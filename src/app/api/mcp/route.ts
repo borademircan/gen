@@ -45,9 +45,10 @@ async function answer(user: User, m: Rpc, origin: string) {
 export async function POST(req: Request) {
   const user = await userForConnectorKey(req.headers.get("authorization"));
   if (!user) {
-    return NextResponse.json(error(null, -32001, "Sign in with a Gen connector key (Settings → Claude connector)"), {
+    return NextResponse.json(error(null, -32001, "Sign in with a Gen connector key (Settings → API keys → Connector), or connect with OAuth"), {
       status: 401,
-      headers: { "WWW-Authenticate": 'Bearer realm="gen"' },
+      // Where apps find how to sign in (OAuth), per the MCP authorization spec.
+      headers: { "WWW-Authenticate": `Bearer resource_metadata="${env().APP_URL.replace(/\/$/, "")}/.well-known/oauth-protected-resource"` },
     });
   }
   const body = (await req.json().catch(() => undefined)) as Rpc | Rpc[] | undefined;
