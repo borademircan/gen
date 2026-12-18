@@ -47,6 +47,7 @@ const TOOL_LABELS: Record<string, string> = {
   create_skill: "Saved a skill",
   update_skill: "Changed a skill",
   ask_question: "Asked you",
+  open_page: "Opened a page",
   WebSearch: "Searched the web",
   WebFetch: "Read a web page",
 };
@@ -77,6 +78,7 @@ const ACTIVE_LABELS: Record<string, string> = {
   create_skill: "Saving the skill",
   update_skill: "Changing the skill",
   ask_question: "Asking you",
+  open_page: "Opening the page",
   WebSearch: "Searching the web",
   WebFetch: "Reading a web page",
   list_studio_projects: "Looking up Studio projects",
@@ -120,6 +122,21 @@ function parse(text: string): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+/** Tools that only look things up, price or ask: everything else may change what a page shows. */
+const READ_ONLY = /^(list_|get_|search_|quote_)|^(ask_question|skill_checkpoint|show_in_gallery|open_page|WebSearch|WebFetch)$/;
+
+/** What open_page asked for, if this message carries its result: a page to open, or a reload. */
+function pageRequest(m: AgentMessageView): { open?: string; reload?: boolean } | null {
+  if (m.role !== "user") return null;
+  for (const b of m.content as AnyBlock[]) {
+    if (b.type !== "tool_result" || b.is_error) continue;
+    const d = parse(resultText(b));
+    if (typeof d?.open === "string" && d.open.startsWith("/") && !d.open.startsWith("//")) return { open: d.open };
+    if (d?.reload === true) return { reload: true };
+  }
+  return null;
 }
 
 /** Where show_in_gallery asked the gallery to go, if this message carries its result. */
@@ -588,6 +605,11 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
     let editedBoard = false;
     let editedDesign = false;
     let editedSkill = false;
+    // Tools started since the last results came back; a change refreshes the page behind the chat right away.
+    let pendingWrite = false;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let openPage: string | null = null;
+    let reloadPage = false;
     let openGallery: string | null = null;
     for (;;) {
       const { value, done } = await reader.read();
@@ -611,6 +633,7 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
           if (payload.name === "update_board") editedBoard = true;
           if (DESIGN_EDITS.has(payload.name)) editedDesign = true;
           if (payload.name === "create_skill" || payload.name === "update_skill") editedSkill = true;
+          if (!READ_ONLY.test(payload.name)) pendingWrite = true;
         } else if (event === "message" && payload.type === "message") {
           addMessage(payload.message);
           // The assistant filtered the gallery: on home the gallery follows now; elsewhere home opens
@@ -618,6 +641,15 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
           const gallery = galleryTarget(payload.message);
           if (gallery && window.location.pathname === "/") router.push(gallery, { scroll: false });
           else if (gallery) openGallery = gallery;
+          // A change's result has arrived: lists and pages behind the chat show it without a manual refresh.
+          if (pendingWrite && payload.message.role === "user") {
+            pendingWrite = false;
+            if (refreshTimer) clearTimeout(refreshTimer);
+            refreshTimer = setTimeout(() => router.refresh(), 300);
+          }
+          const pageAsk = pageRequest(payload.message);
+          if (pageAsk?.open) openPage = pageAsk.open;
+          if (pageAsk?.reload) reloadPage = true;
           // The tool's result has arrived: the job is in the library now.
           if (startingJob && payload.message.role === "user") {
             startingJob = false;
@@ -639,7 +671,12 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
           if (editedDesign) window.dispatchEvent(new Event(DESIGN_CHANGED));
           // The Skills pages show the assistant's change (an open editor reloads with it).
           if (editedSkill) router.refresh();
-          if (openGallery) {
+          if (openPage) {
+            // This chat stays open on the new page.
+            saveShared(id);
+            router.push(openPage);
+          } else if (reloadPage) router.refresh();
+          if (openGallery && !openPage) {
             // Home opens with this chat, so the answer that filtered its gallery is still there.
             saveShared(id);
             router.push(openGallery);

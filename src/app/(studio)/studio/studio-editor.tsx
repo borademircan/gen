@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { estimateVideoMicros, formatUsd, MICROS } from "@/lib/pricing";
 import type { StockItem } from "@/lib/stock";
@@ -51,6 +51,16 @@ type Sel = { k: "s" | "t" | "a" | "o"; i: number } | null;
 type Modal = null | { step: "menu" } | { step: "pick"; type: "video" | "image"; replace?: number } | { step: "sound" } | { step: "overlay" };
 
 const newId = () => crypto.randomUUID().slice(0, 13);
+/** Whether the dock (controls, timeline, footer) was last hidden. */
+const DOCK_KEY = "gen-studio-dock";
+function subscribeDock(changed: () => void) {
+  window.addEventListener(DOCK_KEY, changed);
+  window.addEventListener("storage", changed);
+  return () => {
+    window.removeEventListener(DOCK_KEY, changed);
+    window.removeEventListener("storage", changed);
+  };
+}
 const clampLen = (v: number) => Math.min(MAX_SCENE_S, Math.max(MIN_SCENE_S, snapToFrame(v)));
 const thumb = (m: MediaItem | undefined) => (m ? (m.url.startsWith("/media/") ? `${m.url}?w=800` : m.type === "image" ? m.url : undefined) : undefined);
 const TYPE_LABEL: Record<Scene["type"], string> = { video: "Video", image: "Image", color: "Color screen", text: "Title card", gen: "Generated scene" };
@@ -165,6 +175,12 @@ export function StudioEditor({
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [view, setView] = useState<"cards" | "time" | "board">("time");
+  // The dock (controls, timeline, footer) shows or hides; the choice is kept for next time.
+  const dock = !useSyncExternalStore(subscribeDock, () => window.localStorage.getItem(DOCK_KEY) === "hidden", () => false);
+  function toggleDock() {
+    window.localStorage.setItem(DOCK_KEY, dock ? "hidden" : "shown");
+    window.dispatchEvent(new Event(DOCK_KEY));
+  }
   const [px, setPx] = useState(40);
   const [sel, setSel] = useState<Sel>(project.timeline.scenes.length ? { k: "s", i: 0 } : null);
   const [modal, setModal] = useState<Modal>(null);
@@ -659,7 +675,12 @@ export function StudioEditor({
         return;
       }
       const del = (e.key === "Delete" || e.key === "Backspace") && ((sel?.k === "s" && sel.i < tl.scenes.length) || (sel?.k === "a" && sel.i < tl.sounds.length) || (sel?.k === "o" && sel.i < tl.overlays.length));
-      const handled = del || e.key === " " || e.key === "ArrowRight" || e.key === "ArrowLeft" || ((e.key === "s" || e.key === "S") && !e.metaKey && !e.ctrlKey && !e.altKey);
+      const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+      if ((e.key === "d" || e.key === "D") && plain) {
+        e.preventDefault();
+        return toggleDock();
+      }
+      const handled = del || e.key === " " || e.key === "ArrowRight" || e.key === "ArrowLeft" || ((e.key === "s" || e.key === "S") && plain);
       if (!handled) return;
       e.preventDefault();
       // A focused button would also "click" on Space; let go of it so only the shortcut runs.
@@ -912,6 +933,13 @@ export function StudioEditor({
         </Select>
         <UiButton icon="trash" label="Delete this project" tip="bottom" variant="danger" onClick={deleteProject} />
         <UiButton icon="render" label={renderBusy ? "Starting the render…" : "Render video"} tip="bottom" variant="flare" busy={renderBusy} onClick={render} disabled={renderBusy || !tl.scenes.length} />
+        <UiButton
+          icon={dock ? "chevronDown" : "chevronUp"}
+          label={dock ? "Hide the timeline and controls (D)" : "Show the timeline and controls (D)"}
+          tip="bottom"
+          variant={dock ? "ghost" : "primary"}
+          onClick={toggleDock}
+        />
         <ChatToggle />
       </div>
       {rendering && (
@@ -964,6 +992,9 @@ export function StudioEditor({
           </div>
           </div>
 
+          {/* The dock (controls, timeline and the footer) can be hidden to see the preview larger. */}
+          {dock && (
+          <>
           {/* Controls */}
           <div className="glass-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-panel p-1.5">
             <div className="flex items-center gap-3 pr-2">
@@ -1232,10 +1263,13 @@ export function StudioEditor({
               </button>
             </div>
           )}
+          </>
+          )}
       </div>
 
-      {/* Footer, always on screen: the selection's settings and the levels in one bar. One line where
+      {/* Footer, on screen while the dock is shown: the selection's settings and the levels in one bar. One line where
           it fits, two where it doesn't; on small screens each line scrolls sideways. */}
+      {dock && (
       <footer className="sticky bottom-0 z-[45] shrink-0 rounded-panel border border-line bg-surface-1/95 px-2.5 py-1.5 text-caption text-ink-muted shadow-float backdrop-blur-xl lg:static lg:shadow-none">
         {footNote && <p className={`px-0.5 pb-1 ${footNote.tone}`}>{footNote.text}</p>}
         <div className="flex flex-col gap-x-4 gap-y-1 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
@@ -1383,6 +1417,7 @@ export function StudioEditor({
           />
         )}
       </footer>
+      )}
 
       {modal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/70 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Add a screen" onPointerDown={(e) => e.target === e.currentTarget && setModal(null)}>

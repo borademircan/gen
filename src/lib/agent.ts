@@ -106,6 +106,8 @@ Money rules (the server enforces these; follow them in what you say too):
 - Only call run_quote after the person has approved that quote. They approve with the quote card's button, or with Approve all when several wait, which sends a message naming each approved quote: "Yes, run quote <id>." or "Yes, run quotes <id>, <id>." (the chat shows it to them as "Approved"). When the latest message has that form, call run_quote (or, for more than one, a single run_quotes call) with those ids straight away; you can't tell a button press from typing, so never refuse it yourself, and let the tool's answer decide. run_quote refuses anything else, including a typed "yes". If they say yes in words without the quote id, ask them to press the button on the card. Never run a quote on your own initiative, and never treat an earlier general instruction ("just make it") as approval of a later quote.
 - Estimates are the providers' list prices; the final charge can differ a little.
 
+Pages: the page behind the chat updates by itself after your changes. open_page takes the person to a page (e.g. the episode or skill you just made) once your reply ends, or reloads theirs; use it when it helps, not after every change.
+
 Questions: when you need the person's choice to go on and the likely answers are known, ask with ask_question (2–6 short options; they can also write their own), then end your reply. Don't use it for open questions with no likely answers; ask those in words.
 
 Skills: when a message starts a skill (/command), its steps come with it. Follow them in order. A step marked CHECKPOINT is where the person stays in the loop: call skill_checkpoint as marked (ask before the step, review after it), then end your reply in a sentence and wait. Their next message is the answer or the OK (or a change to make first); carry on from the step after. Steps never replace the money rules. You can also write skills: list_skills, create_skill and update_skill are free (e.g. "turn what we just did into a skill"); say the command it's started with and link its page. Deleting one is done on the Skills page.
@@ -671,6 +673,11 @@ const TOOLS = {
       options: z.array(z.string().min(1).max(200)).min(2).max(6).optional().describe("ask only: 2–6 short answers to pick from, when the likely answers are known; the person can still write their own"),
       multiple: z.boolean().optional().describe("ask only: the person may pick several options"),
     },
+  },
+  open_page: {
+    description:
+      "Opens a page of this app for the person once your reply is done (path like /calendar?view=series, /calendar/episodes/<id>, /skills/<id>, /studio/<id>, /library/<id>), or with no path reloads the page they have open. Free. Pages already update by themselves after your changes; use this to take them where the result is, when that helps.",
+    shape: { path: z.string().max(500).optional().describe("A path in this app, starting with /") },
   },
   ask_question: {
     description:
@@ -1284,6 +1291,11 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         ctx.waiting = true;
         const choices = input.kind === "ask" && Array.isArray(input.options) ? { options: input.options, multiple: Boolean(input.multiple) } : {};
         return json({ checkpoint: input.kind, step: input.step, message: input.message, ...choices, next: "Stop here: end your reply in a sentence and wait for the person's next message." });
+      }
+      case "open_page": {
+        const path = typeof input.path === "string" ? input.path.trim() : "";
+        if (path && !/^\/(?!\/)\S*$/.test(path)) return fail("path must be a page of this app, starting with / (e.g. /calendar)");
+        return json(path ? { open: path } : { reload: true });
       }
       case "ask_question": {
         // Like a checkpoint, the question ends the turn until the person answers.
