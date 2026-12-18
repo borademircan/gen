@@ -40,6 +40,13 @@ const ERRORS: Partial<Record<string, string>> = {
   overloaded: "Claude is overloaded right now. Try again in a minute.",
   model_not_found: `Your Claude plan doesn't include ${CLAUDE_MODEL}.`,
 };
+const NOT_STARTED = "Claude Code couldn't be started on this machine.";
+
+/** Errors that trying again won't fix (sign-in, plan, billing, usage limit, missing Claude Code). */
+export function isFinalError(e: unknown): boolean {
+  if (!(e instanceof Error)) return false;
+  return e.message === NOT_STARTED || Object.entries(ERRORS).some(([k, v]) => k !== "overloaded" && v === e.message);
+}
 
 export type ClaudeRun = {
   prompt: string;
@@ -125,7 +132,7 @@ export async function runClaude(
     if (stoppedEarly && !failure) return { text: text.trim(), sessionId, stoppedEarly, stopped: false };
     if (failure) throw new InputError(failure);
     const msg = e instanceof Error ? e.message : String(e);
-    if (/ENOENT|spawn/i.test(msg)) throw new InputError("Claude Code couldn't be started on this machine.");
+    if (/ENOENT|spawn/i.test(msg)) throw new InputError(NOT_STARTED);
     throw e;
   }
   if (failure) throw new InputError(failure);

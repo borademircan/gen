@@ -19,7 +19,7 @@ import { createBoxMask } from "@/lib/uploads";
 import { getCharacter, listCharacters } from "@/lib/characters";
 import { lookupLoraLink, searchLoras, type LoraHit } from "@/lib/loras";
 import { refreshSecrets } from "@/lib/secrets";
-import { runClaude } from "@/lib/claude-cli";
+import { isFinalError, runClaude } from "@/lib/claude-cli";
 import { publicUrl, readObject } from "@/lib/storage";
 import {
   cancelGeneration,
@@ -75,7 +75,11 @@ import {
 const { agentSessions, agentMessages, agentQuotes } = schema;
 
 /** Model calls per message; each tool round trip is one. */
-const MAX_STEPS = 8;
+const MAX_STEPS = 30;
+/** When a message runs out of steps or fails, "continue" is sent for you this many times at most. */
+const MAX_AUTO_CONTINUES = 3;
+/** Wait before continuing after a failure (e.g. Claude overloaded). */
+const RETRY_WAIT_MS = 10_000;
 /** A quote older than this has to be made again (models or prices may have changed). */
 const QUOTE_TTL_MS = 60 * 60 * 1000;
 /** Most quotes one "Approve all" can start. */
@@ -1695,34 +1699,57 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
         // Small enough for Claude to take; the tools use the original.
         .map(async (x) => ({ data: await sharp(await readObject(x.storageKey)).rotate().resize(1568, 1568, { fit: "inside", withoutEnlargement: true }).webp({ quality: 85 }).toBuffer(), contentType: "image/webp" })),
     );
-    const result = await runClaude({
-      prompt: [...context, message].join("\n\n"),
-      images,
-      systemPrompt: SYSTEM,
-      server: { name: SERVER, config: server, toolNames: Object.keys(TOOLS) },
-      builtinTools: ["WebSearch", "WebFetch"],
-      signal: stop.signal,
-      resume: session.cliSessionId,
-      maxTurns: MAX_STEPS,
-      effort: "medium",
-      onTextDelta: (t) => onEvent({ type: "delta", text: t }),
-      onToolStart: (name) => onEvent({ type: "tool", name }),
-      onMessage: async (m) => {
-        const shown = displayBlocks(m);
-        if (shown) onEvent({ type: "message", message: await saveMessage(sessionId, shown.role, shown.content) });
-        if (!session.cliSessionId && "session_id" in m && typeof m.session_id === "string") {
-          session.cliSessionId = m.session_id;
-          await db().update(agentSessions).set({ cliSessionId: m.session_id }).where(eq(agentSessions.id, sessionId));
-        }
-      },
-    });
-    if (result.stopped) {
-      onEvent({ type: "message", message: await saveMessage(sessionId, "assistant", [{ type: "text", text: "Stopped." }]) });
-    } else if (result.stoppedEarly) {
-      onEvent({
-        type: "message",
-        message: await saveMessage(sessionId, "assistant", [{ type: "text", text: "I've hit my step limit for this message. Send another message to continue." }]),
-      });
+    const note = async (role: "user" | "assistant", text: string) =>
+      onEvent({ type: "message", message: await saveMessage(sessionId, role, [{ type: "text", text }]) });
+    // A run that runs out of steps or fails is continued for you, up to MAX_AUTO_CONTINUES times.
+    for (let attempt = 0; ; attempt++) {
+      const resumeFrom = session.cliSessionId;
+      // Continuing needs the Claude Code session; if the first run failed before it started, the message is sent again.
+      const prompt = attempt > 0 && resumeFrom ? "continue" : [...context, message].join("\n\n");
+      let result: Awaited<ReturnType<typeof runClaude>> | null = null;
+      let error: unknown = null;
+      try {
+        result = await runClaude({
+          prompt,
+          images: prompt === "continue" ? [] : images,
+          systemPrompt: SYSTEM,
+          server: { name: SERVER, config: server, toolNames: Object.keys(TOOLS) },
+          builtinTools: ["WebSearch", "WebFetch"],
+          signal: stop.signal,
+          resume: resumeFrom,
+          maxTurns: MAX_STEPS,
+          effort: "medium",
+          onTextDelta: (t) => onEvent({ type: "delta", text: t }),
+          onToolStart: (name) => onEvent({ type: "tool", name }),
+          onMessage: async (m) => {
+            const shown = displayBlocks(m);
+            if (shown) onEvent({ type: "message", message: await saveMessage(sessionId, shown.role, shown.content) });
+            if (!session.cliSessionId && "session_id" in m && typeof m.session_id === "string") {
+              session.cliSessionId = m.session_id;
+              await db().update(agentSessions).set({ cliSessionId: m.session_id }).where(eq(agentSessions.id, sessionId));
+            }
+          },
+        });
+      } catch (e) {
+        if (stop.signal.aborted) result = { text: "", sessionId: null, stoppedEarly: false, stopped: true };
+        else if (isFinalError(e) || attempt >= MAX_AUTO_CONTINUES) throw e;
+        else error = e;
+      }
+      if (result?.stopped) return void (await note("assistant", "Stopped."));
+      if (result && !result.stoppedEarly) return;
+      if (attempt >= MAX_AUTO_CONTINUES) {
+        return void (await note("assistant", `I've used ${MAX_STEPS * (MAX_AUTO_CONTINUES + 1)} steps on this message and stopped. Send another message to continue.`));
+      }
+      if (error) {
+        console.error("assistant run failed, continuing automatically:", error);
+        await note("assistant", `That failed (${error instanceof Error ? error.message : "unknown error"}). Continuing in a moment…`);
+        await new Promise<void>((done) => {
+          const t = setTimeout(done, RETRY_WAIT_MS);
+          stop.signal.addEventListener("abort", () => (clearTimeout(t), done()), { once: true });
+        });
+        if (stop.signal.aborted) return void (await note("assistant", "Stopped."));
+      }
+      await note("user", "continue (sent automatically)");
     }
   } finally {
     busy.delete(sessionId);
