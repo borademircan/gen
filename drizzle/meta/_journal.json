@@ -190,6 +190,13 @@
       "when": 1797546122500,
       "tag": "0026_episode_platforms",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797581523926,
+      "tag": "0027_skills",
+      "breakpoints": true
     }
   ]
 }

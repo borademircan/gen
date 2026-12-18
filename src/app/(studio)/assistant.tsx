@@ -42,6 +42,7 @@ const TOOL_LABELS: Record<string, string> = {
   update_board: "Changed a board",
   run_quote: "Started a job",
   run_quotes: "Started the approved jobs",
+  skill_checkpoint: "Stopped for you",
   WebSearch: "Searched the web",
   WebFetch: "Read a web page",
 };
@@ -67,6 +68,7 @@ const ACTIVE_LABELS: Record<string, string> = {
   update_board: "Changing the board",
   run_quote: "Starting the job",
   run_quotes: "Starting the jobs",
+  skill_checkpoint: "Stopping for you",
   WebSearch: "Searching the web",
   WebFetch: "Reading a web page",
   list_studio_projects: "Looking up Studio projects",
@@ -218,7 +220,48 @@ export function PendingQuotes({ a }: { a: AssistantState }) {
   );
 }
 
-function Message({ blocks, role, quotes }: { blocks: AnyBlock[]; role: "user" | "assistant"; quotes: Map<string, AgentQuoteView> }) {
+/** A skill checkpoint: the assistant has stopped to ask, or for your review. The latest one can be passed with a click. */
+function CheckpointCard({ kind, step, message, onContinue }: { kind: "ask" | "review"; step: number; message: string; onContinue?: () => void }) {
+  const ask = kind === "ask";
+  return (
+    <div className={cn("space-y-3 rounded-card border p-4 text-body shadow-card", ask ? "border-accent/30 bg-accent-soft" : "border-warning/25 bg-warning-soft")}>
+      <div className="flex gap-3">
+        <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-full", ask ? "bg-accent/15 text-accent-strong" : "bg-warning/15 text-warning")}>
+          <Icon name={ask ? "info" : "eye"} className="size-4" />
+        </span>
+        <div className="min-w-0 space-y-1">
+          <p className="text-micro font-medium tracking-wider text-ink-muted uppercase">{ask ? `Before step ${step}` : `Review step ${step}`}</p>
+          <p className="whitespace-pre-wrap text-ink">{message}</p>
+        </div>
+      </div>
+      {onContinue ? (
+        ask ? (
+          <p className="text-caption text-ink-muted">Answer in the box below.</p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="flare" size="sm" icon="check" onClick={onContinue}>
+              Looks good, continue
+            </Button>
+            <span className="text-caption text-ink-muted">or write what to change.</span>
+          </div>
+        )
+      ) : null}
+    </div>
+  );
+}
+
+function Message({
+  blocks,
+  role,
+  quotes,
+  onContinue,
+}: {
+  blocks: AnyBlock[];
+  role: "user" | "assistant";
+  quotes: Map<string, AgentQuoteView>;
+  /** Set while this message's checkpoint is the one the chat is waiting at. */
+  onContinue?: () => void;
+}) {
   const out: React.ReactNode[] = [];
   blocks.forEach((b, i) => {
     if (b.type === "text" && b.text) {
@@ -263,6 +306,9 @@ function Message({ blocks, role, quotes }: { blocks: AnyBlock[]; role: "user" | 
       const data = parse(text);
       const q = typeof data?.quote_id === "string" ? quotes.get(data.quote_id) : undefined;
       if (q) out.push(<QuoteCard key={i} q={q} />);
+      if ((data?.checkpoint === "ask" || data?.checkpoint === "review") && typeof data.message === "string") {
+        out.push(<CheckpointCard key={i} kind={data.checkpoint} step={Number(data.step) || 0} message={data.message} onContinue={onContinue} />);
+      }
     }
   });
   return <>{out}</>;
@@ -552,6 +598,8 @@ export function AssistantMessages({ a, empty, end }: { a: AssistantState; empty?
   const was = useRef<{ height: number; top: number } | null>(null);
   const firstId = a.session?.messages[0]?.id;
   const older = a.session?.older;
+  /** Your latest message: a checkpoint after it is the one the chat is waiting at. */
+  const lastAsked = a.session?.messages.findLastIndex((m) => m.role === "user" && (m.content as AnyBlock[]).some((b) => b.type === "text")) ?? -1;
   const { loadOlder } = a;
   const load = useEffectEvent(() =>
     loadOlder(() => {
@@ -578,8 +626,14 @@ export function AssistantMessages({ a, empty, end }: { a: AssistantState; empty?
         {older && <Spinner className="size-3.5 text-ink-faint" />}
       </div>
       {!a.session?.messages.length && empty}
-      {a.session?.messages.map((m) => (
-        <Message key={m.id} role={m.role} blocks={m.content as AnyBlock[]} quotes={a.quotes} />
+      {a.session?.messages.map((m, i) => (
+        <Message
+          key={m.id}
+          role={m.role}
+          blocks={m.content as AnyBlock[]}
+          quotes={a.quotes}
+          onContinue={i > lastAsked && !a.answering ? () => void a.send("Looks good, continue.") : undefined}
+        />
       ))}
       {a.live && <ChatMarkdown text={a.live} />}
       {a.busy && !a.live && (

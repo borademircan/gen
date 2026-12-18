@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Icon, cn, type IconName } from "@/components/ui";
 import type { AssetView } from "@/lib/generations";
+import type { SkillView } from "@/lib/skills-shared";
 import type { AssistantState } from "../assistant";
 import { useDictation } from "./use-dictation";
 
@@ -24,6 +26,30 @@ export function AssistantBox({ a, onNote }: { a: AssistantState; onNote: (text: 
     onError: setError,
     onNote,
   });
+
+  // Slash commands: typing "/" lists your skills; pick one with the arrows and Enter (or Tab), or a click.
+  const [skills, setSkills] = useState<SkillView[] | null>(null);
+  const [pick, setPick] = useState(0);
+  const [closedFor, setClosedFor] = useState<string | null>(null);
+  const query = /^\/([a-z0-9-]*)$/i.exec(a.text)?.[1]?.toLowerCase() ?? null;
+  const slashOpen = query !== null && closedFor !== a.text;
+  useEffect(() => {
+    if (!slashOpen || skills) return;
+    let cancelled = false;
+    fetch("/api/skills")
+      .then((r) => (r.ok ? r.json() : { skills: [] }))
+      .then((d: { skills: SkillView[] }) => !cancelled && setSkills(d.skills));
+    return () => {
+      cancelled = true;
+    };
+  }, [slashOpen, skills]);
+  const matches = slashOpen && skills ? skills.filter((s) => s.command.startsWith(query!) || s.name.toLowerCase().includes(query!)) : [];
+  const chosen = Math.min(pick, Math.max(0, matches.length - 1));
+  function chooseSkill(s: SkillView) {
+    a.setText(`/${s.command} `);
+    setPick(0);
+    input.current?.focus();
+  }
 
   // Grow with the text, up to 120 px.
   useEffect(() => {
@@ -131,6 +157,37 @@ export function AssistantBox({ a, onNote }: { a: AssistantState; onNote: (text: 
           ))}
         </ul>
       )}
+      {slashOpen && skills && (
+        <div role="listbox" aria-label="Skills" className="mb-1 max-h-56 overflow-y-auto rounded-control border border-line bg-surface-3/95 p-1 [scrollbar-width:thin]">
+          {matches.length ? (
+            matches.map((s, i) => (
+              <button
+                key={s.id}
+                type="button"
+                role="option"
+                aria-selected={i === chosen}
+                onMouseEnter={() => setPick(i)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => chooseSkill(s)}
+                className={cn("flex w-full items-baseline gap-2 rounded-chip px-2 py-1.5 text-left text-caption", i === chosen ? "bg-white/[0.08] text-ink" : "text-ink-muted")}
+              >
+                <span className="shrink-0 font-mono text-accent-strong">/{s.command}</span>
+                <span className="min-w-0 truncate">{s.name}</span>
+                <span className="ml-auto shrink-0 text-micro text-ink-faint">
+                  {s.steps.length} {s.steps.length === 1 ? "step" : "steps"}
+                </span>
+              </button>
+            ))
+          ) : (
+            <p className="px-2 py-1.5 text-caption text-ink-muted">
+              {skills.length ? "No skill matches." : "No skills yet."}{" "}
+              <Link href="/skills" className="text-accent-strong underline-offset-2 hover:underline">
+                Skills page
+              </Link>
+            </p>
+          )}
+        </div>
+      )}
       <textarea
         ref={input}
         rows={1}
@@ -150,6 +207,17 @@ export function AssistantBox({ a, onNote }: { a: AssistantState; onNote: (text: 
           if (!uploading) void upload(pics);
         }}
         onKeyDown={(e) => {
+          if (slashOpen && matches.length && !e.nativeEvent.isComposing) {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              return setPick((chosen + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+            }
+            if (e.key === "Enter" || e.key === "Tab") {
+              e.preventDefault();
+              return chooseSkill(matches[chosen]);
+            }
+          }
+          if (slashOpen && e.key === "Escape") return setClosedFor(a.text);
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             void send();

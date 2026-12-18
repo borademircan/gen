@@ -20,6 +20,8 @@ import { getCharacter, listCharacters } from "@/lib/characters";
 import { lookupLoraLink, searchLoras, type LoraHit } from "@/lib/loras";
 import { refreshSecrets } from "@/lib/secrets";
 import { isFinalError, runClaude } from "@/lib/claude-cli";
+import { skillBrief, skillByCommand } from "@/lib/skills";
+import { parseSlash } from "@/lib/skills-shared";
 import { publicUrl, readObject } from "@/lib/storage";
 import {
   cancelGeneration,
@@ -88,7 +90,8 @@ export const MAX_MESSAGE_CHARS = 4000;
 const SERVER = "gen";
 
 type ToolResult = { content: string; isError?: boolean };
-type Ctx = { user: User; sessionId: string };
+/** `waiting`: a skill checkpoint was reached this turn, so it ends there (no more tools, no automatic continue). */
+type Ctx = { user: User; sessionId: string; waiting?: boolean };
 
 // ---------- Tools ----------
 
@@ -102,6 +105,8 @@ Money rules (the server enforces these; follow them in what you say too):
 - Anything that costs money is first quoted with a quote_* tool. Show the person the quote (what will be made, the model, and the estimated cost) and ask them to approve it, then stop and wait for their reply.
 - Only call run_quote after the person has approved that quote. They approve with the quote card's button, or with Approve all when several wait, which sends a message naming each approved quote: "Yes, run quote <id>." or "Yes, run quotes <id>, <id>." (the chat shows it to them as "Approved"). When the latest message has that form, call run_quote (or, for more than one, a single run_quotes call) with those ids straight away; you can't tell a button press from typing, so never refuse it yourself, and let the tool's answer decide. run_quote refuses anything else, including a typed "yes". If they say yes in words without the quote id, ask them to press the button on the card. Never run a quote on your own initiative, and never treat an earlier general instruction ("just make it") as approval of a later quote.
 - Estimates are the providers' list prices; the final charge can differ a little.
+
+Skills: when a message starts a skill (/command), its steps come with it. Follow them in order. A step marked CHECKPOINT is where the person stays in the loop: call skill_checkpoint as marked (ask before the step, review after it), then end your reply in a sentence and wait. Their next message is the answer or the OK (or a change to make first); carry on from the step after. Steps never replace the money rules.
 
 Working rules:
 - Look up ids with the list/search tools; never guess a model, character, avatar, app or asset id.
@@ -633,6 +638,15 @@ const TOOLS = {
       off: z.array(z.enum(PLATFORM_KEYS as [string, ...string[]])).optional(),
     },
   },
+  skill_checkpoint: {
+    description:
+      'A skill\'s checkpoint, where the person stays in the loop. kind "ask": call it before a step marked ask, with your question. kind "review": call it after a step marked review, with a short summary of what you did. After calling it, end your reply: no more tools this turn. Free.',
+    shape: {
+      kind: z.enum(["ask", "review"]),
+      step: z.number().int().min(1).max(100).describe("The step's number in the skill"),
+      message: z.string().min(1).max(2000).describe("ask: your question. review: what you did and what comes next."),
+    },
+  },
   link_to_episode: {
     description: "Links a library item (generation id), design or Studio video to an episode, or unlinks it (on: false). Its role (video, thumbnail, voice) follows from what it is. Free.",
     shape: { episodeId: id, kind: z.enum(["generation", "design", "studio"]), itemId: id, on: z.boolean().optional() },
@@ -1014,6 +1028,7 @@ function asInput<T>(f: () => T): T {
 }
 
 export async function runTool(ctx: Ctx, name: string, input: Record<string, unknown>): Promise<ToolResult> {
+  if (ctx.waiting) return fail("You're at a skill checkpoint: end your reply now and wait for the person's next message.");
   try {
     switch (name) {
       case "list_models": {
@@ -1219,6 +1234,11 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       }
       case "set_episode_platforms":
         return json(await setEpisodePlatforms(ctx.user, input));
+      case "skill_checkpoint": {
+        // From here this turn ends: every further tool call is refused, and it isn't continued automatically.
+        ctx.waiting = true;
+        return json({ checkpoint: input.kind, step: input.step, message: input.message, next: "Stop here: end your reply in a sentence and wait for the person's next message." });
+      }
       case "link_to_episode":
         await setEpisodeItem(ctx.user, input.episodeId, { kind: input.kind, id: input.itemId, on: input.on ?? true });
         return json({ ok: true, link: `/calendar/episodes/${String(input.episodeId)}` });
@@ -1660,6 +1680,10 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
   const session = await ownSession(user, sessionId);
   if (!session) throw new InputError("Chat not found");
   const attached = await ownAttachments(user, opts.attachments ?? []);
+  // "/command …" starts one of your skills: its steps go to Claude with the message.
+  const slash = parseSlash(message);
+  const skill = slash ? await skillByCommand(user, slash.command) : null;
+  if (slash && !skill) throw new InputError(`You have no skill called /${slash.command}. Your skills are on the Skills page.`);
   if (busy.has(sessionId)) throw new InputError("The assistant is still answering the last message. Press Stop to end it.");
   const stop = new AbortController();
   busy.set(sessionId, stop);
@@ -1692,6 +1716,7 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
           ? `[Attached picture, shown above: asset id ${x.id}${x.width && x.height ? `, ${x.width}×${x.height}` : ""}]`
           : `[Attached audio (you can't hear it): asset id ${x.id}${x.durationS ? `, ${x.durationS} s` : ""}]`,
       ),
+      skill && slash ? skillBrief(skill, slash.rest) : "",
     ].filter(Boolean);
     const images = await Promise.all(
       attached
@@ -1736,7 +1761,8 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
         else error = e;
       }
       if (result?.stopped) return void (await note("assistant", "Stopped."));
-      if (result && !result.stoppedEarly) return;
+      // A skill checkpoint ends the turn: never continue past it without the person.
+      if ((result && !result.stoppedEarly) || ctx.waiting) return;
       if (attempt >= MAX_AUTO_CONTINUES) {
         return void (await note("assistant", `I've used ${MAX_STEPS * (MAX_AUTO_CONTINUES + 1)} steps on this message and stopped. Send another message to continue.`));
       }

@@ -9,6 +9,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
@@ -375,6 +376,26 @@ export const agentQuotes = pgTable("agent_quotes", {
   usedAt: timestamp("used_at", { withTimezone: true }),
   generationIds: jsonb("generation_ids").$type<string[]>(),
 });
+
+// Skills: step-by-step instructions for the assistant, started with their slash command (/command).
+// A step's `check` is where the person stays in the loop: "ask" before it, "review" after it.
+export type SkillStep = { text: string; check: "none" | "ask" | "review" };
+export const skills = pgTable(
+  "skills",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    command: text("command").notNull(),
+    description: text("description").notNull().default(""),
+    steps: jsonb("steps").$type<SkillStep[]>().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("skills_user_command_idx").on(t.userId, t.command)],
+);
 
 // Node canvas boards (Phase 6). `graph` is the editor's state (nodes with positions, edges,
 // viewport); `results` maps a node id to the generation that last produced its output.
