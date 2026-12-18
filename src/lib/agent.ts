@@ -1768,7 +1768,16 @@ async function ownAttachments(user: User, ids: string[]) {
  * One turn: saves your message, then runs Claude (through Claude Code) with this app's tools
  * until it answers. The conversation continues the chat's Claude Code session.
  */
-export async function runTurn(user: User, sessionId: string, text: string, onEvent: (e: AgentEvent) => void = () => {}, opts: { page?: string; attachments?: string[] } = {}) {
+/** A finished job as the chat shows it when it wakes the assistant: its results, numbered from 1 across all jobs. */
+export type JobResult = { generationId: string; kind: string; status: string; error: string | null; items: { n: number; assetId: string; type: string; url: string }[] };
+
+export async function runTurn(
+  user: User,
+  sessionId: string,
+  text: string,
+  onEvent: (e: AgentEvent) => void = () => {},
+  opts: { page?: string; attachments?: string[]; jobs?: JobResult[]; note?: string } = {},
+) {
   const message = text.trim();
   if (!message) throw new InputError("Write a message");
   if (message.length > MAX_MESSAGE_CHARS) throw new InputError(`Keep messages under ${MAX_MESSAGE_CHARS} characters`);
@@ -1797,7 +1806,8 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
 
   try {
     const shown = attached.map((x) => ({ type: "attachment", assetId: x.id, media: x.type, url: publicUrl(x.storageKey) }));
-    onEvent({ type: "message", message: await saveMessage(sessionId, "user", [...shown, { type: "text", text: message }]) });
+    const jobs = opts.jobs?.length ? [{ type: "jobs", jobs: opts.jobs }] : [];
+    onEvent({ type: "message", message: await saveMessage(sessionId, "user", [...shown, ...jobs, { type: "text", text: message }]) });
     if (session.title === "New chat") {
       await db().update(agentSessions).set({ title: clip(message, 57) }).where(eq(agentSessions.id, sessionId));
     }
@@ -1812,6 +1822,7 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
           : `[Attached audio (you can't hear it): asset id ${x.id}${x.durationS ? `, ${x.durationS} s` : ""}]`,
       ),
       skill && slash ? skillBrief(skill, slash.rest) : "",
+      opts.note ?? "",
     ].filter(Boolean);
     const images = await Promise.all(
       attached
@@ -1894,7 +1905,7 @@ function watchJobs(user: User, sessionId: string, ids: string[]) {
   const tick = async () => {
     try {
       const G = schema.generations;
-      const rows = await db().select({ id: G.id, kind: G.kind, status: G.status, error: G.error }).from(G).where(inArray(G.id, ids));
+      const rows = await db().select({ id: G.id, kind: G.kind, status: G.status, error: G.error, createdAt: G.createdAt }).from(G).where(inArray(G.id, ids)).orderBy(asc(G.createdAt));
       const late = Date.now() > until;
       // Not before every job is done, nor while the chat is answering something else.
       if ((rows.some((r) => !JOB_DONE.has(r.status)) && !late) || busy.has(sessionId)) {
@@ -1905,7 +1916,22 @@ function watchJobs(user: User, sessionId: string, ids: string[]) {
       const line = (r: (typeof rows)[number]) =>
         `${JOB_LABEL[r.kind] ?? r.kind} ${r.status === "succeeded" ? "done" : r.status === "failed" ? `failed${r.error ? ` (${clip(r.error, 120)})` : ""}` : "still running"}`;
       const text = `${late ? "Waited 45 minutes" : "Jobs finished"}: ${rows.map(line).join(", ") || "none found"}. Carry on (sent automatically).`;
-      await runTurn(user, sessionId, text, () => {}, {});
+      // Their results show in the chat, numbered; the assistant gets the same numbers.
+      const A = schema.assets;
+      const files = rows.length ? await db().select().from(A).where(inArray(A.generationId, rows.map((r) => r.id))).orderBy(asc(A.createdAt)) : [];
+      let n = 0;
+      const jobs: JobResult[] = rows.map((r) => ({
+        generationId: r.id,
+        kind: r.kind,
+        status: r.status,
+        error: r.error ? clip(r.error, 200) : null,
+        items: files.filter((f) => f.generationId === r.id).map((f) => ({ n: ++n, assetId: f.id, type: f.type, url: publicUrl(f.storageKey) })),
+      }));
+      const listed = jobs.flatMap((j) => j.items.map((x) => `${x.n} = ${x.type}, generation ${j.generationId}, asset ${x.assetId}`));
+      const note = listed.length
+        ? `[The results show in the chat above this message as numbered thumbnails (each links to its page): ${listed.join("; ")}. Refer to them by these numbers. When one result is what the person should look at now (e.g. a single finished video), open its page with open_page /library/<generation id>.]`
+        : "";
+      await runTurn(user, sessionId, text, () => {}, { jobs, note });
     } catch (e) {
       watches.delete(sessionId);
       console.error("[agent] waking the chat after its jobs failed", e);

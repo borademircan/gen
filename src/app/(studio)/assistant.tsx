@@ -20,7 +20,9 @@ function saveShared(id: string | null) {
 }
 
 type SessionItem = { id: string; title: string; updatedAt: string };
-type AnyBlock = { type: string; text?: string; name?: string; input?: unknown; content?: unknown; is_error?: boolean; tool_use_id?: string; assetId?: string; media?: "image" | "audio"; url?: string };
+/** A finished job's results, as shown in the message that woke the assistant. */
+type JobBlock = { generationId: string; kind: string; status: string; error: string | null; items: { n: number; assetId: string; type: string; url: string }[] };
+type AnyBlock = { jobs?: JobBlock[]; type: string; text?: string; name?: string; input?: unknown; content?: unknown; is_error?: boolean; tool_use_id?: string; assetId?: string; media?: "image" | "audio"; url?: string };
 
 const TOOL_LABELS: Record<string, string> = {
   list_models: "Checked the models",
@@ -255,6 +257,43 @@ export function PendingQuotes({ a }: { a: AssistantState }) {
   );
 }
 
+/** What finished jobs made, numbered as the assistant refers to them; each opens its page. */
+function JobResults({ jobs }: { jobs: JobBlock[] }) {
+  return (
+    <div className="space-y-1.5">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-1.5">
+        {jobs.flatMap((j) =>
+          j.items.map((x) => (
+            <Link key={x.assetId} href={`/library/${j.generationId}`} title={`Open result ${x.n}`} className="group relative block overflow-hidden rounded-control border border-line bg-surface-2 hover:border-accent">
+              {x.type === "image" ? (
+                // eslint-disable-next-line @next/next/no-img-element -- thumbnail from our /media route
+                <img src={x.url.startsWith("/media/") ? `${x.url}?w=240` : x.url} alt={`Result ${x.n}`} loading="lazy" className="aspect-square w-full object-cover" />
+              ) : x.type === "video" ? (
+                <video src={x.url} muted playsInline preload="metadata" className="aspect-square w-full object-cover" />
+              ) : (
+                <span className="flex aspect-square w-full items-center justify-center text-ink-muted">
+                  <Icon name={x.type === "audio" ? "music" : "text"} className="size-5" />
+                </span>
+              )}
+              <span className="glass-2 absolute top-1 left-1 flex size-5 items-center justify-center rounded-full font-mono text-micro text-ink">{x.n}</span>
+            </Link>
+          )),
+        )}
+      </div>
+      {jobs
+        .filter((j) => j.status === "failed")
+        .map((j) => (
+          <p key={j.generationId} className="flex gap-1.5 text-caption text-danger">
+            <Icon name="warning" className="mt-0.5 size-3.5" />
+            <Link href={`/library/${j.generationId}`} className="min-w-0 underline-offset-2 hover:underline">
+              A {j.kind} job failed{j.error ? `: ${j.error}` : ""}
+            </Link>
+          </p>
+        ))}
+    </div>
+  );
+}
+
 /** Answers to pick from: one click sends it, or with `multiple` tick several and send them. */
 function Choices({ options, multiple, reply }: { options: string[]; multiple: boolean; reply?: (text: string) => void }) {
   const [picked, setPicked] = useState<string[]>([]);
@@ -385,6 +424,8 @@ function Message({
           <ChatMarkdown key={i} text={b.text} />
         ),
       );
+    } else if (b.type === "jobs" && b.jobs?.length) {
+      out.push(<JobResults key={i} jobs={b.jobs} />);
     } else if (b.type === "attachment" && b.url) {
       out.push(
         b.media === "image" ? (
