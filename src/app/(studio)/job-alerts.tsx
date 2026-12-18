@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import type { JobActivity } from "@/lib/generations";
 
 const WHAT: Record<JobActivity["kind"], string> = {
@@ -22,6 +23,7 @@ const TOAST_MS = 10_000;
 type Toast = { id: string; text: string; detail: string; href: string | null; failed: boolean };
 
 const ASKED_KEY = "gen-alerts-asked";
+const noSubscribe = () => () => {};
 type Permission = NotificationPermission | "unsupported";
 
 // Desktop-alert permission and whether we've asked once, shared by the load prompt and Settings.
@@ -65,6 +67,8 @@ function hrefFor(j: JobActivity): string | null {
  */
 export function JobAlerts() {
   const router = useRouter();
+  // False while rendering on the server and hydrating, so the portal only appears in the browser.
+  const mounted = useSyncExternalStore(noSubscribe, () => true, () => false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const permission = useAlertPermission();
   // Asked once per browser: shown on load only while alerts are off and you haven't answered.
@@ -153,7 +157,10 @@ export function JobAlerts() {
     await requestAlerts();
   }
 
-  return (
+  // Drawn at the page's top level: inside the sidebar (where this is mounted) the notes would be
+  // clipped by it and hidden behind the page.
+  if (!mounted) return null;
+  return createPortal(
     <>
       {prompt && (
         <div role="dialog" aria-label="Desktop alerts" className="glass-3 fixed bottom-4 left-4 z-50 w-80 max-w-[calc(100vw-2rem)] animate-rise rounded-card p-3.5 text-body">
@@ -199,6 +206,7 @@ export function JobAlerts() {
           </div>
         ))}
       </div>
-    </>
+    </>,
+    document.body,
   );
 }

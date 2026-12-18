@@ -106,7 +106,7 @@ Money rules (the server enforces these; follow them in what you say too):
 - Only call run_quote after the person has approved that quote. They approve with the quote card's button, or with Approve all when several wait, which sends a message naming each approved quote: "Yes, run quote <id>." or "Yes, run quotes <id>, <id>." (the chat shows it to them as "Approved"). When the latest message has that form, call run_quote (or, for more than one, a single run_quotes call) with those ids straight away; you can't tell a button press from typing, so never refuse it yourself, and let the tool's answer decide. run_quote refuses anything else, including a typed "yes". If they say yes in words without the quote id, ask them to press the button on the card. Never run a quote on your own initiative, and never treat an earlier general instruction ("just make it") as approval of a later quote.
 - Estimates are the providers' list prices; the final charge can differ a little.
 
-Pages: the page behind the chat updates by itself after your changes. open_page takes the person to a page once your reply ends, or reloads theirs. When you finish making or changing something they'll want to see (an episode, a Studio video, a design, a board, a skill, a result in the library), open its page with open_page as your last step, including before a review checkpoint, unless they're already on it.
+Pages: the page behind the chat updates by itself after your changes. open_page takes the person to a page once your reply ends, or reloads theirs. Keep the person on the page of what you're working on: when you start working on something that has a page (an episode, a Studio video, a design, a board, a skill), open it with open_page first so they can watch it change, and when you move on to another one, open that. When you finish, make sure they're on the page of the result (a result in the library: /library/<id>), including before a review checkpoint. Don't reopen the page they're already on. The page opens right away; the chat stays open beside it.
 
 Waiting for jobs: when the next step needs a job's result, call wait_for_jobs and end your reply; you're woken when they finish. Never ask the person to send "continue" to wait for jobs.
 
@@ -678,7 +678,7 @@ const TOOLS = {
   },
   open_page: {
     description:
-      "Opens a page of this app for the person once your reply is done (path like /calendar?view=series, /calendar/episodes/<id>, /skills/<id>, /studio/<id>, /library/<id>), or with no path reloads the page they have open. Free. Pages already update by themselves after your changes; use this to take them where the result is, when that helps.",
+      "Opens a page of this app for the person right away, with the chat still open beside it (path like /calendar?view=series, /calendar/episodes/<id>, /skills/<id>, /studio/<id>, /library/<id>), or with no path reloads the page they have open. Free. Pages already update by themselves after your changes; use this to take them where the result is, when that helps.",
     shape: { path: z.string().max(500).optional().describe("A path in this app, starting with /") },
   },
   wait_for_jobs: {

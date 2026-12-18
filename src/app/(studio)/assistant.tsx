@@ -139,6 +139,9 @@ function parse(text: string): Record<string, unknown> | null {
 /** Tools that only look things up, price or ask: everything else may change what a page shows. */
 const READ_ONLY = /^(list_|get_|search_|quote_)|^(ask_question|skill_checkpoint|show_in_gallery|open_page|WebSearch|WebFetch)$/;
 
+/** Home has a chat of its own, so going there (or from there) waits until the reply ends. */
+const isHome = (path: string) => path === "/" || path.startsWith("/?");
+
 /** What open_page asked for, if this message carries its result: a page to open, or a reload. */
 function pageRequest(m: AgentMessageView): { open?: string; reload?: boolean } | null {
   if (m.role !== "user") return null;
@@ -707,7 +710,11 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
             refreshTimer = setTimeout(() => router.refresh(), 300);
           }
           const pageAsk = pageRequest(payload.message);
-          if (pageAsk?.open) openPage = pageAsk.open;
+          if (pageAsk?.open && !isHome(pageAsk.open) && !isHome(window.location.pathname)) {
+            // Go now, so the person watches the work: the chat stays open beside the new page.
+            saveShared(id);
+            router.push(pageAsk.open);
+          } else if (pageAsk?.open) openPage = pageAsk.open;
           if (pageAsk?.reload) reloadPage = true;
           // The tool's result has arrived: the job is in the library now.
           if (startingJob && payload.message.role === "user") {
@@ -803,7 +810,10 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
       const from = s.messages.findIndex((m) => m.id === lastSeen.current);
       for (const m of from >= 0 ? s.messages.slice(from + 1) : []) {
         const ask = pageRequest(m);
-        if (ask?.open) goTo.current = ask.open;
+        if (ask?.open && !isHome(ask.open) && !isHome(window.location.pathname)) {
+          saveShared(s.id);
+          router.push(ask.open);
+        } else if (ask?.open) goTo.current = ask.open;
         else if (ask?.reload) goTo.current = goTo.current ?? "reload";
         const gallery = galleryTarget(m);
         if (gallery) goTo.current = goTo.current ?? gallery;
