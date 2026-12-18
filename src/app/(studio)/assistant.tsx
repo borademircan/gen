@@ -47,6 +47,7 @@ const TOOL_LABELS: Record<string, string> = {
   create_skill: "Saved a skill",
   update_skill: "Changed a skill",
   ask_question: "Asked you",
+  wait_for_jobs: "Waiting for the jobs",
   open_page: "Opened a page",
   WebSearch: "Searched the web",
   WebFetch: "Read a web page",
@@ -78,6 +79,7 @@ const ACTIVE_LABELS: Record<string, string> = {
   create_skill: "Saving the skill",
   update_skill: "Changing the skill",
   ask_question: "Asking you",
+  wait_for_jobs: "Setting up the wait",
   open_page: "Opening the page",
   WebSearch: "Searching the web",
   WebFetch: "Reading a web page",
@@ -723,6 +725,23 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
 
   const quotes = new Map((session?.quotes ?? []).map((q) => [q.id, q]));
 
+  // While the assistant waits for its jobs, or answers from elsewhere (woken by them, another tab),
+  // the chat checks every few seconds and shows what's new. When a woken reply ends, so do the pages.
+  const followId = session?.id;
+  const following = !busy && Boolean(session?.answering || session?.waitingForJobs);
+  const wasAnswering = useRef(false);
+  useEffect(() => {
+    if (!following || !followId) return;
+    const t = setInterval(async () => {
+      const s = await fetchSession(`/api/agent/sessions/${followId}`);
+      if (!s) return;
+      if (wasAnswering.current && !s.answering) router.refresh();
+      wasAnswering.current = Boolean(s.answering);
+      showSession((cur) => (cur?.id === s.id ? s : cur));
+    }, 4000);
+    return () => clearInterval(t);
+  }, [following, followId, router]);
+
   // A reply is being written: by this tab, or (as the chat was loaded) by another one.
   const answering = busy || Boolean(session?.answering);
   return { sessions, setSessions, session, setSession, text, setText, files, setFiles, busy, answering, error, setError, live, activity, setBottom, send, stop, approve, dismiss, openSession, loadOlder, quotes };
@@ -779,6 +798,23 @@ export function AssistantMessages({ a, empty, end }: { a: AssistantState; empty?
         <p className="flex items-center gap-2 text-caption text-ink-muted">
           <Spinner className="size-3.5 text-accent-strong" />
           <span className="animate-pulse">{a.activity ? `${a.activity}…` : "Thinking…"}</span>
+        </p>
+      )}
+      {!a.busy && a.session?.answering && (
+        <p className="flex items-center gap-2 text-caption text-ink-muted">
+          <Spinner className="size-3.5 text-accent-strong" />
+          <span className="animate-pulse">Working…</span>
+        </p>
+      )}
+      {!a.answering && Boolean(a.session?.waitingForJobs) && (
+        <p className="flex flex-wrap items-center gap-2 text-caption text-ink-muted" role="status">
+          <Spinner className="size-3.5 text-accent-strong" />
+          <span>
+            Waiting for {a.session!.waitingForJobs === 1 ? "a job" : `${a.session!.waitingForJobs} jobs`} to finish, then I&apos;ll carry on by myself.
+          </span>
+          <button type="button" onClick={() => void a.stop()} className="text-ink-faint underline-offset-2 hover:text-ink hover:underline">
+            Don&apos;t wait
+          </button>
         </p>
       )}
       {a.error && <Notice tone="danger">{a.error}</Notice>}

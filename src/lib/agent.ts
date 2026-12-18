@@ -91,7 +91,7 @@ const SERVER = "gen";
 
 type ToolResult = { content: string; isError?: boolean };
 /** `waiting`: a skill checkpoint or a question was reached this turn, so it ends there (no more tools, no automatic continue). */
-type Ctx = { user: User; sessionId: string; waiting?: boolean };
+type Ctx = { user: User; sessionId: string; waiting?: boolean; startedAt?: Date; wakeOn?: string[] };
 
 // ---------- Tools ----------
 
@@ -107,6 +107,8 @@ Money rules (the server enforces these; follow them in what you say too):
 - Estimates are the providers' list prices; the final charge can differ a little.
 
 Pages: the page behind the chat updates by itself after your changes. open_page takes the person to a page (e.g. the episode or skill you just made) once your reply ends, or reloads theirs; use it when it helps, not after every change.
+
+Waiting for jobs: when the next step needs a job's result, call wait_for_jobs and end your reply; you're woken when they finish. Never ask the person to send "continue" to wait for jobs.
 
 Questions: when you need the person's choice to go on and the likely answers are known, ask with ask_question (2–6 short options; they can also write their own), then end your reply. Don't use it for open questions with no likely answers; ask those in words.
 
@@ -678,6 +680,11 @@ const TOOLS = {
     description:
       "Opens a page of this app for the person once your reply is done (path like /calendar?view=series, /calendar/episodes/<id>, /skills/<id>, /studio/<id>, /library/<id>), or with no path reloads the page they have open. Free. Pages already update by themselves after your changes; use this to take them where the result is, when that helps.",
     shape: { path: z.string().max(500).optional().describe("A path in this app, starting with /") },
+  },
+  wait_for_jobs: {
+    description:
+      "Waits for jobs to finish without the person: your reply ends, and when every job is done (or has failed) you get a message saying so and carry on by yourself. Use it whenever the next step needs a job's result (a voice line's length, a finished video) instead of asking the person to send \"continue\". With no ids it waits for the jobs started in this message. After calling it, end your reply in one sentence: no more tools this turn. Free.",
+    shape: { generationIds: z.array(id).max(50).optional().describe("The jobs to wait for; default: every job started in this message") },
   },
   ask_question: {
     description:
@@ -1297,6 +1304,20 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         if (path && !/^\/(?!\/)\S*$/.test(path)) return fail("path must be a page of this app, starting with / (e.g. /calendar)");
         return json(path ? { open: path } : { reload: true });
       }
+      case "wait_for_jobs": {
+        const G = schema.generations;
+        const given = Array.isArray(input.generationIds) ? (input.generationIds as string[]) : null;
+        const rows = await db()
+          .select({ id: G.id, status: G.status })
+          .from(G)
+          .where(given ? inArray(G.id, given) : and(eq(G.userId, ctx.user.id), gte(G.createdAt, ctx.startedAt ?? new Date())));
+        const open = rows.filter((r) => !JOB_DONE.has(r.status)).map((r) => r.id);
+        if (!open.length) return json({ waiting: 0, jobs: rows, next: rows.length ? "They're already finished: carry on now." : "No such jobs are running: carry on now." });
+        // Like a question, this ends the turn; the chat is woken when they finish (watchJobs).
+        ctx.waiting = true;
+        ctx.wakeOn = open;
+        return json({ waiting: open.length, next: "End your reply now in one sentence, without asking the person to send anything: you'll get a message when the jobs finish." });
+      }
       case "ask_question": {
         // Like a checkpoint, the question ends the turn until the person answers.
         ctx.waiting = true;
@@ -1539,6 +1560,8 @@ export type AgentSessionView = {
   quotes: AgentQuoteView[];
   /** A reply is being written now (maybe from another tab), so the chat offers Stop. */
   answering?: boolean;
+  /** Jobs the assistant is waiting for; it carries on by itself when they finish. */
+  waitingForJobs?: number;
 };
 
 export async function listSessions(user: User) {
@@ -1663,6 +1686,7 @@ export async function getSession(user: User, id: string): Promise<AgentSessionVi
     title: s.title,
     ...page,
     answering: busy.has(id),
+    waitingForJobs: watches.get(id)?.ids.length ?? 0,
     quotes: quotes.map((q) => ({
       id: q.id,
       summary: q.summary,
@@ -1694,8 +1718,13 @@ const busy = new Map<string, AbortController>();
 /** Stops the turn running in one of a person's own chats. False if nothing was running. */
 export async function stopTurn(user: User, id: string): Promise<boolean> {
   if (!(await ownSession(user, id))) throw new InputError("Chat not found");
+  const w = watches.get(id);
+  if (w) {
+    clearTimeout(w.timer);
+    watches.delete(id);
+  }
   const turn = busy.get(id);
-  if (!turn) return false;
+  if (!turn) return Boolean(w);
   turn.abort();
   return true;
 }
@@ -1754,7 +1783,7 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
   const stop = new AbortController();
   busy.set(sessionId, stop);
 
-  const ctx: Ctx = { user, sessionId };
+  const ctx: Ctx = { user, sessionId, startedAt: new Date() };
   const server = createSdkMcpServer({
     name: SERVER,
     version: "1.0.0",
@@ -1845,7 +1874,44 @@ export async function runTurn(user: User, sessionId: string, text: string, onEve
     }
   } finally {
     busy.delete(sessionId);
+    if (ctx.wakeOn?.length && !stop.signal.aborted) watchJobs(user, sessionId, ctx.wakeOn);
   }
+}
+
+const JOB_DONE = new Set(["succeeded", "failed"]);
+const JOB_LABEL: Record<string, string> = { image: "picture", video: "video", lipsync: "lip-sync video", tts: "voice line", train: "training", llm: "text" };
+const WATCH_EVERY_MS = 5_000;
+/** How long a chat waits for its jobs at most before it's woken anyway. */
+const WATCH_MAX_MS = 45 * 60_000;
+// Chats waiting for jobs (wait_for_jobs): checked every few seconds, woken with a message when all are done.
+// Kept in memory: a restart of the app forgets them, and the person continues by hand.
+const watches = new Map<string, { ids: string[]; timer: ReturnType<typeof setTimeout> }>();
+
+/** Wakes a chat once all of `ids` have finished: sends the message that lets the assistant carry on. */
+function watchJobs(user: User, sessionId: string, ids: string[]) {
+  clearTimeout(watches.get(sessionId)?.timer);
+  const until = Date.now() + WATCH_MAX_MS;
+  const tick = async () => {
+    try {
+      const G = schema.generations;
+      const rows = await db().select({ id: G.id, kind: G.kind, status: G.status, error: G.error }).from(G).where(inArray(G.id, ids));
+      const late = Date.now() > until;
+      // Not before every job is done, nor while the chat is answering something else.
+      if ((rows.some((r) => !JOB_DONE.has(r.status)) && !late) || busy.has(sessionId)) {
+        watches.set(sessionId, { ids, timer: setTimeout(tick, WATCH_EVERY_MS) });
+        return;
+      }
+      watches.delete(sessionId);
+      const line = (r: (typeof rows)[number]) =>
+        `${JOB_LABEL[r.kind] ?? r.kind} ${r.status === "succeeded" ? "done" : r.status === "failed" ? `failed${r.error ? ` (${clip(r.error, 120)})` : ""}` : "still running"}`;
+      const text = `${late ? "Waited 45 minutes" : "Jobs finished"}: ${rows.map(line).join(", ") || "none found"}. Carry on (sent automatically).`;
+      await runTurn(user, sessionId, text, () => {}, {});
+    } catch (e) {
+      watches.delete(sessionId);
+      console.error("[agent] waking the chat after its jobs failed", e);
+    }
+  };
+  watches.set(sessionId, { ids, timer: setTimeout(tick, WATCH_EVERY_MS) });
 }
 
 /** Deletes one of a person's own chats, with its messages and quotes. Refused while it's answering. */
