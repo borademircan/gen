@@ -5,6 +5,9 @@ import { recentSignIn } from "@/lib/session";
 import { appSettings, type AppSettings } from "@/lib/setup";
 import { removeKeyAction, saveKeyAction, sendKeysSignInLinkAction } from "./actions";
 import { AlertsSetting } from "./alerts-setting";
+import { ConnectorSetting } from "./connector-setting";
+import { listConnectorKeys } from "@/lib/connector-keys";
+import { env } from "@/lib/env";
 
 function one(v: string | string[] | undefined) {
   return typeof v === "string" ? v : undefined;
@@ -78,7 +81,7 @@ export default async function KeysPage({ searchParams }: PageProps<"/keys">) {
   const sp = await searchParams;
   const { recent, minutesLeft } = await recentSignIn();
   const canEncrypt = encryptionConfigured();
-  const [statuses, events, settings] = await Promise.all([secretStatus(), recentSecretEvents(), appSettings()]);
+  const [statuses, events, settings, connectorKeys] = await Promise.all([secretStatus(), recentSecretEvents(), appSettings(), listConnectorKeys(user)]);
   const canEdit = recent && canEncrypt;
 
   const error = one(sp.error);
@@ -141,6 +144,8 @@ export default async function KeysPage({ searchParams }: PageProps<"/keys">) {
         <Checklist statuses={statuses} checks={settings.checks} />
 
         <AlertsSetting />
+
+        <ConnectorSetting url={`${env().APP_URL.replace(/\/$/, "")}/api/mcp`} keys={connectorKeys} canEdit={recent} />
 
         <ul className="space-y-3">
           {statuses.map((s) => (

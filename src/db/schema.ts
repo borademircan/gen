@@ -582,3 +582,18 @@ export type Asset = typeof assets.$inferSelect;
 export type Folder = typeof folders.$inferSelect;
 export type Character = typeof characters.$inferSelect;
 export type Avatar = typeof avatars.$inferSelect;
+
+// Personal keys for connecting Gen to Claude (claude.ai and its apps) as a custom connector.
+// Only a hash of the key is stored; it's shown once, when made.
+export const connectorKeys = pgTable("connector_keys", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  keyHash: text("key_hash").notNull().unique(),
+  last4: text("last4").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+});

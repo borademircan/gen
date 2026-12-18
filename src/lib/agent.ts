@@ -1950,3 +1950,115 @@ export async function deleteSession(user: User, id: string): Promise<void> {
   if (busy.has(id)) throw new InputError("The assistant is still answering in this chat");
   await db().delete(agentSessions).where(eq(agentSessions.id, id)); // cascades messages and quotes
 }
+
+// ---------------------------------------------------------------------------------------------
+// Gen as a Claude connector (/api/mcp): the same tools, for Claude on claude.ai and its apps.
+// Tools that only work inside Gen's chat are left out. Nothing paid starts from Claude: a quote
+// comes back with a link where the person approves it in Gen (approveConnectorQuote).
+
+const CONNECTOR_SKIP = new Set(["ask_question", "skill_checkpoint", "open_page", "wait_for_jobs", "run_quote", "run_quotes", "show_in_gallery"]);
+/** Marks the chat in Gen that holds the connector's quotes (it shows in the chat list as "Claude app"). */
+const CONNECTOR_PAGE = "claude-connector";
+type ToolDef = { description: string; shape: z.ZodRawShape };
+const toolDefs = TOOLS as unknown as Record<string, ToolDef>;
+
+export const CONNECTOR_INSTRUCTIONS = `This is Gen, the person's self-hosted AI studio. You reach it through this connector, not from inside Gen, so these differ from the guide below:
+- Paid jobs: quote tools only price a job and return approve_url. Give the person that link (as a link); they open it and press Approve in Gen, which starts the job. There is no run_quote here, and nothing costs anything until they approve.
+- After they say they approved, check progress with get_generation or search_library; results take from seconds to minutes.
+- Links in results are full URLs to Gen; share them so the person can open the work.
+- There are no question cards, checkpoints or page opening here: ask in words, and link to pages instead of opening them.
+
+The guide Gen's own assistant follows:
+
+${SYSTEM}`;
+
+export function connectorTools() {
+  return Object.entries(toolDefs)
+    .filter(([name]) => !CONNECTOR_SKIP.has(name))
+    .map(([name, def]) => ({
+      name,
+      description: def.description,
+      inputSchema: z.toJSONSchema(z.object(def.shape), { io: "input", unrepresentable: "any" }),
+    }));
+}
+
+/** The chat in Gen the connector works in, so its quotes have a home (made the first time). */
+async function connectorSession(user: User): Promise<string> {
+  const [s] = await db()
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(and(eq(agentSessions.userId, user.id), eq(agentSessions.page, CONNECTOR_PAGE)))
+    .orderBy(desc(agentSessions.updatedAt))
+    .limit(1);
+  if (s) return s.id;
+  const [made] = await db().insert(agentSessions).values({ userId: user.id, title: "Claude app", page: CONNECTOR_PAGE }).returning({ id: agentSessions.id });
+  return made.id;
+}
+
+/** App paths in a result (links, urls) as full URLs, so they open from Claude. */
+function absolute(value: unknown, origin: string, key = ""): unknown {
+  if (typeof value === "string") return /(link|url|href|gallery)$/i.test(key) && value.startsWith("/") && !value.startsWith("//") ? origin + value : value;
+  if (Array.isArray(value)) return value.map((v) => absolute(v, origin, key));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, absolute(v, origin, k)]));
+  return value;
+}
+
+export async function callConnectorTool(user: User, name: string, args: unknown, origin: string): Promise<ToolResult> {
+  const def = toolDefs[name];
+  if (!def || CONNECTOR_SKIP.has(name)) return fail(`Unknown tool ${name}`);
+  const parsed = z.object(def.shape).safeParse(args ?? {});
+  if (!parsed.success) return fail(z.prettifyError(parsed.error));
+  const out = await runTool({ user, sessionId: await connectorSession(user), startedAt: new Date() }, name, parsed.data as Record<string, unknown>);
+  if (out.isError) return out;
+  let data: unknown;
+  try {
+    data = JSON.parse(out.content);
+  } catch {
+    return out;
+  }
+  if (data && typeof data === "object" && typeof (data as { quote_id?: unknown }).quote_id === "string") {
+    const quoteId = (data as { quote_id: string }).quote_id;
+    data = {
+      ...(data as object),
+      approve_url: `${origin}/approve/${quoteId}`,
+      next: "Nothing has run or cost anything yet. Give the person approve_url; pressing Approve there starts it. Then check with get_generation or search_library.",
+    };
+  }
+  return json(absolute(data, origin));
+}
+
+export type ConnectorQuoteView = { id: string; summary: string; estMicros: number; usedAt: Date | null; expired: boolean; generationIds: string[] | null; isDelete: boolean };
+
+/** A quote in one of the person's own chats, for the approval page. */
+export async function getConnectorQuote(user: User, quoteId: string): Promise<ConnectorQuoteView | null> {
+  if (!z.string().uuid().safeParse(quoteId).success) return null;
+  const [q] = await db()
+    .select({ quote: agentQuotes })
+    .from(agentQuotes)
+    .innerJoin(agentSessions, eq(agentSessions.id, agentQuotes.sessionId))
+    .where(and(eq(agentQuotes.id, quoteId), eq(agentSessions.userId, user.id)));
+  if (!q) return null;
+  const x = q.quote;
+  return {
+    id: x.id,
+    summary: x.summary,
+    estMicros: x.estMicros,
+    usedAt: x.usedAt,
+    expired: !x.usedAt && Date.now() - x.createdAt.getTime() > QUOTE_TTL_MS,
+    generationIds: x.generationIds,
+    isDelete: isDeleteTool(x.tool),
+  };
+}
+
+/**
+ * The person pressed Approve on Gen's approval page: recorded in the quote's chat as the approval
+ * message (what run_quote checks), then started.
+ */
+export async function approveConnectorQuote(user: User, quoteId: string): Promise<void> {
+  const q = await getConnectorQuote(user, quoteId);
+  if (!q) throw new InputError("Quote not found");
+  const [row] = await db().select({ sessionId: agentQuotes.sessionId }).from(agentQuotes).where(eq(agentQuotes.id, q.id));
+  await saveMessage(row.sessionId, "user", [{ type: "text", text: `Yes, run quote ${q.id}.` }]);
+  const out = await runTool({ user, sessionId: row.sessionId }, "run_quote", { quote_id: q.id });
+  if (out.isError) throw new InputError(out.content);
+}
