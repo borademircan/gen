@@ -307,9 +307,12 @@ function QuestionCard({
         <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-full", ask ? "bg-accent/15 text-accent-strong" : "bg-warning/15 text-warning")}>
           <Icon name={ask ? "info" : "eye"} className="size-4" />
         </span>
-        <div className="min-w-0 space-y-1">
+        {/* The message is markdown like a reply: a review often carries a plan as a table. */}
+        <div className="min-w-0 flex-1 space-y-1">
           <p className="text-micro font-medium tracking-wider text-ink-muted uppercase">{label}</p>
-          <p className="whitespace-pre-wrap text-ink">{message}</p>
+          <div className="text-ink">
+            <ChatMarkdown text={message} />
+          </div>
         </div>
       </div>
       {ask && options && options.length > 0 && <Choices options={options} multiple={Boolean(multiple)} reply={reply} />}
