@@ -64,11 +64,17 @@ describe("missing content", () => {
 
 describe("platform checks", () => {
   it("caps Instagram hashtags and checks Pinterest links", async () => {
-    const { fieldProblem, platformOf, tagList } = await import("./calendar-shared");
+    const { fieldProblem, hashtagCount, platformOf, tagList } = await import("./calendar-shared");
     const ig = platformOf("instagram")!;
+    expect(ig.fields.map((f) => f.key)).toEqual(["caption"]);
     expect(tagList("#ai, agents,, #tools ")).toEqual(["ai", "agents", "tools"]);
-    expect(fieldProblem(ig, ig.fields[1], "a,b,c,d,e")).toBeNull();
-    expect(fieldProblem(ig, ig.fields[1], "a,b,c,d,e,f")).toMatch(/at most 5/);
+    expect(hashtagCount("Hook line #1 not a tag? #ai\n\n#agents #KünstlicheIntelligenz a#b #2025recap")).toBe(4);
+    expect(fieldProblem(ig, ig.fields[0], "Point.\n\n#a #b #c #d #e")).toBeNull();
+    expect(fieldProblem(ig, ig.fields[0], "Point.\n\n#a #b #c #d #e #f")).toMatch(/at most 5 hashtags/);
+    const yt = platformOf("youtube")!;
+    const tags = yt.fields.find((f) => f.key === "tags")!;
+    expect(fieldProblem(yt, tags, "ai agents, agentic ai")).toBeNull();
+    expect(fieldProblem(yt, tags, "#ai, agents")).toMatch(/without #/);
     const pin = platformOf("pinterest")!;
     const link = pin.fields.find((f) => f.key === "link")!;
     expect(fieldProblem(pin, link, "example.com")).toMatch(/full link/);

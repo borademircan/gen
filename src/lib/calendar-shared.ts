@@ -78,9 +78,10 @@ export type CaptionField = {
   max: number;
   long: boolean;
   hint: string;
-  /** "tags": a comma-separated list (maxTags caps the count); "url": a link. */
+  /** "tags": a comma-separated list without # (as YouTube's Tags box takes it); "url": a link. */
   kind?: "tags" | "url";
-  maxTags?: number;
+  /** Most #hashtags the text may hold (they're written in it, ready to paste). */
+  maxHashtags?: number;
 };
 
 export type CaptionPlatformSpec = {
@@ -101,10 +102,9 @@ export const CAPTION_PLATFORMS: CaptionPlatformSpec[] = [
     key: "instagram",
     label: "Instagram",
     fields: [
-      { key: "caption", label: "Caption", max: 2200, long: true, hint: "Up to 2,200 characters; about the first 125 show before “more”" },
-      { key: "hashtags", label: "Hashtags", max: 300, long: false, kind: "tags", maxTags: 5, hint: "Up to 5, comma-separated (Instagram's current cap)" },
+      { key: "caption", label: "Caption", max: 2200, long: true, maxHashtags: 5, hint: "Up to 2,200 characters, hashtags included (at most 5, Instagram's current cap); about the first 125 show before “more”" },
     ],
-    guide: "Caption: a hook in the first 125 characters, then 2–4 short lines on the point, a call to save or share, line breaks between ideas, a few emojis at most. Hashtags: 3–5 specific ones, no #.",
+    guide: "Caption, ready to paste as one: a hook in the first 125 characters, then 2–4 short lines on the point, a call to save or share, line breaks between ideas, a few emojis at most, and on the last line 3–5 specific hashtags with # (never more than 5).",
   },
   {
     key: "facebook",
@@ -126,7 +126,7 @@ export const CAPTION_PLATFORMS: CaptionPlatformSpec[] = [
     label: "Pinterest",
     fields: [
       { key: "title", label: "Pin title", max: 100, long: false, hint: "Up to 100 characters" },
-      { key: "description", label: "Description", max: 500, long: true, hint: "Up to 500 characters (some guides say 800)" },
+      { key: "description", label: "Description", max: 800, long: true, hint: "Up to 800 characters; shown when the Pin is opened" },
       { key: "link", label: "Destination link", max: 2000, long: false, kind: "url", hint: "Where the Pin leads, e.g. the video" },
       { key: "altText", label: "Alt text", max: 500, long: false, hint: "What the image shows, for screen readers" },
     ],
@@ -150,9 +150,9 @@ export const CAPTION_PLATFORMS: CaptionPlatformSpec[] = [
     fields: [
       { key: "title", label: "Title", max: 100, long: false, hint: "Up to 100 characters" },
       { key: "description", label: "Description", max: 5000, long: true, hint: "Up to 5,000 characters" },
-      { key: "tags", label: "Tags", max: 500, long: false, kind: "tags", hint: "Comma-separated, up to 500 characters in all" },
+      { key: "tags", label: "Tags", max: 500, long: false, kind: "tags", hint: "For YouTube Studio's Tags box: comma-separated, no #, up to 500 characters in all" },
     ],
-    guide: "Title: specific and curiosity-led, no clickbait, no emojis. Description: two or three short paragraphs on what the viewer learns, then a one-line call to follow the series. Tags: 8 to 15 search phrases.",
+    guide: "Each field is pasted into its own box in YouTube Studio. Title: specific and curiosity-led, no clickbait, no emojis, no hashtags. Description: two or three short paragraphs on what the viewer learns, a one-line call to follow the series, then a last line of 2–3 hashtags with # (the first three show above the title). Tags: 8 to 15 search phrases, comma-separated, without #.",
   },
   {
     key: "youtube_shorts",
@@ -160,10 +160,10 @@ export const CAPTION_PLATFORMS: CaptionPlatformSpec[] = [
     fields: [
       { key: "title", label: "Title", max: 100, long: false, hint: "Up to 100 characters; shorter reads better on the Shorts feed" },
       { key: "description", label: "Description", max: 5000, long: true, hint: "Up to 5,000 characters; few people open it on a Short" },
-      { key: "tags", label: "Tags", max: 500, long: false, kind: "tags", hint: "Comma-separated, up to 500 characters in all" },
+      { key: "tags", label: "Tags", max: 500, long: false, kind: "tags", hint: "For YouTube Studio's Tags box: comma-separated, no #, up to 500 characters in all" },
       { key: "relatedVideo", label: "Related video", max: 2000, long: false, kind: "url", hint: "Your long video this Short points viewers to (a Shorts-only link)" },
     ],
-    guide: "Title: under 60 characters, a hook or question that makes people stop scrolling, no clickbait. Description: one or two lines, then 2–3 hashtags including #Shorts. Tags: 5 to 10 search phrases. Related video: the episode's published long video if there is one, else empty.",
+    guide: "Each field is pasted into its own box in YouTube Studio. Title: under 60 characters, a hook or question that makes people stop scrolling, no clickbait, no hashtags. Description: one or two lines, then a last line of 2–3 hashtags with #, including #Shorts. Tags: 5 to 10 search phrases, comma-separated, without #. Related video: the episode's published long video if there is one, else empty.",
   },
   {
     key: "snapchat",
@@ -181,7 +181,10 @@ export const platformOf = (key: string) => CAPTION_PLATFORMS.find((p) => p.key =
 
 export type Captions = Record<string, Record<string, string>>;
 
-/** The items of a comma-separated list (hashtags or tags), without # and blanks. */
+/** The #hashtags written in a text (a number alone, like #1, isn't one). */
+export const hashtagCount = (value: string) => (value.match(/(^|\s)#(?=[\p{N}_]*\p{L})[\p{L}\p{N}_]+/gu) ?? []).length;
+
+/** The items of a comma-separated list (tags), without # and blanks. */
 export const tagList = (value: string) =>
   value
     .split(",")
@@ -191,7 +194,8 @@ export const tagList = (value: string) =>
 /** What's wrong with a caption field's text, or null when it's fine. */
 export function fieldProblem(platform: CaptionPlatformSpec, field: CaptionField, value: string): string | null {
   if (value.length > field.max) return `Keep the ${platform.label} ${field.label.toLowerCase()} under ${field.max.toLocaleString("en")} characters`;
-  if (field.maxTags && tagList(value).length > field.maxTags) return `${platform.label} takes at most ${field.maxTags} ${field.label.toLowerCase()}`;
+  if (field.maxHashtags && hashtagCount(value) > field.maxHashtags) return `${platform.label} takes at most ${field.maxHashtags} hashtags`;
+  if (field.kind === "tags" && value.includes("#")) return `${platform.label} ${field.label.toLowerCase()} go in without #: hashtags belong at the end of the description`;
   if (field.kind === "url" && value.trim() && !/^https?:\/\/\S+$/.test(value.trim())) return `The ${platform.label} ${field.label.toLowerCase()} must be a full link, starting with https://`;
   return null;
 }

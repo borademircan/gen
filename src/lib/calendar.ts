@@ -333,7 +333,7 @@ export async function draftCaptions(user: User, episodeId: unknown, platform: un
   if (!e.title.trim() && !e.mainIdea.trim() && !e.script.trim()) throw new InputError("Write a title, main idea or script first, so Claude knows what the episode is about");
 
   const fields = p.fields
-    .map((f) => `"${f.key}": ${f.label} (at most ${f.max} characters${f.kind === "tags" ? `, comma-separated${f.maxTags ? `, at most ${f.maxTags}` : ""}` : ""}${f.kind === "url" ? ", a full https link or empty" : ""})`)
+    .map((f) => `"${f.key}": ${f.label} (at most ${f.max} characters${f.kind === "tags" ? ", comma-separated, no #" : ""}${f.maxHashtags ? `, hashtags written in it with #, at most ${f.maxHashtags}` : ""}${f.kind === "url" ? ", a full https link or empty" : ""})`)
     .join("; ");
   const system = [
     `You write the ${p.label} text that goes with a short video. Write in the language of the episode below.`,
@@ -361,7 +361,7 @@ export async function draftCaptions(user: User, episodeId: unknown, platform: un
   return Object.fromEntries(
     p.fields.map((f) => {
       let v = typeof parsed[f.key] === "string" ? (parsed[f.key] as string).trim() : "";
-      if (f.kind === "tags") v = tagList(v).slice(0, f.maxTags ?? 99).join(", ");
+      if (f.kind === "tags") v = tagList(v).join(", ");
       if (f.kind === "url" && !/^https?:\/\/\S+$/.test(v)) v = "";
       return [f.key, v.slice(0, f.max)];
     }),

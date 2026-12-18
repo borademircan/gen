@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { Badge, Button, Field, IconButton, Input, Select, Textarea, cn } from "@/components/ui";
 import type { EpisodeView } from "@/lib/calendar";
-import { CAPTION_PLATFORMS, EPISODE_STATUSES, fieldProblem, monthOf, platformOf, statusOf, tagList, type Captions } from "@/lib/calendar-shared";
+import { CAPTION_PLATFORMS, EPISODE_STATUSES, fieldProblem, hashtagCount, monthOf, platformOf, statusOf, tagList, type Captions } from "@/lib/calendar-shared";
 
 type Fields = Pick<EpisodeView, "seriesId" | "number" | "title" | "status" | "publishOn" | "mainIdea" | "script" | "publishedUrl" | "platforms" | "captions">;
 
@@ -73,6 +73,17 @@ export function EpisodeForm({
   }
 
   const [drafting, setDrafting] = useState<string | null>(null);
+  /** The field just copied ("platform.field"), shown as a check for a moment. */
+  const [copied, setCopied] = useState<string | null>(null);
+  async function copy(id: string, value: string) {
+    try {
+      await navigator.clipboard.writeText(value.trim());
+      setCopied(id);
+      setTimeout(() => setCopied((c) => (c === id ? null : c)), 1500);
+    } catch {
+      setError("Couldn't copy. Select the text and copy it instead.");
+    }
+  }
   const caption = (platform: string, field: string) => f.captions[platform]?.[field] ?? "";
   const setCaption = (platform: string, field: string, value: string) =>
     set("captions", { ...f.captions, [platform]: { ...f.captions[platform], [field]: value } } as Captions);
@@ -226,16 +237,30 @@ export function EpisodeForm({
             </div>
             {p.fields.map((x) => {
               const value = caption(p.key, x.key);
-              const count = x.maxTags ? `${tagList(value).length} / ${x.maxTags} · ` : "";
+              const count = x.maxHashtags ? `${hashtagCount(value)} / ${x.maxHashtags} hashtags · ` : x.kind === "tags" ? `${tagList(value).length} tags · ` : "";
               const hint = `${x.hint} · ${count}${value.length.toLocaleString("en")} / ${x.max.toLocaleString("en")}`;
+              const id = `${p.key}.${x.key}`;
               return (
-                <Field key={x.key} label={x.label} hint={hint} error={fieldProblem(p, x, value) ?? undefined}>
-                  {x.long ? (
-                    <Textarea value={value} onChange={(e) => setCaption(p.key, x.key, e.target.value)} maxLength={x.max} className="min-h-32" />
-                  ) : (
-                    <Input type={x.kind === "url" ? "url" : "text"} value={value} onChange={(e) => setCaption(p.key, x.key, e.target.value)} maxLength={x.max} />
-                  )}
-                </Field>
+                <div key={x.key} className="relative">
+                  <Field label={x.label} hint={hint} error={fieldProblem(p, x, value) ?? undefined}>
+                    {x.long ? (
+                      <Textarea value={value} onChange={(e) => setCaption(p.key, x.key, e.target.value)} maxLength={x.max} className="min-h-32" />
+                    ) : (
+                      <Input type={x.kind === "url" ? "url" : "text"} value={value} onChange={(e) => setCaption(p.key, x.key, e.target.value)} maxLength={x.max} />
+                    )}
+                  </Field>
+                  {/* Each field is ready to paste into the platform's own box of the same name. */}
+                  <IconButton
+                    icon={copied === id ? "check" : "copy"}
+                    label={copied === id ? "Copied" : `Copy the ${p.label} ${x.label.toLowerCase()}`}
+                    tip="end"
+                    variant="ghost"
+                    size="sm"
+                    disabled={!value.trim()}
+                    onClick={() => void copy(id, value)}
+                    className="absolute -top-1.5 right-0"
+                  />
+                </div>
               );
             })}
           </div>
