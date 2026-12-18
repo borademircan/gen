@@ -30,8 +30,9 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
   const docked = CHAT_PAGE.test(path);
   // One chat everywhere: changing page keeps the chat you have open (Home shares it too).
   const a = useAssistant(true, { path, ownChat: false });
-  // Beside the page (open unless you close it), or over it (closed until you open it).
-  const pinned = wide && (docked || path === "/");
+  // Beside the page on every wide screen (open unless you close it), so it never covers the page;
+  // over it only on narrow screens, where there's no room beside (closed until you open it).
+  const pinned = wide;
   const [beside, setBeside] = useState(true);
   const [over, setOver] = useState(false);
   const chatOpen = pinned ? beside : over;
@@ -86,6 +87,12 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
   );
 
   const column = <SideColumn a={a} notes={notes} onNote={onNote} onClose={toggle} />;
+  const besideColumn = pinned && chatOpen && (
+    <aside aria-label="Assistant" style={{ width: sideWidth }} className="sticky top-0 hidden h-dvh shrink-0 self-start lg:block border-l border-line bg-surface-1/60">
+      <SideResizer width={sideWidth} />
+      {column}
+    </aside>
+  );
   const overlay = chatOpen && !pinned && (
     <aside aria-label="Assistant" style={{ width: `min(${sideWidth}px, 88vw)` }} className="fixed inset-y-0 right-0 z-50 flex flex-col border-l border-line bg-surface-1/95 shadow-float backdrop-blur-xl">
       <SideResizer width={sideWidth} />
@@ -107,12 +114,7 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
         <main className={cn("min-w-0 flex-1", full ? "h-dvh" : "p-(--space-page) pt-14 pb-10 md:px-8 lg:pt-8")}>
           <div className={full ? "h-full overflow-y-auto p-(--space-page) pt-14 md:px-6 lg:pt-6" : "mx-auto w-full max-w-6xl"}>{children}</div>
         </main>
-        {pinned && chatOpen && (
-          <aside aria-label="Assistant" style={{ width: sideWidth }} className="sticky top-0 hidden h-dvh shrink-0 self-start lg:block border-l border-line bg-surface-1/60">
-            <SideResizer width={sideWidth} />
-            {column}
-          </aside>
-        )}
+        {besideColumn}
         {floating}
         {overlay}
       </ChatPanelContext>
@@ -125,7 +127,7 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
         <div className="mx-auto w-full max-w-6xl flex-1">{children}</div>
         {open &&
           (editor ? (
-            <div className="pointer-events-none fixed inset-x-0 bottom-3 z-40 flex justify-center px-2">
+            <div className="pointer-events-none fixed left-0 bottom-3 z-40 flex justify-center px-2" style={{ right: besideColumn ? sideWidth : 0 }}>
               <div className="pointer-events-auto flex w-full justify-center">{box}</div>
             </div>
           ) : (
@@ -148,6 +150,7 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
         {floating}
         {overlay}
       </main>
+      {besideColumn}
     </ChatPanelContext>
   );
 }

@@ -107,7 +107,7 @@ export function skillBrief(s: SkillView, rest: string): string {
       st.check === "ask"
         ? ` [CHECKPOINT: before doing this step, call skill_checkpoint with kind "ask", step ${n} and your question (with 2–6 options when the likely answers are known), then end your reply and wait]`
         : st.check === "review"
-          ? ` [CHECKPOINT: after doing this step, call skill_checkpoint with kind "review", step ${n} and a short summary of what you did, then end your reply and wait]`
+          ? ` [CHECKPOINT: after doing this step, open the page of what you made or changed (open_page), call skill_checkpoint with kind "review", step ${n} and a short summary of what you did, then end your reply and wait]`
           : "";
     return `${n}. ${st.text}${mark}`;
   });

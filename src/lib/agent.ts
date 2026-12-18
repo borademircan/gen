@@ -106,7 +106,7 @@ Money rules (the server enforces these; follow them in what you say too):
 - Only call run_quote after the person has approved that quote. They approve with the quote card's button, or with Approve all when several wait, which sends a message naming each approved quote: "Yes, run quote <id>." or "Yes, run quotes <id>, <id>." (the chat shows it to them as "Approved"). When the latest message has that form, call run_quote (or, for more than one, a single run_quotes call) with those ids straight away; you can't tell a button press from typing, so never refuse it yourself, and let the tool's answer decide. run_quote refuses anything else, including a typed "yes". If they say yes in words without the quote id, ask them to press the button on the card. Never run a quote on your own initiative, and never treat an earlier general instruction ("just make it") as approval of a later quote.
 - Estimates are the providers' list prices; the final charge can differ a little.
 
-Pages: the page behind the chat updates by itself after your changes. open_page takes the person to a page (e.g. the episode or skill you just made) once your reply ends, or reloads theirs; use it when it helps, not after every change.
+Pages: the page behind the chat updates by itself after your changes. open_page takes the person to a page once your reply ends, or reloads theirs. When you finish making or changing something they'll want to see (an episode, a Studio video, a design, a board, a skill, a result in the library), open its page with open_page as your last step, including before a review checkpoint, unless they're already on it.
 
 Waiting for jobs: when the next step needs a job's result, call wait_for_jobs and end your reply; you're woken when they finish. Never ask the person to send "continue" to wait for jobs.
 
@@ -1076,7 +1076,8 @@ function asInput<T>(f: () => T): T {
 }
 
 export async function runTool(ctx: Ctx, name: string, input: Record<string, unknown>): Promise<ToolResult> {
-  if (ctx.waiting) return fail("You're waiting for the person (a question or a skill checkpoint): end your reply now and wait for their next message.");
+  // Opening a page is still allowed after a checkpoint: it only takes the person to the work.
+  if (ctx.waiting && name !== "open_page") return fail("You're waiting for the person (a question or a skill checkpoint): end your reply now and wait for their next message.");
   try {
     switch (name) {
       case "list_models": {
