@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { JobActivity } from "@/lib/generations";
@@ -14,7 +15,7 @@ const WHAT: Record<JobActivity["kind"], string> = {
   llm: "Text",
 };
 const PENDING = new Set<JobActivity["status"]>(["queued", "running", "finalizing"]);
-const FAST_MS = 10_000; // while one of your jobs is running
+const FAST_MS = 5_000; // while one of your jobs is running
 const SLOW_MS = 30_000; // otherwise
 const TOAST_MS = 10_000;
 
@@ -59,9 +60,11 @@ function hrefFor(j: JobActivity): string | null {
 /**
  * Tells you when a job you started finishes: a note in the corner of the page, and a desktop
  * notification when the tab is in the background (once allowed: asked once on load, or in Settings).
- * Polls your own jobs: every 10 s while one is running, every 30 s otherwise.
+ * Polls your own jobs: every 5 s while one is running, every 30 s otherwise. When one starts or
+ * finishes, the page is refreshed so its lists show it.
  */
 export function JobAlerts() {
+  const router = useRouter();
   const [toasts, setToasts] = useState<Toast[]>([]);
   const permission = useAlertPermission();
   // Asked once per browser: shown on load only while alerts are off and you haven't answered.
@@ -109,12 +112,22 @@ export function JobAlerts() {
         const first = watching.current === null;
         const was = watching.current ?? new Set<string>();
         const now = new Set<string>();
+        let moved = false;
         for (const j of jobs) {
-          if (PENDING.has(j.status)) now.add(j.id);
+          if (PENDING.has(j.status)) {
+            now.add(j.id);
+            // Started since the last check (from anywhere: a chat, another tab, a board).
+            if (!first && !was.has(j.id)) moved = true;
+          }
           // Only jobs seen running in this tab: nothing is announced for what finished before it opened.
-          else if (!first && was.has(j.id)) announce(j);
+          else if (!first && was.has(j.id)) {
+            announce(j);
+            moved = true;
+          }
         }
         watching.current = now;
+        // The page's lists (All work, the library, projects, episodes…) show the job that started or finished.
+        if (moved) router.refresh();
       }
       timer = setTimeout(poll, watching.current?.size ? FAST_MS : SLOW_MS);
     }
@@ -133,7 +146,7 @@ export function JobAlerts() {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, []);
+  }, [router]);
 
   async function turnOn() {
     setAsked();
