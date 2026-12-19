@@ -9,7 +9,7 @@ import { applyEdits, EDIT_FORMAT, extractHtml } from "@/lib/animation/source";
 import { runClaude } from "@/lib/claude-cli";
 import { createVideoGeneration, InputError } from "@/lib/generations";
 import { deleteObject, putObject, publicUrl, readObject } from "@/lib/storage";
-import { BLENDER_SYSTEM, extractPython, modelViewerHtml, runBlender, scriptTitle, type BlenderRun } from "@/lib/three/blender";
+import { BLENDER_SYSTEM, extractPython, modelViewerHtml, runBlender, scriptTitle, skyFromRender, type BlenderRun } from "@/lib/three/blender";
 import { editRules, interactiveSystem, pageTitle, withThreeImports, type PageKind } from "@/lib/three/page";
 import { createUpload } from "@/lib/uploads";
 
@@ -107,7 +107,17 @@ export async function getThreePage(user: User, id: string): Promise<ThreePage | 
 /** The page's HTML as Claude wrote it (without the import map), when it's finished. */
 export async function threePageHtml(user: User, id: string): Promise<string | null> {
   const row = await own(user, id);
-  return row?.status === "ready" ? row.html : null;
+  if (row?.status !== "ready") return null;
+  if (row.engine === "blender") {
+    // Rebuilt from the stored model on every view, so viewer fixes reach models made before them.
+    try {
+      const [glb, render] = await Promise.all([readObject(modelKey(row.id)), row.renderKey ? readObject(row.renderKey).catch(() => null) : null]);
+      return modelViewerHtml(glb, row.title ?? "Blender model", await skyFromRender(render));
+    } catch {
+      return row.html;
+    }
+  }
+  return row.html;
 }
 
 /** Writes the page in the background and stores the result (or why it failed). */
@@ -377,7 +387,7 @@ async function blenderJob(id: string, goal: string, first: string, n: number, q:
     .update(threePages)
     .set({ source: script, renderKey: best.render ? renderKey(id) : null })
     .where(eq(threePages.id, id));
-  return modelViewerHtml(best.glb, scriptTitle(script, goal));
+  return modelViewerHtml(best.glb, scriptTitle(script, goal), await skyFromRender(best.render));
 }
 
 const changeInput = z.object({ instruction: z.string().trim().min(1, "Describe the change").max(2000, "That's too long (2000 characters max)"), rounds });
