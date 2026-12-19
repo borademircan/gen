@@ -555,8 +555,8 @@ const TOOLS = {
   },
   make_blender_model: {
     description:
-      "Starts a 3D model built in Blender: Claude writes a Blender script from the description, this server builds it, renders a still with Cycles (much more realistic than a three.js page) and exports a GLB the person can orbit on Gen's 3D page and download. Use it for real-world objects, products, buildings and interiors, when the person asks for Blender, a realistic render or a model file. rounds (0-5, default 0): fix rounds where Claude looks at the render and improves the model; use 2-3 for detailed models. Free; usually a few minutes, plus a few minutes per round; get_3d_page shows its progress and, when ready, render_url. Returns its id and link.",
-    shape: { prompt: z.string().max(4000), rounds: z.number().int().min(0).max(5).optional() },
+      "Starts a 3D model built in Blender: Claude writes a Blender script from the description, this server builds it, renders a still with Cycles (much more realistic than a three.js page) and exports a GLB the person can orbit on Gen's 3D page and download. Use it for real-world objects, products, buildings and interiors, when the person asks for Blender, a realistic render or a model file. rounds (0-5, default 0): fix rounds where Claude looks at the render and improves the model; use 2-3 for detailed models. photoAssetId: a library image (an upload or a result; assetId from search_library, get_generation or an image the person attached) to recreate: Claude sees it while writing and compares every fix round's render with it; prompt then holds optional notes. Free; usually a few minutes, plus a few minutes per round; get_3d_page shows its progress and, when ready, render_url. Returns its id and link.",
+    shape: { prompt: z.string().max(4000), rounds: z.number().int().min(0).max(5).optional(), photoAssetId: id.optional() },
   },
   screenshot_3d_page: {
     description:
@@ -1590,7 +1590,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         return json({ page_id: p.id, link: `/3d/${p.id}`, note: "Free. Claude is writing it now; it opens on the 3D page when ready. Check it with get_3d_page, or call wait_for_jobs with page_id to be told when it's ready." });
       }
       case "make_blender_model": {
-        const p = await createBlenderModel(ctx.user, { prompt: input.prompt, rounds: input.rounds });
+        const p = await createBlenderModel(ctx.user, { prompt: input.prompt, rounds: input.rounds, photoId: input.photoAssetId });
         return json({ page_id: p.id, link: `/3d/${p.id}`, note: "Free. Claude is writing the Blender script now; the model, its render and GLB open on the 3D page when ready. Check it with get_3d_page, or call wait_for_jobs with page_id to be told when it's ready." });
       }
       case "get_3d_page": {

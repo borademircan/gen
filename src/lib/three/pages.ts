@@ -1,5 +1,6 @@
 import "server-only";
 import { and, desc, eq } from "drizzle-orm";
+import sharp from "sharp";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
@@ -7,7 +8,7 @@ import { inspectThreePage } from "@/lib/animation/render";
 import { applyEdits, EDIT_FORMAT, extractHtml } from "@/lib/animation/source";
 import { runClaude } from "@/lib/claude-cli";
 import { createVideoGeneration, InputError } from "@/lib/generations";
-import { deleteObject, putObject, publicUrl } from "@/lib/storage";
+import { deleteObject, putObject, publicUrl, readObject } from "@/lib/storage";
 import { BLENDER_SYSTEM, extractPython, modelViewerHtml, runBlender, scriptTitle, type BlenderRun } from "@/lib/three/blender";
 import { editRules, interactiveSystem, pageTitle, withThreeImports, type PageKind } from "@/lib/three/page";
 import { createUpload } from "@/lib/uploads";
@@ -33,7 +34,7 @@ export type ThreePage = {
   error: string | null;
   createdAt: Date;
   /** "blender": a Blender model (its viewer is the page); renderUrl is its Cycles still and modelUrl its GLB. */
-  engine: "three" | "blender";
+  engine: "three" | "panorama" | "blender";
   renderUrl: string | null;
   modelUrl: string | null;
   /** While it's being made: the step it's on, when that last moved, and how much Claude has written in it. */
@@ -249,9 +250,9 @@ export async function createThreePage(user: User, raw: unknown): Promise<ThreePa
   const parsed = promptInput.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
   const { prompt } = parsed.data;
-  const [row] = await db().insert(threePages).values({ userId: user.id, prompt }).returning();
+  const kind = parsed.data.kind ?? "scene";
+  const [row] = await db().insert(threePages).values({ userId: user.id, prompt, engine: kind === "panorama" ? "panorama" : "three" }).returning();
   write(row.id, async () => {
-    const kind = parsed.data.kind ?? "scene";
     const html = await bestOf(row.id, prompt, parsed.data.variants ?? 1, parsed.data.quality, kind);
     const goal = kind === "panorama" ? `a 360° panorama you look around in from inside: ${prompt}` : prompt;
     return fixRounds(row.id, html, goal, parsed.data.rounds ?? 0, parsed.data.quality);
@@ -265,11 +266,22 @@ const renderKey = (id: string) => `three/${id}/render.png`;
 /** The last error line of a Blender traceback, for a failed model's message. */
 const lastLine = (e: string | null) => (e ?? "").trim().split("\n").filter(Boolean).pop()?.slice(0, 300) ?? "unknown error";
 
-const blenderInput = z.object({
-  prompt: z.string().trim().min(1, "Describe the model").max(4000, "That's too long (4000 characters max)"),
-  quality,
-  rounds,
-});
+const blenderInput = z
+  .object({
+    prompt: z.string().trim().max(4000, "That's too long (4000 characters max)").default(""),
+    quality,
+    rounds,
+    /** An uploaded or library image to build from: Claude sees it when writing and in every fix round. */
+    photoId: z.string().uuid().optional(),
+  })
+  .refine((v) => v.prompt || v.photoId, { message: "Describe the model or add a photo" });
+
+/** A photo for Claude to build from: any stored PNG, JPEG or WebP image, made small enough for Claude to read. */
+async function blenderPhoto(assetId: string): Promise<Buffer> {
+  const [a] = await db().select().from(schema.assets).where(eq(schema.assets.id, assetId));
+  if (!a || a.type !== "image" || !["image/png", "image/jpeg", "image/webp"].includes(a.contentType)) throw new InputError("That photo can't be used: add a PNG, JPEG or WebP image");
+  return sharp(await readObject(a.storageKey)).rotate().resize(1568, 1568, { fit: "inside", withoutEnlargement: true }).webp({ quality: 85 }).toBuffer();
+}
 
 /**
  * A Blender model from a prompt. Claude writes a Blender script; the blender service runs it,
@@ -281,9 +293,13 @@ export async function createBlenderModel(user: User, raw: unknown): Promise<Thre
   if (!process.env.BLENDER_URL) throw new InputError("Blender isn't set up on this server.");
   const parsed = blenderInput.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
-  const { prompt } = parsed.data;
-  const [row] = await db().insert(threePages).values({ userId: user.id, prompt, engine: "blender" }).returning();
-  write(row.id, () => blenderJob(row.id, prompt, `Build this in Blender: ${prompt}`, parsed.data.rounds ?? 0, parsed.data.quality));
+  const photo = parsed.data.photoId ? await blenderPhoto(parsed.data.photoId) : null;
+  const prompt = parsed.data.prompt || "The building in the photo";
+  const first = photo
+    ? `Build what's in the photo (the image) in Blender as closely as you can: its shapes and proportions, materials and colours, surroundings, lighting and time of day, and put the camera where the photo was taken from.${parsed.data.prompt ? `\n\nNotes: ${parsed.data.prompt}` : ""}`
+    : `Build this in Blender: ${prompt}`;
+  const [row] = await db().insert(threePages).values({ userId: user.id, prompt: photo ? `From a photo${parsed.data.prompt ? `: ${parsed.data.prompt}` : ""}` : prompt, engine: "blender" }).returning();
+  write(row.id, () => blenderJob(row.id, photo ? `what's in the reference photo${parsed.data.prompt ? ` (${parsed.data.prompt})` : ""}` : prompt, first, parsed.data.rounds ?? 0, parsed.data.quality, photo));
   return view(row);
 }
 
@@ -293,10 +309,11 @@ export async function createBlenderModel(user: User, raw: unknown): Promise<Thre
  * Each fix round Claude looks at the render and improves the script (a round whose script fails
  * keeps the last good one). Then a final, sharper render. Returns the model viewer page.
  */
-async function blenderJob(id: string, goal: string, first: string, n: number, q: "fast" | "best" | undefined): Promise<string> {
+async function blenderJob(id: string, goal: string, first: string, n: number, q: "fast" | "best" | undefined, photo: Buffer | null = null): Promise<string> {
+  const ref = photo ? [{ data: photo, contentType: "image/webp" }] : [];
   const ask = async (text: string) =>
     extractPython(
-      (await runClaude({ onTextDelta: counter(id), prompt: text, systemPrompt: BLENDER_SYSTEM, maxTurns: 1, effort: "medium", quality: q })).text,
+      (await runClaude({ onTextDelta: counter(id), prompt: text, images: ref, systemPrompt: BLENDER_SYSTEM, maxTurns: 1, effort: "medium", quality: q })).text,
     );
   const stats = (r: BlenderRun) => `${r.objects} objects, ${r.triangles.toLocaleString("en")} triangles, ${r.seconds} s in Blender`;
 
@@ -319,12 +336,14 @@ async function blenderJob(id: string, goal: string, first: string, n: number, q:
         onTextDelta: counter(id),
         prompt: [
           `Fix round ${round} of ${n}. The model is for: ${goal}`,
-          `The image is Gen's Cycles render of your script (${stats(run)}).`,
+          photo
+            ? `The first image is the reference photo; the second is Gen's Cycles render of your script (${stats(run)}). Make the model match the photo more closely: shapes, proportions, materials, colours, surroundings, light and camera angle.`
+            : `The image is Gen's Cycles render of your script (${stats(run)}).`,
           "Fix anything that looks wrong, missing, floating, intersecting, badly proportioned, badly lit or framed, or not like what it's for. Then make it closer to the request and more polished, keeping what already works. Reply with the whole new script.",
           `If nothing needs changing, reply with just ${NO_CHANGES}.`,
           `Current script:\n${script}`,
         ].join("\n\n"),
-        images: [{ data: run.render, contentType: "image/png" }],
+        images: [...ref, { data: run.render, contentType: "image/png" }],
         systemPrompt: BLENDER_SYSTEM,
         maxTurns: 1,
         effort: "medium",
@@ -384,7 +403,7 @@ export async function changeThreePage(user: User, id: string, raw: unknown): Pro
   }
   const [row] = await db()
     .insert(threePages)
-    .values({ userId: user.id, parentId: src.id, prompt: instruction, title: src.title })
+    .values({ userId: user.id, parentId: src.id, prompt: instruction, title: src.title, engine: src.engine })
     .returning();
   write(row.id, async () => {
     setStep(row.id, "Claude is making the change");

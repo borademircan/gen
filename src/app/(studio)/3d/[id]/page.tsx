@@ -5,6 +5,7 @@ import { framedPage } from "@/lib/three/page";
 import { publicOrigin } from "@/lib/three/origin";
 import { getThreePage, threePageHtml, type ThreePage } from "@/lib/three/pages";
 import { Icon, IconLink, Notice, PageHeader, Spinner } from "@/components/ui";
+import { KindBadge } from "../kind-badge";
 import { RefreshWhileWriting } from "../refresh-while-writing";
 import { PageActions } from "./page-actions";
 import { ThreeFrame } from "./three-frame";
@@ -21,7 +22,9 @@ const span = (seconds: number) => {
 function ProgressLine({ p }: { p: NonNullable<ThreePage["progress"]> }) {
   return (
     <p className="font-mono text-caption text-ink-muted tabular-nums">
-      {span(p.secondsIn)} in{p.chars > 0 ? ` · ${(p.chars / 1000).toFixed(1)} k characters written in this step` : ""} · last moved {span(p.secondsSinceMoved)} ago
+      {span(p.secondsIn)} in
+      {p.chars > 0 ? ` · ${(p.chars / 1000).toFixed(1)} k characters written in this step` : p.step.startsWith("Claude") ? " · Claude is thinking before it writes (longer on Best)" : ""}
+      {" · "}last moved {span(p.secondsSinceMoved)} ago
     </p>
   );
 }
@@ -68,6 +71,7 @@ export default async function ThreeDPageView({ params }: PageProps<"/3d/[id]">) 
     <div className="space-y-5 pb-36">
       <div className="flex flex-wrap items-center gap-3">
         <IconLink href="/3d" icon="back" label="All 3D pages" size="sm" tip="right" />
+        <KindBadge engine={page.engine} />
         {page.parentId && (
           <Link href={`/3d/${page.parentId}`} className="inline-flex items-center gap-1.5 text-caption text-ink-muted transition-colors hover:text-ink">
             <Icon name="left" className="size-3.5" />

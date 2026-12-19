@@ -450,8 +450,11 @@ export const threePages = pgTable("three_pages", {
   prompt: text("prompt").notNull(),
   title: text("title").notNull().default(""),
   html: text("html"),
-  /** "blender": Claude wrote a Blender script (source); html is the model viewer, render_key its Cycles still. */
-  engine: text("engine", { enum: ["three", "blender"] }).notNull().default("three"),
+  /**
+   * What it is: "three" a three.js page to orbit, "panorama" a three.js 360° world, "blender" a Blender
+   * model (source is its script, html the model viewer, render_key its Cycles still).
+   */
+  engine: text("engine", { enum: ["three", "panorama", "blender"] }).notNull().default("three"),
   source: text("source"),
   renderKey: text("render_key"),
   status: text("status", { enum: ["pending", "ready", "failed"] }).notNull().default("pending"),

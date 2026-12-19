@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useClaudeQuality } from "@/components/claude-quality";
 import { useState } from "react";
-import { Field, IconButton, Select, SubTabs, Textarea } from "@/components/ui";
+import { Field, Icon, IconButton, Select, SubTabs, Textarea } from "@/components/ui";
 
 type Mode = "page" | "panorama" | "blender" | "video";
 
@@ -96,6 +96,21 @@ export function ThreeCreate() {
   const [variants, setVariants] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A Blender model's reference photo, uploaded to the library first.
+  const [photo, setPhoto] = useState<{ id: string; url: string } | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  async function upload(file: File) {
+    setError(null);
+    setUploading(true);
+    const body = new FormData();
+    body.append("file", file);
+    const res = await fetch("/api/uploads", { method: "POST", body }).catch(() => null);
+    const data = (await res?.json().catch(() => ({}))) as { asset?: { id: string; url: string }; error?: string } | undefined;
+    if (data?.asset) setPhoto({ id: data.asset.id, url: data.asset.url });
+    else setError(data?.error ?? "Upload failed. Try again.");
+    setUploading(false);
+  }
 
   async function make() {
     setBusy(true);
@@ -106,7 +121,7 @@ export function ThreeCreate() {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify(
-              mode === "blender" ? { engine: "blender", prompt, quality, rounds } : { prompt, quality, rounds, variants, kind: mode === "panorama" ? "panorama" : "scene" },
+              mode === "blender" ? { engine: "blender", prompt, quality, rounds, photoId: photo?.id } : { prompt, quality, rounds, variants, kind: mode === "panorama" ? "panorama" : "scene" },
             ),
           })
         : fetch("/api/three/video", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, quality, ...video }) });
@@ -158,6 +173,44 @@ export function ThreeCreate() {
         maxLength={4000}
       />
       {mode === "video" && <VideoSettings value={video} onChange={setVideo} />}
+      {mode === "blender" && (
+        <div className="flex items-center gap-3">
+          {photo ? (
+            <div className="relative">
+              {/* eslint-disable-next-line @next/next/no-img-element -- an uploaded photo's preview */}
+              <img src={photo.url} alt="Reference photo" className="h-16 w-24 rounded-chip border border-line object-cover" />
+              <button
+                type="button"
+                aria-label="Remove the photo"
+                data-tip="Remove the photo"
+                onClick={() => setPhoto(null)}
+                className="absolute -top-2 -right-2 flex size-5 items-center justify-center rounded-full bg-surface-2 text-ink-muted shadow-card hover:text-ink"
+              >
+                <Icon name="x" className="size-3" />
+              </button>
+            </div>
+          ) : (
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-chip border border-dashed border-line-strong px-3 py-2 text-caption text-ink-muted transition-colors hover:text-ink">
+              <Icon name="upload" className="size-3.5" />
+              {uploading ? "Uploading…" : "Add a photo to build from"}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="sr-only"
+                disabled={uploading}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) void upload(f);
+                }}
+              />
+            </label>
+          )}
+          <p className="text-caption text-ink-faint">
+            {photo ? "Claude builds what's in the photo and compares each render with it. Add notes above if you like." : "Optional: a photo of a building, room or object to recreate."}
+          </p>
+        </div>
+      )}
       <div className="flex items-center justify-between gap-3">
         <p className="text-caption text-ink-faint">
           {mode === "page"
@@ -183,7 +236,7 @@ export function ThreeCreate() {
           variant="primary"
           size="lg"
           busy={busy}
-          disabled={busy || !prompt.trim()}
+          disabled={busy || uploading || (!prompt.trim() && !(mode === "blender" && photo))}
           onClick={make}
         />
         </div>

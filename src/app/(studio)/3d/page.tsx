@@ -3,6 +3,7 @@ import { requireUser } from "@/lib/auth";
 import { listThreePages } from "@/lib/three/pages";
 import { EmptyState, Icon, PageHeader, Spinner } from "@/components/ui";
 import { DeleteTileButton } from "../delete-tile-button";
+import { KindBadge } from "./kind-badge";
 import { RefreshWhileWriting } from "./refresh-while-writing";
 import { ThreeCreate } from "./three-create";
 
@@ -37,8 +38,11 @@ export default async function ThreeDPage() {
                   </span>
                 </p>
                 <p className="line-clamp-2 text-caption text-ink-muted">{p.parentId ? `Change: ${p.prompt}` : p.prompt}</p>
-                <p className="text-caption text-ink-faint">
+                <p className="flex items-center gap-2 text-caption text-ink-faint">
+                  <KindBadge engine={p.engine} />
+                  <span className="truncate">
                   {p.status === "pending" ? (p.progress?.step ?? "Starting…") : p.status === "failed" ? "Failed" : new Date(p.createdAt).toLocaleDateString()}
+                  </span>
                 </p>
               </Link>
               <div className="absolute top-2 right-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
