@@ -100,6 +100,7 @@ export const ICON_PATHS = {
   zoomOut: `${c(10, 10, 7)} M21 21l-6-6 M7 10h6`,
   fit: "M3 12h18 M7 8l-4 4 4 4 M17 8l4 4-4 4",
   expand: "M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5",
+  shrink: "M9 4v5H4 M15 4v5h5 M9 20v-5H4 M15 20v-5h5",
   left: "M19 12H5 M11 6l-6 6 6 6",
   right: "M5 12h14 M13 6l6 6-6 6",
   back: "M15 6l-6 6 6 6",

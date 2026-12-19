@@ -677,6 +677,10 @@ export function StudioEditor({
         e.preventDefault();
         return toggleDock();
       }
+      if ((e.key === "f" || e.key === "F") && plain) {
+        e.preventDefault();
+        return toggleFullscreen();
+      }
       const handled = del || e.key === " " || e.key === "ArrowRight" || e.key === "ArrowLeft" || ((e.key === "s" || e.key === "S") && plain);
       if (!handled) return;
       e.preventDefault();
@@ -835,6 +839,18 @@ export function StudioEditor({
   }
 
   // ---------- Preview ----------
+  // The preview fills the screen (F, or the button by the controls); Esc or F again leaves.
+  const stage = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const on = () => setFull(document.fullscreenElement !== null && document.fullscreenElement === stage.current);
+    document.addEventListener("fullscreenchange", on);
+    return () => document.removeEventListener("fullscreenchange", on);
+  }, []);
+  function toggleFullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void stage.current?.requestFullscreen().catch(() => {});
+  }
   const current = tl.scenes.length ? sceneAt(tl, shownT) : -1;
   const nextIn = current >= 0 && current + 1 < tl.scenes.length && overlap(tl, current) > 0 && shownT >= starts[current + 1] ? current + 1 : -1;
   const nextOpacity = nextIn >= 0 ? Math.min(1, (shownT - starts[nextIn]) / overlap(tl, current)) : 0;
@@ -955,9 +971,18 @@ export function StudioEditor({
 
       <div className="min-w-0 space-y-3 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
           {/* Preview */}
-          <div className="lg:flex lg:min-h-36 lg:flex-1 lg:items-center lg:justify-center lg:[container-type:size]">
           <div
-            className="relative mx-auto w-full max-w-[calc(44vh*var(--shape))] overflow-hidden rounded-card border border-line bg-canvas shadow-card lg:mx-0 lg:w-[min(100cqw,100cqh*var(--shape))] lg:max-w-none"
+            ref={stage}
+            className={full ? "group/full flex items-center justify-center bg-black [container-type:size]" : "lg:flex lg:min-h-36 lg:flex-1 lg:items-center lg:justify-center lg:[container-type:size]"}
+            // Fullscreen has no controls: a click plays or pauses.
+            onClick={full ? (e) => e.target === e.currentTarget || !(e.target as HTMLElement).closest("button") ? togglePlay() : undefined : undefined}
+          >
+          <div
+            className={
+              full
+                ? "relative w-[min(100cqw,100cqh*var(--shape))] overflow-hidden bg-canvas"
+                : "relative mx-auto w-full max-w-[calc(44vh*var(--shape))] overflow-hidden rounded-card border border-line bg-canvas shadow-card lg:mx-0 lg:w-[min(100cqw,100cqh*var(--shape))] lg:max-w-none"
+            }
             style={{ "--shape": W / H, aspectRatio: `${W} / ${H}`, containerType: "size" } as CSSProperties}
           >
             {current < 0 ? (
@@ -987,6 +1012,9 @@ export function StudioEditor({
               </>
             )}
           </div>
+          {full && (
+            <UiButton icon="shrink" label="Exit fullscreen (F or Esc)" tip="end" variant="glass" size="sm" onClick={toggleFullscreen} className="absolute top-3 right-3 opacity-0 transition-opacity group-hover/full:opacity-100 focus-visible:opacity-100" />
+          )}
           </div>
 
           {/* The dock (controls, timeline and the footer) can be hidden to see the preview larger. */}
@@ -1018,6 +1046,7 @@ export function StudioEditor({
                 </div>
               )}
               <div className="flex items-center gap-0.5">
+                <UiButton icon="expand" label="Fullscreen preview (F)" variant="ghost" size="sm" onClick={toggleFullscreen} disabled={!tl.scenes.length} />
                 <UiButton icon="undo" label="Undo (⌘Z)" variant="ghost" size="sm" onClick={undo} disabled={!history.past.length} />
                 <UiButton icon="redo" label="Redo (⇧⌘Z)" variant="ghost" size="sm" onClick={redo} disabled={!history.future.length} />
                 <UiButton icon="music" label="Add a voice-over or music at the playhead" variant="ghost" size="sm" onClick={() => setModal({ step: "sound" })} />
