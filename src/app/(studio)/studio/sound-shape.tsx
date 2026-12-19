@@ -123,7 +123,7 @@ export const SoundShape = memo(function SoundShape({
         <path d={path} fill="currentColor" />
       </svg>
       {label && (
-        <span title="Average loudness after its levels. 0 dB is the loudest there is." className="absolute top-1 right-2.5 z-10 rounded-chip bg-canvas/75 px-1 font-mono text-[10px] leading-4 text-ink tabular-nums">
+        <span title="Average loudness after its levels. 0 dB is the loudest there is." className="absolute top-1/2 right-2.5 z-10 -translate-y-1/2 rounded-chip bg-canvas/75 px-1 font-mono text-[10px] leading-4 text-ink tabular-nums">
           {dbText(db)}
         </span>
       )}

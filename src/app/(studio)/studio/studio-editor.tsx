@@ -108,7 +108,7 @@ function Seconds({ word, label, value, onChange, min = 0, max }: { word: string;
 function Level({ icon, label, value, onChange }: { icon: IconName; label: string; value: number; onChange: (v: number) => void }) {
   return (
     <div className="flex shrink-0 items-center gap-1">
-      <IconButton icon={icon} label={value === 0 ? `Unmute: ${label}` : `Mute: ${label}`} variant={value === 0 ? "danger" : "ghost"} onClick={() => onChange(value === 0 ? 1 : 0)} />
+      <IconButton size="sm" icon={icon} label={value === 0 ? `Unmute: ${label}` : `Mute: ${label}`} variant={value === 0 ? "danger" : "ghost"} onClick={() => onChange(value === 0 ? 1 : 0)} />
       <span className="flex w-16">
         <Slider min={0} max={2} step={0.05} value={value} onChange={(e) => onChange(Number(e.target.value))} onDoubleClick={() => onChange(1)} aria-label={`${label} level`} title={`${label} · double-click to reset`} />
       </span>
@@ -124,8 +124,8 @@ const MIN_SOUND_S = 0.1;
 const SOUND_LABEL: Record<Sound["kind"], string> = { voice: "Voice-over", music: "Music" };
 const SOUND_COLOR: Record<Sound["kind"], string> = { voice: tint("var(--color-port-audio)"), music: tint("var(--color-port-text)") };
 // Where the sound lanes sit on the timeline, under the scenes.
-const LANE_TOP: Record<Sound["kind"], number> = { voice: 98, music: 126 };
-const OVERLAY_TOP = 154;
+const LANE_TOP: Record<Sound["kind"], number> = { voice: 74, music: 94 };
+const OVERLAY_TOP = 114;
 const OVERLAY_COLOR = tint("var(--color-port-image)");
 
 /** Studio: scenes on a timeline, transitions between them, trim to the frame, render with the worker. */
@@ -996,34 +996,34 @@ export function StudioEditor({
           {dock && (
           <>
           {/* Controls */}
-          <div className="glass-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-panel p-1.5">
-            <div className="flex items-center gap-3 pr-2">
-              <UiButton icon={playing ? "pause" : "play"} label={playing ? "Pause (Space)" : "Play (Space)"} variant="primary" onClick={togglePlay} disabled={!tl.scenes.length} />
-              <span className="font-mono text-body text-ink tabular-nums">
+          <div className="glass-2 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-panel p-1">
+            <div className="flex items-center gap-2 pr-1">
+              <UiButton icon={playing ? "pause" : "play"} label={playing ? "Pause (Space)" : "Play (Space)"} variant="primary" size="sm" onClick={togglePlay} disabled={!tl.scenes.length} />
+              <span className="font-mono text-caption text-ink tabular-nums">
                 {timecode(shownT)} / {timecode(total)}
               </span>
               {current >= 0 && (
-                <span className="text-caption text-ink-faint">
+                <span className="hidden text-micro text-ink-faint xl:inline">
                   scene {current + 1}, frame {Math.round((shownT - starts[current]) * FPS)}
                 </span>
               )}
               {clipUrls.length > 0 && <LoudnessMeter meanSquare={atPlayhead} />}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               {view === "time" && (
-                <div className="flex items-center gap-1 rounded-full bg-surface-1/60 p-0.5">
+                <div className="flex items-center gap-0.5 rounded-full bg-surface-1/60 p-0.5">
                   <UiButton icon="zoomOut" label="Zoom out" variant="ghost" size="sm" onClick={() => setZoom(px / 1.4)} />
-                  <Slider min={8} max={400} step={1} value={Math.round(px)} onChange={(e) => setZoom(Number(e.target.value))} aria-label="Zoom" className="w-20" />
+                  <Slider min={8} max={400} step={1} value={Math.round(px)} onChange={(e) => setZoom(Number(e.target.value))} aria-label="Zoom" className="w-16" />
                   <UiButton icon="zoomIn" label="Zoom in" variant="ghost" size="sm" onClick={() => setZoom(px * 1.4)} />
                   <UiButton icon="fit" label="Fit to width" variant="ghost" size="sm" onClick={fit} disabled={!total} />
                 </div>
               )}
               <div className="flex items-center gap-0.5">
-                <UiButton icon="undo" label="Undo (⌘Z)" variant="ghost" onClick={undo} disabled={!history.past.length} />
-                <UiButton icon="redo" label="Redo (⇧⌘Z)" variant="ghost" onClick={redo} disabled={!history.future.length} />
-                <UiButton icon="music" label="Add a voice-over or music at the playhead" variant="ghost" onClick={() => setModal({ step: "sound" })} />
-                <UiButton icon="layers" label="Add animated text or graphics over the video at the playhead" variant="ghost" onClick={() => setModal({ step: "overlay" })} disabled={tl.overlays.length >= MAX_OVERLAYS} />
-                <UiButton icon="cut" label="Split at playhead (S)" variant="ghost" onClick={split} disabled={!tl.scenes.length} />
+                <UiButton icon="undo" label="Undo (⌘Z)" variant="ghost" size="sm" onClick={undo} disabled={!history.past.length} />
+                <UiButton icon="redo" label="Redo (⇧⌘Z)" variant="ghost" size="sm" onClick={redo} disabled={!history.future.length} />
+                <UiButton icon="music" label="Add a voice-over or music at the playhead" variant="ghost" size="sm" onClick={() => setModal({ step: "sound" })} />
+                <UiButton icon="layers" label="Add animated text or graphics over the video at the playhead" variant="ghost" size="sm" onClick={() => setModal({ step: "overlay" })} disabled={tl.overlays.length >= MAX_OVERLAYS} />
+                <UiButton icon="cut" label="Split at playhead (S)" variant="ghost" size="sm" onClick={split} disabled={!tl.scenes.length} />
               </div>
               <div role="group" aria-label="View" className="flex items-center gap-1 rounded-full bg-surface-1/60 p-0.5">
                 <UiButton icon="grid" label="Scenes view" size="sm" variant={view === "cards" ? "primary" : "ghost"} onClick={() => setView("cards")} />
@@ -1037,14 +1037,14 @@ export function StudioEditor({
           {/* Timeline or scene cards */}
           {view === "time" ? (
             <div ref={scroller} className="relative shrink-0 overflow-x-auto rounded-card border border-line bg-surface-1 px-2 pt-1 shadow-card select-none">
-              <div className="relative h-[184px] shrink-0 cursor-text" style={{ width: Math.max(total, soundEnd, overlayEnd) * px + 70 }} onPointerDown={onTrackDown}>
+              <div className="relative h-[136px] shrink-0 cursor-text" style={{ width: Math.max(total, soundEnd, overlayEnd) * px + 70 }} onPointerDown={onTrackDown}>
                 {(["voice", "music"] as const).map((kind) => (
-                  <div key={kind} className="pointer-events-none absolute right-0 left-0 h-[24px] rounded-chip bg-surface-2/80" style={{ top: LANE_TOP[kind] }}>
-                    <span className="sticky left-0 px-1 text-micro leading-[24px] text-ink-faint">{SOUND_LABEL[kind]}</span>
+                  <div key={kind} className="pointer-events-none absolute right-0 left-0 h-[18px] rounded-chip bg-surface-2/80" style={{ top: LANE_TOP[kind] }}>
+                    <span className="sticky left-0 px-1 text-micro leading-[18px] text-ink-faint">{SOUND_LABEL[kind]}</span>
                   </div>
                 ))}
-                <div className="pointer-events-none absolute right-0 left-0 h-[24px] rounded-chip bg-surface-2/80" style={{ top: OVERLAY_TOP }}>
-                  <span className="sticky left-0 px-1 text-micro leading-[24px] text-ink-faint">Overlays</span>
+                <div className="pointer-events-none absolute right-0 left-0 h-[18px] rounded-chip bg-surface-2/80" style={{ top: OVERLAY_TOP }}>
+                  <span className="sticky left-0 px-1 text-micro leading-[18px] text-ink-faint">Overlays</span>
                 </div>
                 {tl.overlays.map((x, k) => {
                   const on = sel?.k === "o" && sel.i === k;
@@ -1053,7 +1053,7 @@ export function StudioEditor({
                       key={x.id}
                       data-ov={k}
                       title={x.prompt}
-                      className={`absolute flex h-[24px] cursor-grab items-center overflow-hidden rounded-chip ${on ? "z-20 ring-2 ring-accent" : "z-10 ring-1 ring-canvas/60"} ${x.start >= total ? "opacity-40" : ""}`}
+                      className={`absolute flex h-[18px] cursor-grab items-center overflow-hidden rounded-chip ${on ? "z-20 ring-2 ring-accent" : "z-10 ring-1 ring-canvas/60"} ${x.start >= total ? "opacity-40" : ""}`}
                       style={{ top: OVERLAY_TOP, left: x.start * px, width: Math.max(6, x.d * px - 1), background: OVERLAY_COLOR }}
                     >
                       <Icon name="layers" className="ml-2 size-3 shrink-0 text-ink-soft" />
@@ -1071,7 +1071,7 @@ export function StudioEditor({
                       key={x.id}
                       data-sound={k}
                       title={x.name}
-                      className={`absolute flex h-[24px] cursor-grab items-center overflow-hidden rounded-chip ${on ? "z-20 ring-2 ring-accent" : "z-10 ring-1 ring-canvas/60"} ${x.start >= total ? "opacity-40" : ""}`}
+                      className={`absolute flex h-[18px] cursor-grab items-center overflow-hidden rounded-chip ${on ? "z-20 ring-2 ring-accent" : "z-10 ring-1 ring-canvas/60"} ${x.start >= total ? "opacity-40" : ""}`}
                       style={{ top: LANE_TOP[x.kind], left: x.start * px, width: Math.max(6, x.d * px - 1), background: x.assetId ? SOUND_COLOR[x.kind] : STRIPES }}
                     >
                       <SoundShape
@@ -1121,7 +1121,7 @@ export function StudioEditor({
                       <div
                         data-scene={i}
                         title={sc.name}
-                        className={`absolute top-[20px] flex h-[52px] items-center overflow-hidden rounded-control shadow-card ${on ? "ring-2 ring-accent" : "ring-1 ring-canvas/60"}`}
+                        className={`absolute top-[16px] flex h-[40px] items-center overflow-hidden rounded-control shadow-card ${on ? "ring-2 ring-accent" : "ring-1 ring-canvas/60"}`}
                         style={{ left, width: Math.max(4, w - 1), zIndex: on ? 20 : i + 1, ...bg }}
                       >
                         {sc.type === "video" && clip && (
@@ -1137,7 +1137,7 @@ export function StudioEditor({
                         <span data-handle="l" data-i={i} title="Drag to trim the start" className={`absolute inset-y-0 left-0 w-2 cursor-ew-resize ${on ? "bg-ink/80" : "bg-ink/25"}`} />
                         <span data-handle="r" data-i={i} title="Drag to make shorter or longer" className={`absolute inset-y-0 right-0 w-2 cursor-ew-resize ${on ? "bg-ink/80" : "bg-ink/25"}`} />
                       </div>
-                      <div className="pointer-events-none absolute top-[76px] truncate text-micro text-ink-muted" style={{ left: left + 2, width: Math.max(0, w - 6) }}>
+                      <div className="pointer-events-none absolute top-[57px] truncate text-micro text-ink-muted" style={{ left: left + 2, width: Math.max(0, w - 6) }}>
                         {i + 1}. {sc.name} · {sc.d.toFixed(1)}s
                       </div>
                     </div>
@@ -1153,11 +1153,11 @@ export function StudioEditor({
                       {o > 0 && (
                         // How long the transition lasts: both scenes play during this span.
                         <div
-                          className={`pointer-events-none absolute top-[20px] z-[25] h-[52px] border-x border-dashed ${on ? "border-accent-strong bg-accent-soft" : "border-ink-muted bg-ink/10"}`}
+                          className={`pointer-events-none absolute top-[16px] z-[25] h-[40px] border-x border-dashed ${on ? "border-accent-strong bg-accent-soft" : "border-ink-muted bg-ink/10"}`}
                           style={{ left: starts[i + 1] * px, width: o * px }}
                         />
                       )}
-                    <div className="absolute top-[33px] z-30 w-7" style={{ left: cx - 14 }}>
+                    <div className="absolute top-[24px] z-30 w-7" style={{ left: cx - 14 }}>
                       <div
                         data-tr={i}
                         data-tip={`${x.name}${o ? ` · ${o.toFixed(1)}s` : ""}`}
@@ -1174,12 +1174,12 @@ export function StudioEditor({
                   data-add
                   aria-label="Add a screen"
                   title="Add a screen"
-                  className="absolute top-[20px] flex h-[52px] w-11 items-center justify-center rounded-control border border-dashed border-line-strong text-ink-muted hover:bg-surface-3 hover:text-ink"
+                  className="absolute top-[16px] flex h-[40px] w-10 items-center justify-center rounded-control border border-dashed border-line-strong text-ink-muted hover:bg-surface-3 hover:text-ink"
                   style={{ left: total * px + 10 }}
                 >
                   <Icon name="plus" className="size-5" />
                 </button>
-                <div className="pointer-events-none absolute top-[12px] bottom-1 z-40 w-0.5 -translate-x-1/2 bg-accent shadow-glow" style={{ left: shownT * px }}>
+                <div className="pointer-events-none absolute top-[10px] bottom-1 z-40 w-0.5 -translate-x-1/2 bg-accent shadow-glow" style={{ left: shownT * px }}>
                   <span className="absolute -top-1.5 -left-1 size-2.5 rounded-full bg-accent-strong shadow-glow" />
                 </div>
               </div>
@@ -1270,7 +1270,7 @@ export function StudioEditor({
       {/* Footer, on screen while the dock is shown: the selection's settings and the levels in one bar. One line where
           it fits, two where it doesn't; on small screens each line scrolls sideways. */}
       {dock && (
-      <footer className="sticky bottom-0 z-[45] shrink-0 rounded-panel border border-line bg-surface-1/95 px-2.5 py-1.5 text-caption text-ink-muted shadow-float backdrop-blur-xl lg:static lg:shadow-none">
+      <footer className="sticky bottom-0 z-[45] shrink-0 rounded-panel border border-line bg-surface-1/95 px-2 py-1 text-caption text-ink-muted shadow-float backdrop-blur-xl lg:static lg:shadow-none">
         {footNote && <p className={`px-0.5 pb-1 ${footNote.tone}`}>{footNote.text}</p>}
         <div className="flex flex-col gap-x-4 gap-y-1 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
           {s && sel ? (
@@ -1278,7 +1278,7 @@ export function StudioEditor({
               <FooterTitle icon={TYPE_ICON[s.type]} title={`Scene ${sel.i + 1}`} hint={TYPE_LABEL[s.type]} at={starts[sel.i]} d={s.d} />
               <input value={s.name} onChange={(e) => update(sel.i, { name: e.target.value.slice(0, 80) })} aria-label="Scene name" title="Scene name" className={`w-28 ${MINI_FIELD}`} />
               <div role="group" aria-label="Length" className="flex shrink-0 items-center gap-0.5">
-                <IconButton icon="minus" label="Shorten by half a second" variant="ghost" onClick={() => setLength(sel.i, s.d - 0.5)} />
+                <IconButton size="sm" icon="minus" label="Shorten by half a second" variant="ghost" onClick={() => setLength(sel.i, s.d - 0.5)} />
                 <input
                   type="number"
                   min={MIN_SCENE_S}
@@ -1291,7 +1291,7 @@ export function StudioEditor({
                   className={`w-12 text-center ${MINI_FIELD}`}
                 />
                 <span>s</span>
-                <IconButton icon="plus" label="Lengthen by half a second" variant="ghost" onClick={() => setLength(sel.i, s.d + 0.5)} />
+                <IconButton size="sm" icon="plus" label="Lengthen by half a second" variant="ghost" onClick={() => setLength(sel.i, s.d + 0.5)} />
               </div>
               {s.type === "video" && (
                 <Seconds word="from" label="Starts this far into the clip" value={s.inS} onChange={(v) => update(sel.i, { inS: snapToFrame(Math.max(0, v)) })} />
@@ -1310,14 +1310,14 @@ export function StudioEditor({
               )}
               {s.type === "text" && <input type="color" value={s.textColor} onChange={(e) => update(sel.i, { textColor: e.target.value })} aria-label="Text color" title="Text color" className={SWATCH} />}
               <div className="flex shrink-0 items-center">
-                <IconButton icon="cut" label="Split at playhead (S)" variant="ghost" onClick={split} />
+                <IconButton size="sm" icon="cut" label="Split at playhead (S)" variant="ghost" onClick={split} />
                 {(s.type === "video" || s.type === "image") && (
-                  <IconButton icon="replace" label={`Replace the ${s.type}`} variant="ghost" onClick={() => setModal({ step: "pick", type: s.type as "video" | "image", replace: sel.i })} />
+                  <IconButton size="sm" icon="replace" label={`Replace the ${s.type}`} variant="ghost" onClick={() => setModal({ step: "pick", type: s.type as "video" | "image", replace: sel.i })} />
                 )}
-                <IconButton icon="left" label="Move earlier" variant="ghost" onClick={() => move(sel.i, -1)} disabled={sel.i === 0} />
-                <IconButton icon="right" label="Move later" variant="ghost" onClick={() => move(sel.i, 1)} disabled={sel.i === tl.scenes.length - 1} />
-                <IconButton icon="copy" label="Duplicate" variant="ghost" onClick={() => duplicate(sel.i)} />
-                <IconButton icon="trash" label="Remove" variant="danger" onClick={() => remove(sel.i)} />
+                <IconButton size="sm" icon="left" label="Move earlier" variant="ghost" onClick={() => move(sel.i, -1)} disabled={sel.i === 0} />
+                <IconButton size="sm" icon="right" label="Move later" variant="ghost" onClick={() => move(sel.i, 1)} disabled={sel.i === tl.scenes.length - 1} />
+                <IconButton size="sm" icon="copy" label="Duplicate" variant="ghost" onClick={() => duplicate(sel.i)} />
+                <IconButton size="sm" icon="trash" label="Remove" variant="danger" onClick={() => remove(sel.i)} />
               </div>
             </div>
           ) : so && sel ? (
@@ -1331,11 +1331,11 @@ export function StudioEditor({
               <Seconds word="fade in" label="Fade in" max={10} value={so.fadeIn} onChange={(v) => updateSound(sel.i, { fadeIn: Math.min(10, Math.max(0, v)) })} />
               <Seconds word="out" label="Fade out" max={10} value={so.fadeOut} onChange={(v) => updateSound(sel.i, { fadeOut: Math.min(10, Math.max(0, v)) })} />
               <div className="flex shrink-0 items-center">
-                <IconButton icon="cut" label="Split at playhead (S)" variant="ghost" onClick={split} />
-                <IconButton icon={so.kind === "voice" ? "music" : "mic"} label={so.kind === "voice" ? "Move to the music lane" : "Move to the voice-over lane"} variant="ghost" onClick={() => updateSound(sel.i, { kind: so.kind === "voice" ? "music" : "voice" })} />
-                <IconButton icon="playhead" label="Start it at the playhead" variant="ghost" onClick={() => updateSound(sel.i, { start: snapToFrame(shownT) })} />
-                <IconButton icon="copy" label="Duplicate" variant="ghost" onClick={() => apply((d) => void d.sounds.splice(sel.i + 1, 0, { ...d.sounds[sel.i], id: newId(), start: snapToFrame(d.sounds[sel.i].start + d.sounds[sel.i].d) }))} disabled={tl.sounds.length >= MAX_SOUNDS} />
-                <IconButton icon="trash" label="Remove" variant="danger" onClick={() => removeSound(sel.i)} />
+                <IconButton size="sm" icon="cut" label="Split at playhead (S)" variant="ghost" onClick={split} />
+                <IconButton size="sm" icon={so.kind === "voice" ? "music" : "mic"} label={so.kind === "voice" ? "Move to the music lane" : "Move to the voice-over lane"} variant="ghost" onClick={() => updateSound(sel.i, { kind: so.kind === "voice" ? "music" : "voice" })} />
+                <IconButton size="sm" icon="playhead" label="Start it at the playhead" variant="ghost" onClick={() => updateSound(sel.i, { start: snapToFrame(shownT) })} />
+                <IconButton size="sm" icon="copy" label="Duplicate" variant="ghost" onClick={() => apply((d) => void d.sounds.splice(sel.i + 1, 0, { ...d.sounds[sel.i], id: newId(), start: snapToFrame(d.sounds[sel.i].start + d.sounds[sel.i].d) }))} disabled={tl.sounds.length >= MAX_SOUNDS} />
+                <IconButton size="sm" icon="trash" label="Remove" variant="danger" onClick={() => removeSound(sel.i)} />
               </div>
             </div>
           ) : ov && sel ? (
@@ -1345,9 +1345,9 @@ export function StudioEditor({
               <Seconds word="at" label="Starts at" value={ov.start} onChange={(v) => updateOverlay(sel.i, { start: snapToFrame(Math.max(0, v)) })} />
               <Seconds word="for" label="Length (changing it? Ask Claude to retime it too)" min={0.5} max={MAX_SCENE_S} value={ov.d} onChange={(v) => v > 0 && updateOverlay(sel.i, { d: Math.min(MAX_SCENE_S, Math.max(0.5, snapToFrame(v))) })} />
               <div className="flex shrink-0 items-center">
-                <IconButton icon="playhead" label="Start it at the playhead" variant="ghost" onClick={() => updateOverlay(sel.i, { start: snapToFrame(shownT) })} />
-                <IconButton icon="copy" label="Duplicate" variant="ghost" onClick={() => apply((d) => void d.overlays.splice(sel.i + 1, 0, { ...d.overlays[sel.i], id: newId(), start: snapToFrame(d.overlays[sel.i].start + d.overlays[sel.i].d) }))} disabled={tl.overlays.length >= MAX_OVERLAYS} />
-                <IconButton icon="trash" label="Remove" variant="danger" onClick={() => removeOverlay(sel.i)} />
+                <IconButton size="sm" icon="playhead" label="Start it at the playhead" variant="ghost" onClick={() => updateOverlay(sel.i, { start: snapToFrame(shownT) })} />
+                <IconButton size="sm" icon="copy" label="Duplicate" variant="ghost" onClick={() => apply((d) => void d.overlays.splice(sel.i + 1, 0, { ...d.overlays[sel.i], id: newId(), start: snapToFrame(d.overlays[sel.i].start + d.overlays[sel.i].d) }))} disabled={tl.overlays.length >= MAX_OVERLAYS} />
+                <IconButton size="sm" icon="trash" label="Remove" variant="danger" onClick={() => removeOverlay(sel.i)} />
               </div>
             </div>
           ) : tr && sel ? (
