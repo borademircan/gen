@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Badge, Button, Field, IconButton, Input, Select, Textarea, cn } from "@/components/ui";
+import { Badge, Button, Field, IconButton, IconLink, Input, Select, Textarea, cn } from "@/components/ui";
 import type { EpisodeView } from "@/lib/calendar";
 import { CAPTION_PLATFORMS, EPISODE_STATUSES, fieldProblem, hashtagCount, monthOf, platformOf, statusOf, tagList, type Captions } from "@/lib/calendar-shared";
 
@@ -149,6 +149,7 @@ export function EpisodeForm({
           {statusOf(f.status).label}
         </Badge>
         <span className="ml-auto truncate text-caption text-ink-faint">{error ? <span className="text-danger">{error}</span> : dirty ? "Unsaved changes" : note}</span>
+        <IconLink icon="download" label="Download all (as saved)" tip="bottom" variant="ghost" href={`/api/episodes/${episode.id}/download`} download />
         <IconButton icon="trash" label="Delete episode" tip="bottom" variant="ghost" onClick={remove} disabled={busy} />
         <Button type="submit" variant="primary" size="sm" busy={busy} disabled={!dirty || busy || problems.length > 0}>
           Save

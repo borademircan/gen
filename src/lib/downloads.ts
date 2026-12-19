@@ -9,8 +9,10 @@ import { readObject } from "@/lib/storage";
 
 const { assets, generations, folders, folderGenerations } = schema;
 
-/** One file in a download: where it goes in the zip, and where it is stored. */
-export type DownloadFile = { path: string; key: string };
+/** One file in a download: where it goes in the zip, and where it is stored (or its text, for a file made on the spot). */
+export type DownloadFile = StoredFile | { path: string; text: string };
+/** A file in a download that comes from storage. */
+export type StoredFile = { path: string; key: string };
 
 /** A file or folder name that is safe on Windows, macOS and Linux. */
 export function safeName(raw: string, fallback = "untitled"): string {
@@ -33,10 +35,10 @@ export function fileName(label: string, generationId: string, index: number, cou
 /** Library items this person may see: shared ones, and their own private ones. */
 const visibleTo = (user: User) => or(isNull(generations.privateTo), eq(generations.privateTo, user.id));
 
-type Row = { id: string; label: string; key: string };
+export type Row = { id: string; label: string; key: string };
 
 /** The stored files of these library items, in order, each item's files together. */
-async function filesOf(user: User, ids: string[]): Promise<Row[]> {
+export async function filesOf(user: User, ids: string[]): Promise<Row[]> {
   if (!ids.length) return [];
   const rows = await db()
     .select({ id: generations.id, inputs: generations.inputs, key: assets.storageKey })
@@ -48,7 +50,7 @@ async function filesOf(user: User, ids: string[]): Promise<Row[]> {
 }
 
 /** Names each item's files inside `dir` (an item with several files gets -1, -2…). */
-function place(dir: string, rows: Row[]): DownloadFile[] {
+export function place(dir: string, rows: Row[]): StoredFile[] {
   const counts = new Map<string, number>();
   for (const r of rows) counts.set(r.id, (counts.get(r.id) ?? 0) + 1);
   const seen = new Map<string, number>();
@@ -60,7 +62,7 @@ function place(dir: string, rows: Row[]): DownloadFile[] {
 }
 
 /** One library item's files (at the top of the zip when there are several). */
-export async function generationDownload(user: User, generationId: string): Promise<DownloadFile[]> {
+export async function generationDownload(user: User, generationId: string): Promise<StoredFile[]> {
   if (!z.string().uuid().safeParse(generationId).success) throw new InputError("Not found");
   const files = place("", await filesOf(user, [generationId]));
   if (!files.length) throw new InputError("Nothing to download yet");
@@ -126,6 +128,12 @@ export function zipStream(files: DownloadFile[]): ReadableStream<Uint8Array> {
         return;
       }
       const f = files[next++];
+      if ("text" in f) {
+        const entry = new ZipPassThrough(f.path);
+        zip.add(entry);
+        entry.push(new TextEncoder().encode(f.text), true);
+        return;
+      }
       let data: Uint8Array;
       try {
         data = new Uint8Array(await readObject(f.key));

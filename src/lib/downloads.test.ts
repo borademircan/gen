@@ -42,6 +42,11 @@ describe("zipStream", () => {
     expect(files).toEqual({ "AI Series/top.png": "bytes of k/top.png", "AI Series/Stills/a.png": "bytes of k/a.png" });
   });
 
+  it("writes text entries as they are", async () => {
+    const files = await unzip(zipStream([{ path: "Ep 1/Ep 1.md", text: "# Ep 1\n" }, { path: "Ep 1/Video/a.mp4", key: "k/a.mp4" }]));
+    expect(files).toEqual({ "Ep 1/Ep 1.md": "# Ep 1\n", "Ep 1/Video/a.mp4": "bytes of k/a.mp4" });
+  });
+
   it("notes a missing file instead of failing the download", async () => {
     const files = await unzip(zipStream([{ path: "P/gone.mp4", key: "missing/gone.mp4" }, { path: "P/ok.png", key: "k/ok.png" }]));
     expect(Object.keys(files).sort()).toEqual(["P/gone.mp4.missing.txt", "P/ok.png"]);
