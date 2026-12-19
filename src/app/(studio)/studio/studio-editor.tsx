@@ -996,24 +996,26 @@ export function StudioEditor({
           {dock && (
           <>
           {/* Controls */}
-          <div className="glass-2 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-panel p-1">
-            <div className="flex items-center gap-2 pr-1">
+          <div className="glass-2 flex shrink-0 items-center justify-between gap-2 overflow-x-auto rounded-panel p-1 [scrollbar-width:none]">
+            <div className="flex shrink-0 items-center gap-2 pr-1">
               <UiButton icon={playing ? "pause" : "play"} label={playing ? "Pause (Space)" : "Play (Space)"} variant="primary" size="sm" onClick={togglePlay} disabled={!tl.scenes.length} />
-              <span className="font-mono text-caption text-ink tabular-nums">
+              <span className="font-mono text-caption whitespace-nowrap text-ink tabular-nums">
                 {timecode(shownT)} / {timecode(total)}
               </span>
               {current >= 0 && (
-                <span className="hidden text-micro text-ink-faint xl:inline">
+                <span className="hidden text-micro whitespace-nowrap text-ink-faint 2xl:inline">
                   scene {current + 1}, frame {Math.round((shownT - starts[current]) * FPS)}
                 </span>
               )}
               {clipUrls.length > 0 && <LoudnessMeter meanSquare={atPlayhead} />}
             </div>
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               {view === "time" && (
                 <div className="flex items-center gap-0.5 rounded-full bg-surface-1/60 p-0.5">
                   <UiButton icon="zoomOut" label="Zoom out" variant="ghost" size="sm" onClick={() => setZoom(px / 1.4)} />
-                  <Slider min={8} max={400} step={1} value={Math.round(px)} onChange={(e) => setZoom(Number(e.target.value))} aria-label="Zoom" className="w-16" />
+                  <span className="flex w-16">
+                    <Slider min={8} max={400} step={1} value={Math.round(px)} onChange={(e) => setZoom(Number(e.target.value))} aria-label="Zoom" />
+                  </span>
                   <UiButton icon="zoomIn" label="Zoom in" variant="ghost" size="sm" onClick={() => setZoom(px * 1.4)} />
                   <UiButton icon="fit" label="Fit to width" variant="ghost" size="sm" onClick={fit} disabled={!total} />
                 </div>
