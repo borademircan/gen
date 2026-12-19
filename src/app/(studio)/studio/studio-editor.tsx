@@ -75,8 +75,6 @@ const FIELD =
 /** The footer's small controls. */
 const MINI_FIELD = "h-7 shrink-0 rounded-chip border border-line-strong bg-surface-2/80 px-1.5 text-caption text-ink outline-none transition-colors focus:border-line-focus [&::-webkit-inner-spin-button]:appearance-none";
 const SWATCH = "h-7 w-9 shrink-0 cursor-pointer rounded-chip border border-line-strong bg-surface-2";
-/** A second line under the footer's settings. */
-const FOOTER_EXTRA = "mt-1.5 border-t border-line pt-1.5 text-caption text-ink-muted";
 const FOOTER_LINE = "flex shrink-0 items-center gap-1.5";
 
 /** A selection's name and the time it covers, at the start of the footer. */
@@ -1354,25 +1352,30 @@ export function StudioEditor({
           ) : tr && sel ? (
             <div role="group" aria-label="Transition settings" className={FOOTER_LINE}>
               <div className="shrink-0 text-micro leading-tight whitespace-nowrap">
-                <p className="font-medium text-ink">
+                <p className="font-medium text-ink">Transition</p>
+                <p className="text-ink-faint">
                   Scene {sel.i + 1} → {sel.i + 2}
                 </p>
-                <p className="w-20 truncate text-ink-faint">{tr.name}</p>
               </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {TRANSITIONS.map((x) => (
-                  <button
-                    key={x.name}
-                    type="button"
-                    aria-label={x.name}
-                    aria-pressed={x.name === tr.name}
-                    data-tip={x.name}
-                    onClick={() => apply((d) => void (d.transitions[sel.i] = { name: x.name, d: x.name === "Cut" ? 0 : d.transitions[sel.i].d || 0.8 }))}
-                    className={`${tipAt("top")} rounded-chip border p-0.5 transition-colors ${x.name === tr.name ? "border-accent shadow-glow" : "border-transparent hover:border-accent/50"}`}
-                  >
-                    <TransitionIcon name={x.name} width={28} />
-                  </button>
-                ))}
+              <div className="flex shrink-0 items-center gap-1.5">
+                <TransitionIcon name={tr.name} width={28} />
+                <select
+                  value={tr.name}
+                  onChange={(e) => {
+                    const name = TRANSITIONS.find((x) => x.name === e.target.value)?.name;
+                    if (!name) return;
+                    apply((d) => void (d.transitions[sel.i] = { name, d: name === "Cut" ? 0 : d.transitions[sel.i].d || 0.8 }));
+                  }}
+                  aria-label="Transition"
+                  title="Transition"
+                  className={MINI_FIELD}
+                >
+                  {TRANSITIONS.map((x) => (
+                    <option key={x.name} value={x.name}>
+                      {x.name}
+                    </option>
+                  ))}
+                </select>
               </div>
               {tr.name !== "Cut" && (
                 <div className="flex shrink-0 items-center gap-1.5" title="How long the transition lasts">
@@ -1396,27 +1399,27 @@ export function StudioEditor({
             </div>
           )}
           {ov && sel && <OverlayChange key={ov.id} prompt={ov.prompt} onChange={(change) => overlayRequest("PATCH", { index: sel.i, change })} />}
+          {tr && sel && (
+            <BridgeForm
+              key={sel.i}
+              compact
+              models={bridgeModels}
+              resolution={tl.resolution}
+              blocked={tl.scenes[sel.i]?.type === "gen" || tl.scenes[sel.i + 1]?.type === "gen" ? "Wait for the generated scene next to it to finish first." : null}
+              placeholder="A scene in between: what happens…"
+              onSubmit={async (body) => {
+                if (!(await saveNow())) return "Save failed, so nothing was generated. Try again.";
+                const res = await fetch(`/api/studio/${project.id}/bridge`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ after: sel.i, ...body }) }).catch(() => null);
+                const data = (await res?.json().catch(() => ({}))) as { project?: StudioProject; generation?: GenerationView; error?: string } | undefined;
+                if (!res?.ok || !data?.project || !data.generation) return data?.error ?? "Couldn't start the scene. Check your connection.";
+                addGen(data.generation);
+                setTl(data.project.timeline);
+                setSel({ k: "s", i: sel.i + 1 });
+                return null;
+              }}
+            />
+          )}
         </div>
-        {tr && sel && (
-          <BridgeForm
-            key={sel.i}
-            compact
-            models={bridgeModels}
-            resolution={tl.resolution}
-            blocked={tl.scenes[sel.i]?.type === "gen" || tl.scenes[sel.i + 1]?.type === "gen" ? "Wait for the generated scene next to it to finish first." : null}
-            placeholder="Generate a scene in between: what happens…"
-            onSubmit={async (body) => {
-              if (!(await saveNow())) return "Save failed, so nothing was generated. Try again.";
-              const res = await fetch(`/api/studio/${project.id}/bridge`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ after: sel.i, ...body }) }).catch(() => null);
-              const data = (await res?.json().catch(() => ({}))) as { project?: StudioProject; generation?: GenerationView; error?: string } | undefined;
-              if (!res?.ok || !data?.project || !data.generation) return data?.error ?? "Couldn't start the scene. Check your connection.";
-              addGen(data.generation);
-              setTl(data.project.timeline);
-              setSel({ k: "s", i: sel.i + 1 });
-              return null;
-            }}
-          />
-        )}
       </footer>
       )}
 
@@ -1692,7 +1695,7 @@ function BridgeForm({
   const [audio, setAudio] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!model) return <p className={compact ? FOOTER_EXTRA : "border-t border-line pt-3 text-caption text-ink-faint"}>{empty}</p>;
+  if (!model) return <p className={compact ? "min-w-0 flex-1 text-ink-faint" : "border-t border-line pt-3 text-caption text-ink-faint"}>{empty}</p>;
   const caps = model.capabilities;
   const options = durationOptions(model);
   const d = options.includes(duration) ? duration : (options.find((x) => x >= duration) ?? options[options.length - 1]);
@@ -1716,13 +1719,13 @@ function BridgeForm({
   const field = FIELD;
   if (compact)
     return (
-      <div role="group" aria-label={title} title={blurb} className={FOOTER_EXTRA}>
+      <div role="group" aria-label={title} title={blurb} className="flex min-w-72 flex-1 flex-col">
         {blocked ? (
           <p className="text-warning">{blocked}</p>
         ) : (
-          <div className="flex flex-wrap items-center gap-2">
-            <input value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={2000} placeholder={placeholder} aria-label="What happens in the new scene" className={`min-w-48 flex-1 ${MINI_FIELD}`} />
-            <select value={model.id} onChange={(e) => setModelId(e.target.value)} aria-label="Video model" title={caps.startImageNote ?? "Video model"} className={`max-w-44 ${MINI_FIELD}`}>
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <input value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={2000} placeholder={placeholder} aria-label="What happens in the new scene" className={`min-w-28 flex-1 ${MINI_FIELD}`} />
+            <select value={model.id} onChange={(e) => setModelId(e.target.value)} aria-label="Video model" title={caps.startImageNote ?? "Video model"} className={`max-w-32 ${MINI_FIELD}`}>
               {models.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
@@ -1743,7 +1746,7 @@ function BridgeForm({
               </label>
             )}
             <span className="font-mono tabular-nums">≈ {formatUsd(estimate)}</span>
-            <IconButton icon="sparkles" label={busy ? "Starting…" : prompt.trim() ? `${action} (≈ ${formatUsd(estimate)})` : "Describe the scene first"} tip="end" variant="primary" onClick={go} disabled={busy || !prompt.trim()} />
+            <IconButton size="sm" icon="sparkles" label={busy ? "Starting…" : prompt.trim() ? `${action} (≈ ${formatUsd(estimate)})` : "Describe the scene first"} tip="end" variant="primary" onClick={go} disabled={busy || !prompt.trim()} />
           </div>
         )}
         {error && (
