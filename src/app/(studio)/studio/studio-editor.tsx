@@ -77,7 +77,7 @@ const MINI_FIELD = "h-7 shrink-0 rounded-chip border border-line-strong bg-surfa
 const SWATCH = "h-7 w-9 shrink-0 cursor-pointer rounded-chip border border-line-strong bg-surface-2";
 /** A second line under the footer's settings. */
 const FOOTER_EXTRA = "mt-1.5 border-t border-line pt-1.5 text-caption text-ink-muted";
-const FOOTER_LINE = "flex min-w-0 items-center gap-2 overflow-x-auto [scrollbar-width:none] lg:flex-wrap lg:overflow-visible";
+const FOOTER_LINE = "flex shrink-0 items-center gap-1.5";
 
 /** A selection's name and the time it covers, at the start of the footer. */
 function FooterTitle({ icon, title, hint, at, d }: { icon: IconName; title: string; hint?: string; at: number; d: number }) {
@@ -104,15 +104,14 @@ function Seconds({ word, label, value, onChange, min = 0, max }: { word: string;
   );
 }
 
-/** A sound level in the footer: mute button, slider (double-click resets) and the percentage. */
+/** A sound level in the footer: mute button and slider (double-click resets); the percentage is in its tooltip. */
 function Level({ icon, label, value, onChange }: { icon: IconName; label: string; value: number; onChange: (v: number) => void }) {
   return (
     <div className="flex shrink-0 items-center gap-1">
       <IconButton size="sm" icon={icon} label={value === 0 ? `Unmute: ${label}` : `Mute: ${label}`} variant={value === 0 ? "danger" : "ghost"} onClick={() => onChange(value === 0 ? 1 : 0)} />
-      <span className="flex w-16">
-        <Slider min={0} max={2} step={0.05} value={value} onChange={(e) => onChange(Number(e.target.value))} onDoubleClick={() => onChange(1)} aria-label={`${label} level`} title={`${label} · double-click to reset`} />
+      <span className="flex w-12">
+        <Slider min={0} max={2} step={0.05} value={value} onChange={(e) => onChange(Number(e.target.value))} onDoubleClick={() => onChange(1)} aria-label={`${label} level`} aria-valuetext={`${Math.round(value * 100)}%`} title={`${label}: ${Math.round(value * 100)}% · double-click to reset`} />
       </span>
-      <span className="w-8 font-mono text-micro tabular-nums">{Math.round(value * 100)}%</span>
     </div>
   );
 }
@@ -1269,16 +1268,16 @@ export function StudioEditor({
           )}
       </div>
 
-      {/* Footer, on screen while the dock is shown: the selection's settings and the levels in one bar. One line where
-          it fits, two where it doesn't; on small screens each line scrolls sideways. */}
+      {/* Footer, on screen while the dock is shown: the selection's settings and the levels on one line, which
+          scrolls sideways where it doesn't fit. */}
       {dock && (
       <footer className="sticky bottom-0 z-[45] shrink-0 rounded-panel border border-line bg-surface-1/95 px-2 py-1 text-caption text-ink-muted shadow-float backdrop-blur-xl lg:static lg:shadow-none">
         {footNote && <p className={`px-0.5 pb-1 ${footNote.tone}`}>{footNote.text}</p>}
-        <div className="flex flex-col gap-x-4 gap-y-1 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
+        <div className="flex items-center justify-between gap-3 overflow-x-auto [scrollbar-width:none]">
           {s && sel ? (
             <div role="group" aria-label={`Scene ${sel.i + 1} settings`} className={FOOTER_LINE}>
               <FooterTitle icon={TYPE_ICON[s.type]} title={`Scene ${sel.i + 1}`} hint={TYPE_LABEL[s.type]} at={starts[sel.i]} d={s.d} />
-              <input value={s.name} onChange={(e) => update(sel.i, { name: e.target.value.slice(0, 80) })} aria-label="Scene name" title="Scene name" className={`w-28 ${MINI_FIELD}`} />
+              <input value={s.name} onChange={(e) => update(sel.i, { name: e.target.value.slice(0, 80) })} aria-label="Scene name" title="Scene name" className={`w-20 ${MINI_FIELD}`} />
               <div role="group" aria-label="Length" className="flex shrink-0 items-center gap-0.5">
                 <IconButton size="sm" icon="minus" label="Shorten by half a second" variant="ghost" onClick={() => setLength(sel.i, s.d - 0.5)} />
                 <input
