@@ -8,7 +8,7 @@ import { getApp, listApps, planApp, runApp } from "@/lib/apps";
 import { createAvatar, getAvatar, listAvatars, updateAvatar } from "@/lib/avatars";
 import { quoteDryRun, spendSummary, startOfUtcMonth, type QuotePart } from "@/lib/budget";
 import { AGENT_NODE_TYPES, createBoardFromNodes, getCanvas, listCanvases, quoteCanvas, resultViews, runCanvas, updateBoardFromNodes, type SavedGraph } from "@/lib/canvases";
-import { addToFolder, createFolder, listFolders, removeFromFolder } from "@/lib/folders";
+import { addToFolder, createFolder, deleteFolder, listFolders, removeFromFolder } from "@/lib/folders";
 import { trainCharacterFromAssets } from "@/lib/graph";
 import { createEpisode, createSeries, episodeContent, getEpisode, listSeries, setEpisodeItem, setEpisodePlatforms, updateEpisode, updateSeries, type EpisodeView } from "@/lib/calendar";
 import { CAPTION_PLATFORMS, EPISODE_STATUSES, PLATFORM_KEYS, captionsDone } from "@/lib/calendar-shared";
@@ -42,7 +42,7 @@ import {
   listModels,
 } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
-import { createThreePage, makeThreePageVideo } from "@/lib/three/pages";
+import { createThreePage, getThreePage, makeThreePageVideo } from "@/lib/three/pages";
 import { importStock, searchStock } from "@/lib/stock";
 import { IMAGE_EFFECTS, indexToPlaceAfter } from "@/lib/studio-timeline";
 import {
@@ -127,10 +127,10 @@ Working rules:
 Other pages you can act on:
 - Voice: quote_speech makes speech on its own (saved to the library). Music: quote_song makes a Suno song or instrumental on its own (two takes). Inside a Studio project use quote_studio_voice / quote_studio_music instead.
 - Changing an image: quote_edit_image, mode "revise" for a change to the whole picture, "inpaint" to redraw only boxed areas (you can't paint, so give generous boxes around the thing to change). An Animation video: edit_animation changes one scene (get_generation lists them) or the whole video, free. quote_video also takes an end frame and, for Animation, voice-over and music on or off, the music engine, the person's own lines or voice, and their own voice or music tracks.
-- 3D: make_3d_page has Claude write an interactive three.js page from a description (free; link it as [title](/3d/<id>)); record_3d_page records a finished one to a video in the library (free). For a 3D video straight from a prompt, quote_video with the "three-video" model.
+- 3D: make_3d_page has Claude write an interactive three.js page from a description (free; link it as [title](/3d/<id>)); get_3d_page tells whether a page is still being written, ready or failed (3D page ids aren't jobs, so get_generation doesn't know them); record_3d_page records a finished one to a video in the library (free). For a 3D video straight from a prompt, quote_video with the "three-video" model.
 - Jobs: cancel_generation stops one when asked; quote_rerun runs one again with the same settings.
 - Characters and avatars: quote_train_character makes a new character from 10+ library photos of one person (only with their stated permission); create_avatar / update_avatar make or change an avatar (several faces, a voice).
-- Library: list_folders, create_folder, add_to_folder, remove_from_folder, set_private; delete_generation and delete_studio_project don't delete: they make a delete card the person confirms with its button, then run_quote deletes. get_spending answers what's been spent.
+- Library: list_folders, create_folder, add_to_folder, remove_from_folder, set_private; delete_generation, delete_studio_project and delete_folder don't delete: they make a delete card the person confirms with its button, then run_quote deletes. get_spending answers what's been spent.
 - Paid tools here follow the same quote-then-approve rule as every other quote.
 
 Boards (the Canvas): a board is a pipeline of connected nodes. Look at them with list_boards and get_board; link a board as [name](/canvas/<id>).
@@ -547,6 +547,10 @@ const TOOLS = {
       "Starts an interactive 3D page (three.js) that Claude writes from the description: a scene the person can orbit, zoom and click, viewed on Gen's 3D page. Free; takes a minute or two. Returns its id and link.",
     shape: { prompt: z.string().max(4000) },
   },
+  get_3d_page: {
+    description: "Gets one of the person's 3D pages: whether Claude is still writing it (pending), it's ready, or it failed (with the error), its title, prompt and link. Use this for 3D page ids; get_generation is for jobs.",
+    shape: { pageId: id },
+  },
   record_3d_page: {
     description: "Records a finished 3D page to a video in the library (3D video model), as it moves by itself. Free. Returns the new job's id.",
     shape: {
@@ -749,6 +753,10 @@ const TOOLS = {
   create_folder: { description: "Creates a library folder. Free.", shape: { name: z.string().max(80) } },
   add_to_folder: { description: "Puts a library item (generation id) in a folder. Free.", shape: { folderId: id, generationId: id } },
   remove_from_folder: { description: "Takes a library item out of a folder (it stays in the library). Free.", shape: { folderId: id, generationId: id } },
+  delete_folder: {
+    description: "Asks to delete a folder or project and its subfolders (what's in them stays in the library): shows a delete card naming it. Nothing is deleted until the person presses the card's button and you call run_quote with its quote_id.",
+    shape: { folderId: id },
+  },
   set_private: {
     description: "Moves library items (generation ids) to the person's private library (private: true; only they see them) or back to the shared one (false).",
     shape: { generationIds: z.array(id).min(1).max(200), private: z.boolean() },
@@ -961,6 +969,9 @@ const DELETES = {
   delete_studio_project: async (user: User, a: Record<string, unknown>) => {
     await deleteStudioProject(user, String(a.projectId ?? ""));
   },
+  delete_folder: async (_user: User, a: Record<string, unknown>) => {
+    await deleteFolder(String(a.folderId ?? ""));
+  },
 };
 type DeleteTool = keyof typeof DELETES;
 const isDeleteTool = (tool: string): tool is DeleteTool => tool in DELETES;
@@ -974,6 +985,11 @@ async function askToDelete(ctx: Ctx, tool: DeleteTool, input: Record<string, unk
     if (!g || (g.privateTo && g.privateTo !== ctx.user.id)) return fail("Generation not found");
     args = { generationId: g.id };
     summary = `Delete this ${g.kind === "image" ? "image" : g.kind === "tts" ? "speech track" : "video"} and its files for good: ${g.modelName}, "${clip(g.prompt, 80)}"`;
+  } else if (tool === "delete_folder") {
+    const f = (await listFolders()).find((x) => x.id === String(input.folderId ?? ""));
+    if (!f) return fail("Folder not found");
+    args = { folderId: f.id };
+    summary = `Delete the folder "${f.name}" and its subfolders (the ${f.items} item${f.items === 1 ? "" : "s"} in it stay in the library)`;
   } else {
     const p = await studioProjectSummary(ctx.user, String(input.projectId ?? ""));
     args = { projectId: p.id };
@@ -1289,6 +1305,8 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         return json(await studioProjectSummary(ctx.user, String(input.projectId)));
       case "delete_studio_project":
         return await askToDelete(ctx, "delete_studio_project", input);
+      case "delete_folder":
+        return await askToDelete(ctx, "delete_folder", input);
       case "render_studio_project": {
         const g = await renderStudioProject(ctx.user, String(input.projectId ?? ""));
         return json({ started: true, generation_id: g.id, note: "It appears under Renders in the project and in the library when done." });
@@ -1540,7 +1558,12 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       }
       case "make_3d_page": {
         const p = await createThreePage(ctx.user, { prompt: input.prompt });
-        return json({ page_id: p.id, link: `/3d/${p.id}`, note: "Free. Claude is writing it now; it opens on the 3D page when ready." });
+        return json({ page_id: p.id, link: `/3d/${p.id}`, note: "Free. Claude is writing it now; it opens on the 3D page when ready. Check it with get_3d_page." });
+      }
+      case "get_3d_page": {
+        const p = await getThreePage(ctx.user, String(input.pageId ?? ""));
+        if (!p) return fail("3D page not found");
+        return json({ page_id: p.id, status: p.status, title: p.title, prompt: p.prompt, error: p.error, changed_from: p.parentId, created_at: p.createdAt.toISOString(), link: `/3d/${p.id}` });
       }
       case "record_3d_page": {
         const g = await makeThreePageVideo(ctx.user, String(input.pageId ?? ""), { duration: input.duration, ratio: input.ratio, resolution: input.resolution ?? "720p" });

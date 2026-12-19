@@ -7,6 +7,7 @@ import { getThreePage, threePageHtml } from "@/lib/three/pages";
 import { Icon, IconLink, Notice, PageHeader, Spinner } from "@/components/ui";
 import { RefreshWhileWriting } from "../refresh-while-writing";
 import { PageActions } from "./page-actions";
+import { ThreeFrame } from "./three-frame";
 
 // One 3D page, running in a sandboxed frame: the iframe's sandbox (no origin, so no session, API or
 // navigating Gen) plus a CSP that allows no network but Gen's three.js. It's put in with srcdoc
@@ -47,13 +48,7 @@ export default async function ThreeDPageView({ params }: PageProps<"/3d/[id]">) 
       )}
       {html && (
         <>
-          <iframe
-            srcDoc={framedPage(html, await publicOrigin())}
-            title={page.title}
-            sandbox="allow-scripts allow-pointer-lock"
-            referrerPolicy="no-referrer"
-            className="h-[70vh] w-full rounded-card bg-black shadow-card"
-          />
+          <ThreeFrame srcDoc={framedPage(html, await publicOrigin())} title={page.title} />
           <PageActions id={page.id} title={page.title} />
         </>
       )}
