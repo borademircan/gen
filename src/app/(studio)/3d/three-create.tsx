@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Field, IconButton, Select, SubTabs, Textarea } from "@/components/ui";
 
 type Mode = "page" | "video";
+type Quality = "fast" | "best";
 
 const DURATIONS = [5, 10, 15, 20, 30];
 const RATIOS = ["16:9", "9:16", "1:1"];
@@ -48,6 +49,7 @@ export function ThreeCreate() {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("page");
   const [prompt, setPrompt] = useState("");
+  const [quality, setQuality] = useState<Quality>("fast");
   const [video, setVideo] = useState<VideoChoice>({ duration: 10, ratio: "16:9", resolution: "720p" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,12 +59,8 @@ export function ThreeCreate() {
     setError(null);
     const req =
       mode === "page"
-        ? fetch("/api/three", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt }) })
-        : fetch("/api/generations", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ kind: "video", modelId: "three-video", prompt, generateAudio: false, ...video }),
-          });
+        ? fetch("/api/three", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, quality }) })
+        : fetch("/api/three/video", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, quality, ...video }) });
     const res = await req.catch(() => null);
     const data = (await res?.json().catch(() => ({}))) as { page?: { id: string }; generation?: { id: string }; error?: string } | undefined;
     if (data?.page) return router.push(`/3d/${data.page.id}`);
@@ -73,15 +71,26 @@ export function ThreeCreate() {
 
   return (
     <div className="glass-2 space-y-4 rounded-card p-4 shadow-card">
-      <SubTabs
-        label="What to make"
-        value={mode}
-        onChange={setMode}
-        items={[
-          { value: "page", label: "Interactive page", icon: "model" },
-          { value: "video", label: "Video", icon: "video" },
-        ]}
-      />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SubTabs
+          label="What to make"
+          value={mode}
+          onChange={setMode}
+          items={[
+            { value: "page", label: "Interactive page", icon: "model" },
+            { value: "video", label: "Video", icon: "video" },
+          ]}
+        />
+        <SubTabs
+          label="Quality"
+          value={quality}
+          onChange={setQuality}
+          items={[
+            { value: "fast", label: "Fast", icon: "apps" },
+            { value: "best", label: "Best", icon: "sparkles" },
+          ]}
+        />
+      </div>
       <Textarea
         value={prompt}
         onChange={(e) => setPrompt(e.target.value)}
@@ -96,9 +105,9 @@ export function ThreeCreate() {
       {mode === "video" && <VideoSettings value={video} onChange={setVideo} />}
       <div className="flex items-center justify-between gap-3">
         <p className="text-caption text-ink-faint">
-          {mode === "page"
-            ? "Claude writes a three.js page you can rotate and click. Free on your Claude plan; takes a minute or two."
-            : "Claude builds the scene and this server records it. Free on your Claude plan; takes a few minutes, then it's in the library."}
+          {mode === "page" ? "Claude writes a three.js page you can rotate and click." : "Claude builds the scene and this server records it to the library."}{" "}
+          {quality === "fast" ? "Fast: Claude writes it straight away." : "Best: Claude thinks it through first, so detailed or very interactive scenes come out better, but it takes longer."}{" "}
+          Free on your Claude plan.
         </p>
         <IconButton
           icon="generate"

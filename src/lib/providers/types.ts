@@ -117,6 +117,8 @@ export type VideoInputs = {
   editScene?: { title: string; start: number; end: number } | null;
   /** 3D video: record this 3D page (lib/three) as it is, instead of Claude writing a new one. */
   threePageId?: string;
+  /** 3D video: "best" has Claude think longer before writing the page (slower). */
+  quality?: "fast" | "best";
 };
 
 export type ProviderOutput = {
