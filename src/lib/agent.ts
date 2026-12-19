@@ -149,6 +149,7 @@ Boards (the Canvas): a board is a pipeline of connected nodes. Look at them with
 
 Studio (video projects: scenes on a timeline): see them with list_studio_projects and get_studio_project; link one as [name](/studio/<id>). When the person is on a Studio page, that's the project they mean.
 - For stock footage or photos for a scene, use search_stock (Pexels, free) and offer 3–6 numbered choices, each with its thumbnail as a Markdown image ![short description](thumb), its length for videos, and the creator. Search with concrete visual words from the scene's name and description. Then wait for the person to pick.
+- Several changes at once: when there's more than one change to make (scenes, sounds, overlays, new library scenes or sounds, project settings), make them all in one edit_studio_project call, not one tool call each; it's faster. Use the single tools only for a single change.
 - Editing what's there: update_studio_scene also trims a library video (startInClipS) and sets its own sound (clipVolume), and for any scene sets how loud the voice-over (voiceLevel) and music (musicLevel) are while it shows, e.g. music down under a talking clip and up in the next scene; to change a track everywhere, use its volume instead; change_studio_sound moves, trims, fades, sets the volume of or removes a voice-over or music track; update_studio_project renames it or changes its ratio or resolution. To join two scenes smoothly with a generated clip, quote_studio_clip mode "bridge".
 - Overlays: add_studio_overlay has Claude write animated text or graphics (an HTML page with a see-through background) laid over the video from startS for lengthS seconds, over whatever scenes show then. Free, no quote needed. change_studio_overlay changes one (Claude edits it), moves it or removes it.
 - add_stock_to_studio puts the picked one in the project: mode "replace" swaps scene \`index\` (keeping its place and length), "after" inserts a new scene after scene \`index\`, "end" appends. It's free, but only do it once the person has chosen. Scene indexes count from 0; when talking to the person, call scene 0 "scene 1".
@@ -167,7 +168,7 @@ ${CAPTION_PLATFORMS.map((p) => `  - ${p.key}: ${p.fields.map((f) => `${f.key} �
 
 Making a whole video from a script (in a Studio project: the open one, or create_studio_project with the right shape):
 1. Plan first: split the script into scenes, and for each give its picture (stock, a library item, a title card, or a generated clip), its length, and its voice-over line. Show the plan as a short table and agree it with the person.
-2. Lay out the free parts: add_studio_scene for title cards, library items and placeholders (a dark color screen with the scene's description, to be replaced), stock via search_stock choices + add_stock_to_studio. Set lengths, order (moveTo), transitions and image camera moves (Ken Burns keeps stills alive) with update_studio_scene.
+2. Lay out the free parts: add_studio_scene for title cards, library items and placeholders (a dark color screen with the scene's description, to be replaced), stock via search_stock choices + add_stock_to_studio. Set lengths, order (moveTo), transitions and image camera moves (Ken Burns keeps stills alive) together in one edit_studio_project call.
 3. Paid parts each get their own quote: quote_studio_clip for a generated clip (mode "animate" on an image scene, or "new"; to replace a placeholder, make it "new" after it, and remove the placeholder only once the clip has started). Quote the parts that don't depend on each other together, so the person can approve them one by one or all at once; a part that needs another's result (a bridge next to a new clip) waits until that one is done. Scene indexes are the ones in the timeline now: give clips that follow each other the same index, in order.
 4. Voice-over: one quote_studio_voice per line, placed at its scene's startS (get_studio_project); quote them together too. Use one voice for the whole video. Keep each line shorter than its scene; lengthen the scene if needed.
 5. Music: library audio with add_studio_sound (free), or quote_studio_music for the whole length (volume ~0.35 under a voice-over). Use engine \"suno\" when the person asks for Suno or for a song with singing.
@@ -188,6 +189,85 @@ Every layer: optional "id" (short; made for you if left out), "name", "opacity" 
 
 const designLayers = z.array(z.record(z.string(), z.unknown())).max(200);
 const designFill = z.union([z.string(), z.record(z.string(), z.unknown())]);
+
+const sceneChangeShape = {
+  projectId: id,
+  index: z.number().int().min(0),
+  name: z.string().max(80).optional(),
+  lengthS: z.number().min(0.5).max(60).optional(),
+  description: z.string().max(2000).optional(),
+  text: z.string().max(200).optional(),
+  cameraMove: z.enum(["None", ...IMAGE_EFFECTS]).optional().describe("Image scenes only: a slow move over the still"),
+  transitionAfter: z.object({ name: z.string().describe("Cut, Crossfade, Fade to black, Fade to white, Slide left, Push up, Wipe left, Circle open, Zoom in, Dissolve, Pixelize or Clock wipe"), lengthS: z.number().min(0).max(2).optional() }).optional(),
+  remove: z.boolean().optional(),
+  moveTo: z.number().int().min(0).optional().describe("New position for the scene (0 is first)"),
+  startInClipS: z.number().min(0).optional().describe("Library video scenes: where in the clip the scene starts (skips its beginning)"),
+  clipVolume: z.number().min(0).max(2).optional().describe("Library video scenes: the clip's own sound, 0 = muted, 1 = as recorded"),
+  voiceLevel: z.number().min(0).max(2).optional().describe("How loud the voice-over is during this scene only, on top of the track's own volume: 0 = muted, 1 = unchanged"),
+  musicLevel: z.number().min(0).max(2).optional().describe("How loud the music is during this scene only, on top of the track's own volume: 0 = muted, 1 = unchanged"),
+};
+const soundChangeShape = {
+  projectId: id,
+  index: z.number().int().min(0),
+  name: z.string().max(80).optional(),
+  startS: z.number().min(0).optional(),
+  lengthS: z.number().min(0.1).optional(),
+  startInTrackS: z.number().min(0).optional(),
+  volume: z.number().min(0).max(2).optional().describe("1 = as recorded; music under a voice ~0.3–0.4"),
+  fadeInS: z.number().min(0).max(10).optional(),
+  fadeOutS: z.number().min(0).max(10).optional(),
+  remove: z.boolean().optional(),
+};
+const overlayChangeShape = {
+  projectId: id,
+  index: z.number().int().min(0),
+  change: z.string().max(2000).optional(),
+  name: z.string().max(80).optional(),
+  startS: z.number().min(0).optional(),
+  lengthS: z.number().min(0.5).max(60).optional(),
+  remove: z.boolean().optional(),
+};
+const newSceneShape = {
+  projectId: id,
+  type: z.enum(["title", "color", "image", "video"]),
+  mode: z.enum(["replace", "after", "end"]),
+  index: z.number().int().min(0).optional(),
+  name: z.string().max(80).optional(),
+  lengthS: z.number().min(0.5).max(60).optional(),
+  description: z.string().max(2000).optional().describe("What happens in the shot (the script's line for it)"),
+  text: z.string().max(200).optional().describe("Title card text"),
+  color: z.string().optional().describe("#rrggbb background"),
+  textColor: z.string().optional().describe("#rrggbb"),
+  assetId: id.optional(),
+};
+const newSoundShape = {
+  projectId: id,
+  assetId: id,
+  kind: z.enum(["voice", "music"]),
+  startS: z.number().min(0),
+  lengthS: z.number().min(0.1).optional(),
+  volume: z.number().min(0).max(2).optional().describe("1 = as recorded; music under a voice ~0.3–0.4"),
+  fadeInS: z.number().min(0).max(10).optional(),
+  fadeOutS: z.number().min(0).max(10).optional(),
+};
+const projectChangeShape = { projectId: id, name: z.string().min(1).max(80).optional(), ratio: z.enum(["16:9", "9:16", "1:1"]).optional(), resolution: z.enum(["720p", "1080p"]).optional() };
+
+/** A studio tool's arguments without projectId, for one change in edit_studio_project. */
+function inBatch<T extends { projectId: unknown }>(shape: T): Omit<T, "projectId"> {
+  const { projectId, ...rest } = shape;
+  void projectId;
+  return rest;
+}
+
+const studioEdit = z.discriminatedUnion("tool", [
+  z.object({ tool: z.literal("update_studio_scene"), ...inBatch(sceneChangeShape) }),
+  z.object({ tool: z.literal("change_studio_sound"), ...inBatch(soundChangeShape) }),
+  z.object({ tool: z.literal("change_studio_overlay"), ...inBatch(overlayChangeShape) }),
+  z.object({ tool: z.literal("add_studio_scene"), ...inBatch(newSceneShape) }),
+  z.object({ tool: z.literal("add_studio_sound"), ...inBatch(newSoundShape) }),
+  z.object({ tool: z.literal("update_studio_project"), ...inBatch(projectChangeShape) }),
+]);
+const studioEdits = z.array(studioEdit).min(1).max(40);
 
 const TOOLS = {
   list_models: {
@@ -350,57 +430,24 @@ const TOOLS = {
   add_studio_scene: {
     description:
       "Adds a free scene: a title card (text on a color), a color screen, or a library image or video (assetId from search_library). Placed in place of scene index (replace), after it, or at the end. Returns the project.",
-    shape: {
-      projectId: id,
-      type: z.enum(["title", "color", "image", "video"]),
-      mode: z.enum(["replace", "after", "end"]),
-      index: z.number().int().min(0).optional(),
-      name: z.string().max(80).optional(),
-      lengthS: z.number().min(0.5).max(60).optional(),
-      description: z.string().max(2000).optional().describe("What happens in the shot (the script's line for it)"),
-      text: z.string().max(200).optional().describe("Title card text"),
-      color: z.string().optional().describe("#rrggbb background"),
-      textColor: z.string().optional().describe("#rrggbb"),
-      assetId: id.optional(),
-    },
+    shape: newSceneShape,
   },
   update_studio_scene: {
     description: "Changes scene index: name, length, description, title text, an image's camera move (Ken Burns, zoom or pan across the scene), a library video's start point and its own sound, how loud the voice-over and music are during the scene, the transition into the next scene; moves it to another position (moveTo), or removes it. Free. Returns the project.",
-    shape: {
-      projectId: id,
-      index: z.number().int().min(0),
-      name: z.string().max(80).optional(),
-      lengthS: z.number().min(0.5).max(60).optional(),
-      description: z.string().max(2000).optional(),
-      text: z.string().max(200).optional(),
-      cameraMove: z.enum(["None", ...IMAGE_EFFECTS]).optional().describe("Image scenes only: a slow move over the still"),
-      transitionAfter: z.object({ name: z.string().describe("Cut, Crossfade, Fade to black, Fade to white, Slide left, Push up, Wipe left, Circle open, Zoom in, Dissolve, Pixelize or Clock wipe"), lengthS: z.number().min(0).max(2).optional() }).optional(),
-      remove: z.boolean().optional(),
-      moveTo: z.number().int().min(0).optional().describe("New position for the scene (0 is first)"),
-      startInClipS: z.number().min(0).optional().describe("Library video scenes: where in the clip the scene starts (skips its beginning)"),
-      clipVolume: z.number().min(0).max(2).optional().describe("Library video scenes: the clip's own sound, 0 = muted, 1 = as recorded"),
-      voiceLevel: z.number().min(0).max(2).optional().describe("How loud the voice-over is during this scene only, on top of the track's own volume: 0 = muted, 1 = unchanged"),
-      musicLevel: z.number().min(0).max(2).optional().describe("How loud the music is during this scene only, on top of the track's own volume: 0 = muted, 1 = unchanged"),
-    },
+    shape: sceneChangeShape,
   },
   change_studio_sound: {
     description: "Changes sound index (from get_studio_project's sounds): move it (startS), its length, where in the track it starts (startInTrackS, skips the beginning), volume, fades, name, or removes it. Free. Returns the project.",
-    shape: {
-      projectId: id,
-      index: z.number().int().min(0),
-      name: z.string().max(80).optional(),
-      startS: z.number().min(0).optional(),
-      lengthS: z.number().min(0.1).optional(),
-      startInTrackS: z.number().min(0).optional(),
-      volume: z.number().min(0).max(2).optional().describe("1 = as recorded; music under a voice ~0.3–0.4"),
-      fadeInS: z.number().min(0).max(10).optional(),
-      fadeOutS: z.number().min(0).max(10).optional(),
-      remove: z.boolean().optional(),
-    },
+    shape: soundChangeShape,
   },
   update_studio_project: {
     description: "Renames a Studio project or changes its shape (ratio) or resolution. Free. Returns the project.",
-    shape: { projectId: id, name: z.string().min(1).max(80).optional(), ratio: z.enum(["16:9", "9:16", "1:1"]).optional(), resolution: z.enum(["720p", "1080p"]).optional() },
+    shape: projectChangeShape,
+  },
+  edit_studio_project: {
+    description:
+      "Makes several changes to one Studio project in one call, instead of one tool call per change. Each edit is { tool, …that tool's arguments without projectId }, where tool is update_studio_scene, change_studio_sound, change_studio_overlay, add_studio_scene, add_studio_sound or update_studio_project. Every index means the project as it was before this call (from get_studio_project), so removing or adding a scene doesn't shift the others' indexes; moveTo positions and new scenes are placed in list order. If an edit fails, the ones before it stay made and the rest aren't made. Free. Returns the project.",
+    shape: { projectId: id, edits: studioEdits },
   },
   delete_studio_project: {
     description: "Asks to delete a Studio project for good (its renders stay in the library): shows a delete card naming it. Nothing is deleted until the person presses the card's button and you call run_quote with its quote_id.",
@@ -419,29 +466,12 @@ const TOOLS = {
   },
   change_studio_overlay: {
     description: "Changes overlay index (from get_studio_project): change = what Claude should change in it; or move it (startS), change its length, rename it, or remove it. Free. Returns the project.",
-    shape: {
-      projectId: id,
-      index: z.number().int().min(0),
-      change: z.string().max(2000).optional(),
-      name: z.string().max(80).optional(),
-      startS: z.number().min(0).optional(),
-      lengthS: z.number().min(0.5).max(60).optional(),
-      remove: z.boolean().optional(),
-    },
+    shape: overlayChangeShape,
   },
   list_library_audio: { description: "Lists library audio (uploads and voices made before) to use as a voice-over or music: id, label, length.", shape: {} },
   add_studio_sound: {
     description: "Puts library audio (list_library_audio) on a project's voice-over or music lane at startS seconds. Free. Returns the project.",
-    shape: {
-      projectId: id,
-      assetId: id,
-      kind: z.enum(["voice", "music"]),
-      startS: z.number().min(0),
-      lengthS: z.number().min(0.1).optional(),
-      volume: z.number().min(0).max(2).optional().describe("1 = as recorded; music under a voice ~0.3–0.4"),
-      fadeInS: z.number().min(0).max(10).optional(),
-      fadeOutS: z.number().min(0).max(10).optional(),
-    },
+    shape: newSoundShape,
   },
   quote_studio_clip: {
     description:
@@ -1091,6 +1121,61 @@ function asInput<T>(f: () => T): T {
   }
 }
 
+const STUDIO_EDIT_RUN = {
+  update_studio_scene: updateProjectScene,
+  change_studio_sound: updateProjectSound,
+  change_studio_overlay: updateOverlay,
+  add_studio_scene: addSceneToProject,
+  add_studio_sound: addLibrarySound,
+  update_studio_project: updateProjectSettings,
+} as const;
+/** The part of the timeline each edit's index points into. */
+const STUDIO_EDIT_TARGET = { update_studio_scene: "scenes", add_studio_scene: "scenes", change_studio_sound: "sounds", change_studio_overlay: "overlays" } as const;
+const TARGET_NOUN = { scenes: "scene", sounds: "sound", overlays: "overlay" } as const;
+
+/**
+ * edit_studio_project: several studio changes in one tool call. Indexes mean the project before
+ * the call, so each is pinned to its scene, sound or overlay first and found again when its turn comes.
+ */
+async function editStudioProject(user: User, projectId: string, raw: unknown): Promise<ToolResult> {
+  const parsed = studioEdits.safeParse(raw);
+  if (!parsed.success) return fail(z.prettifyError(parsed.error));
+  const edits = parsed.data;
+  const before = await getStudioProject(user, projectId);
+  if (!before) return fail("Project not found");
+  const targets: ({ list: keyof typeof TARGET_NOUN; id: string } | null)[] = [];
+  for (const [n, e] of edits.entries()) {
+    const list = e.tool in STUDIO_EDIT_TARGET ? STUDIO_EDIT_TARGET[e.tool as keyof typeof STUDIO_EDIT_TARGET] : null;
+    const index = "index" in e && !(e.tool === "add_studio_scene" && e.mode === "end") ? e.index : undefined;
+    if (!list || index == null) {
+      targets.push(null);
+      continue;
+    }
+    const item = (before.timeline[list] as { id: string }[])[index];
+    if (!item) return fail(`Nothing was changed: edit ${n + 1} (${e.tool}) names ${TARGET_NOUN[list]} ${index}, and there's no such ${TARGET_NOUN[list]} (numbered from 0).`);
+    targets.push({ list, id: item.id });
+  }
+  for (const [n, e] of edits.entries()) {
+    const failed = (why: string) =>
+      fail(`${n ? `Edits 1–${n} were made` : "Nothing was changed"}; edit ${n + 1} (${e.tool}) failed: ${why}${n + 1 < edits.length ? " The edits after it weren't made." : ""}`);
+    const target = targets[n];
+    const args: Record<string, unknown> = { ...e };
+    if (target) {
+      const now = await getStudioProject(user, projectId);
+      const at = now ? (now.timeline[target.list] as { id: string }[]).findIndex((x) => x.id === target.id) : -1;
+      if (at < 0) return failed(`its ${TARGET_NOUN[target.list]} was removed by an earlier edit.`);
+      args.index = at;
+    }
+    try {
+      await STUDIO_EDIT_RUN[e.tool](user, projectId, args);
+    } catch (err) {
+      if (err instanceof InputError) return failed(err.message);
+      throw err;
+    }
+  }
+  return json(await studioProjectSummary(user, projectId));
+}
+
 export async function runTool(ctx: Ctx, name: string, input: Record<string, unknown>): Promise<ToolResult> {
   // Opening a page is still allowed after a checkpoint: it only takes the person to the work.
   if (ctx.waiting && name !== "open_page") return fail("You're waiting for the person (a question or a skill checkpoint): end your reply now and wait for their next message.");
@@ -1197,6 +1282,8 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       case "change_studio_sound":
         await updateProjectSound(ctx.user, String(input.projectId ?? ""), input);
         return json(await studioProjectSummary(ctx.user, String(input.projectId)));
+      case "edit_studio_project":
+        return await editStudioProject(ctx.user, String(input.projectId ?? ""), input.edits);
       case "update_studio_project":
         await updateProjectSettings(ctx.user, String(input.projectId ?? ""), input);
         return json(await studioProjectSummary(ctx.user, String(input.projectId)));
