@@ -37,8 +37,11 @@ export type ThreePage = {
 export type ThreeProgress = { step: string; startedAt: Date; updatedAt: Date; chars: number };
 
 // What each page being made is doing. Kept in memory: pages are made in this process, so a page
-// pending without an entry here was cut off by a restart.
-const progress = new Map<string, ThreeProgress>();
+// pending without an entry here was cut off by a restart. On globalThis because Next bundles API
+// routes and pages separately, each with its own copy of this module: a plain Map made in the
+// route that starts a page was empty in the page that shows it, which called every page restarted.
+const g = globalThis as typeof globalThis & { __threeProgress?: Map<string, ThreeProgress> };
+const progress = (g.__threeProgress ??= new Map<string, ThreeProgress>());
 
 /** Progress as of now: how long it's been going, and since it last moved. */
 function withAges(p: ThreeProgress | undefined) {
