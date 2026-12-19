@@ -197,8 +197,15 @@ async function loadPages(filters: LibraryFilters, pages: number): Promise<{ item
   const items: GenerationView[] = [];
   for (let i = 0; i < pages; i++) {
     const batch = await listGenerations({ ...filters, offset: i * PAGE, limit: PAGE + 1 });
-    items.push(...batch.slice(0, PAGE));
+    items.push(...batch.slice(0, PAGE).map(slim));
     if (batch.length <= PAGE) return { items, more: false };
   }
   return { items, more: true };
 }
+
+/** What a tile reads from a job's inputs. The rest (a Studio render's whole timeline, a design…) can be hundreds of KB a tile. */
+const TILE_INPUTS = ["outputText", "providerProgress", "soundWarning"] as const;
+const slim = (g: GenerationView): GenerationView => ({
+  ...g,
+  inputs: Object.fromEntries(TILE_INPUTS.filter((k) => k in g.inputs).map((k) => [k, g.inputs[k]])),
+});

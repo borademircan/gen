@@ -97,7 +97,7 @@ function FooterTitle({ icon, title, hint, at, d }: { icon: IconName; title: stri
 /** A number of seconds in the footer, after a short word for it. */
 function Seconds({ word, label, value, onChange, min = 0, max }: { word: string; label: string; value: number; onChange: (v: number) => void; min?: number; max?: number }) {
   return (
-    <label className="flex shrink-0 items-center gap-1 whitespace-nowrap" title={label}>
+    <label className="flex shrink-0 items-center gap-0.5 whitespace-nowrap" title={label}>
       {word}
       <input type="number" min={min} max={max} step={0.1} value={Number(value.toFixed(2))} onChange={(e) => onChange(Number(e.target.value) || 0)} aria-label={`${label}, in seconds`} className={`w-11 text-center ${MINI_FIELD}`} />s
     </label>
@@ -1324,12 +1324,12 @@ export function StudioEditor({
           ) : so && sel ? (
             <div role="group" aria-label={`${SOUND_LABEL[so.kind]} settings`} className={FOOTER_LINE}>
               <FooterTitle icon={so.kind === "voice" ? "mic" : "music"} title={SOUND_LABEL[so.kind]} at={so.start} d={so.d} />
-              <input value={so.name} onChange={(e) => updateSound(sel.i, { name: e.target.value.slice(0, 80) })} aria-label="Sound name" title="Sound name" className={`w-20 ${MINI_FIELD}`} />
+              <input value={so.name} onChange={(e) => updateSound(sel.i, { name: e.target.value.slice(0, 80) })} aria-label="Sound name" title="Sound name" className={`w-16 ${MINI_FIELD}`} />
               <Seconds word="at" label="Starts at" value={so.start} onChange={(v) => updateSound(sel.i, { start: snapToFrame(Math.max(0, v)) })} />
               <Seconds word="for" label="Length" min={0.1} value={so.d} onChange={(v) => v > 0 && updateSound(sel.i, { d: Math.max(0.1, snapToFrame(v)) })} />
               <Seconds word="from" label="Starts this far into the audio" value={so.inS} onChange={(v) => updateSound(sel.i, { inS: snapToFrame(Math.max(0, v)) })} />
               <Level icon="volume" label="This sound" value={so.volume} onChange={(volume) => updateSound(sel.i, { volume })} />
-              <Seconds word="fade in" label="Fade in" max={10} value={so.fadeIn} onChange={(v) => updateSound(sel.i, { fadeIn: Math.min(10, Math.max(0, v)) })} />
+              <Seconds word="fade" label="Fade in" max={10} value={so.fadeIn} onChange={(v) => updateSound(sel.i, { fadeIn: Math.min(10, Math.max(0, v)) })} />
               <Seconds word="out" label="Fade out" max={10} value={so.fadeOut} onChange={(v) => updateSound(sel.i, { fadeOut: Math.min(10, Math.max(0, v)) })} />
               <div className="flex shrink-0 items-center">
                 <IconButton size="sm" icon="cut" label="Split at playhead (S)" variant="ghost" onClick={split} />

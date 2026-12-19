@@ -1,10 +1,10 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useContext, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChatPanelContext, ChatToggle } from "@/components/chat-toggle";
-import { Button, Icon, IconButton, IconLink, cn, type IconName } from "@/components/ui";
+import { Button, Icon, IconButton, IconLink, Spinner, cn, type IconName } from "@/components/ui";
 import type { FiledKind } from "@/lib/folders";
 import type { GenerationView } from "@/lib/generations";
 import { useAssistant } from "../assistant";
@@ -273,8 +273,9 @@ export function Deck({ data }: { data: DeckData }) {
               </Masonry>
               {data.more && (
                 <div className="flex justify-center py-4">
-                  <Link href={`/?${morePages}`} scroll={false} className="rounded-control border border-line px-3 py-1.5 text-caption text-ink-muted hover:bg-white/[0.05] hover:text-ink">
+                  <Link href={`/?${morePages}`} scroll={false} className="flex items-center gap-2 rounded-control border border-line px-3 py-1.5 text-caption text-ink-muted hover:bg-white/[0.05] hover:text-ink">
                     Show more
+                    <MorePending />
                   </Link>
                 </div>
               )}
@@ -470,4 +471,10 @@ function TileActions({
       {deletable && <DeleteTileButton url={`${d.url}${id}`} label={d.label} question={d.question(name)} onDone={onDeleted} />}
     </div>
   );
+}
+
+/** A spinner in the Show more button while the next page loads. */
+function MorePending() {
+  const { pending } = useLinkStatus();
+  return pending ? <Spinner className="size-3.5" /> : null;
 }
