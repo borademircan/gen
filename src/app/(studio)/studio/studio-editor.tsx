@@ -36,6 +36,7 @@ import {
 } from "@/lib/studio-timeline";
 import { laneLevelAt, laneLevels } from "@/lib/studio-sound";
 import { CLOCK_JS } from "@/lib/animation/clock";
+import { useIdle } from "@/components/use-idle";
 import type { ModelOption } from "../create-image";
 import { postGeneration, useGenerationStreams } from "../use-generation-streams";
 import { VoicePreview } from "../voice-preview";
@@ -842,6 +843,8 @@ export function StudioEditor({
   // The preview fills the screen (F, or the button by the controls); Esc or F again leaves.
   const stage = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(false);
+  // While playing, the player bar and the corner buttons hide once the mouse rests.
+  const { idle, wake } = useIdle(playing);
   useEffect(() => {
     const on = () => setFull(document.fullscreenElement !== null && document.fullscreenElement === stage.current);
     document.addEventListener("fullscreenchange", on);
@@ -973,10 +976,11 @@ export function StudioEditor({
           <div
             className={
               full
-                ? "group/pv relative w-[min(100cqw,100cqh*var(--shape))] overflow-hidden bg-canvas"
+                ? cn("group/pv relative w-[min(100cqw,100cqh*var(--shape))] overflow-hidden bg-canvas", idle && "cursor-none")
                 : "group/pv relative mx-auto w-full max-w-[calc(44vh*var(--shape))] overflow-hidden rounded-card border border-line bg-canvas shadow-card lg:mx-0 lg:w-[min(100cqw,100cqh*var(--shape))] lg:max-w-none"
             }
             style={{ "--shape": W / H, aspectRatio: `${W} / ${H}`, containerType: "size" } as CSSProperties}
+            onPointerMove={wake}
           >
             {current < 0 ? (
               <button type="button" onClick={() => setModal({ step: "menu" })} className="bg-dots absolute inset-0 flex flex-col items-center justify-center gap-3 text-ink-muted transition-colors hover:text-ink">
@@ -999,7 +1003,7 @@ export function StudioEditor({
                 {tl.overlays.map((x) => (shownT >= x.start - 1 && shownT < x.start + x.d && x.start < total ? <OverlayLayer key={x.id} overlay={x} local={shownT - x.start} width={W} height={H} /> : null))}
                 {full || !dock ? (
                   // With the dock hidden or in fullscreen: a small player bar at the bottom.
-                  <div className={cn("glass-2 absolute inset-x-3 bottom-3 flex items-center gap-2.5 rounded-full py-1 pr-3.5 pl-1 transition-opacity", full && playing && "opacity-0 group-hover/pv:opacity-100 focus-within:opacity-100")}>
+                  <div className={cn("glass-2 absolute inset-x-3 bottom-3 flex items-center gap-2.5 rounded-full py-1 pr-3.5 pl-1 transition-opacity duration-300", idle && "pointer-events-none opacity-0")}>
                     <UiButton icon={playing ? "pause" : "play"} label={playing ? "Pause (Space)" : "Play (Space)"} variant="primary" size="sm" onClick={togglePlay} />
                     <Slider min={0} max={Math.max(total, 1 / FPS)} step={1 / FPS} value={shownT} onChange={(e) => seek(Number(e.target.value))} aria-label="Playhead" aria-valuetext={timecode(shownT)} className="flex-1" />
                     <span className="font-mono text-caption whitespace-nowrap text-ink tabular-nums">
@@ -1010,7 +1014,7 @@ export function StudioEditor({
                   <span className="glass-2 absolute right-3 bottom-3 rounded-full px-2.5 py-0.5 font-mono text-caption text-ink tabular-nums">{timecode(shownT)}</span>
                 )}
                 {/* Fullscreen and the dock, in the preview's corner (they show on hover). */}
-                <div className="absolute top-3 right-3 flex items-center gap-1 opacity-0 transition-opacity group-hover/pv:opacity-100 focus-within:opacity-100">
+                <div className={cn("absolute top-3 right-3 flex items-center gap-1 opacity-0 transition-opacity duration-300", idle ? "pointer-events-none" : "group-hover/pv:opacity-100 focus-within:opacity-100")}>
                   {!full && (
                     <UiButton icon={dock ? "chevronDown" : "chevronUp"} label={dock ? "Hide the timeline and controls (D)" : "Show the timeline and controls (D)"} tip="bottom" variant="glass" size="sm" onClick={toggleDock} />
                   )}

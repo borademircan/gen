@@ -37,12 +37,50 @@ export function pageCsp(origin: string, opts: { sandbox?: boolean } = { sandbox:
 }
 
 /**
+ * Lets Gen's player bar pause the page: the page's clock (performance.now, Date.now and the
+ * requestAnimationFrame timestamp) stops while paused and its frames are held, then both carry on
+ * where they were. Gen sends { gen: "pause" } / { gen: "play" }; the page reports its time
+ * ({ gen: "time", t } in ms) a few times a second, and pointer moves ({ gen: "move" }, at most every
+ * 200 ms) so the bar can show again. Only the parent page may control it.
+ */
+const PAUSE_JS = `(() => {
+  const realNow = performance.now.bind(performance);
+  const realDateNow = Date.now;
+  const realRaf = window.requestAnimationFrame.bind(window);
+  let paused = false, pausedAt = 0, offset = 0;
+  const held = [];
+  const now = () => (paused ? pausedAt : realNow() - offset);
+  performance.now = now;
+  Date.now = () => realDateNow() - (realNow() - now());
+  window.requestAnimationFrame = (cb) => realRaf(() => (paused ? held.push(cb) : cb(now())));
+  addEventListener("message", (e) => {
+    if (e.source !== parent || !e.data) return;
+    if (e.data.gen === "pause" && !paused) {
+      pausedAt = now();
+      paused = true;
+    } else if (e.data.gen === "play" && paused) {
+      offset = realNow() - pausedAt;
+      paused = false;
+      for (const cb of held.splice(0)) cb(now());
+    }
+  });
+  setInterval(() => parent.postMessage({ gen: "time", t: now(), paused }, "*"), 250);
+  let moved = 0;
+  addEventListener("pointermove", () => {
+    const at = realNow();
+    if (at - moved < 200) return;
+    moved = at;
+    parent.postMessage({ gen: "move" }, "*");
+  }, { passive: true });
+})();`;
+
+/**
  * The page for an <iframe srcdoc> on Gen (nginx forbids framing any URL of the site): the import map,
  * and the same policy as a <meta> tag. A <meta> policy can't hold `sandbox`: the iframe's sandbox
  * attribute does that part.
  */
 export function framedPage(html: string, origin: string): string {
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${pageCsp(origin, { sandbox: false })}">`;
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${pageCsp(origin, { sandbox: false })}"><script>${PAUSE_JS}</script>`;
   const page = withThreeImports(html);
   const head = page.match(/<head[^>]*>/i);
   return head ? page.replace(head[0], `${head[0]}${meta}`) : meta + page;

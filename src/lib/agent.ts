@@ -749,8 +749,11 @@ const TOOLS = {
     description: "Links a library item (generation id), design or Studio video to an episode, or unlinks it (on: false). Its role (video, thumbnail, voice) follows from what it is. Free.",
     shape: { episodeId: id, kind: z.enum(["generation", "design", "studio"]), itemId: id, on: z.boolean().optional() },
   },
-  list_folders: { description: "Lists the library's folders: id, name, how many items.", shape: {} },
-  create_folder: { description: "Creates a library folder. Free.", shape: { name: z.string().max(80) } },
+  list_folders: { description: "Lists the library's projects and folders: id, name, parentId (the project a folder is in; null for a project), how many items.", shape: {} },
+  create_folder: {
+    description: "Creates a project, or with parentId a folder inside that project (one level deep: a project holds folders, folders hold items). parentId is a project's id from list_folders. Free.",
+    shape: { name: z.string().max(80), parentId: id.optional() },
+  },
   add_to_folder: { description: "Puts a library item (generation id) in a folder. Free.", shape: { folderId: id, generationId: id } },
   remove_from_folder: { description: "Takes a library item out of a folder (it stays in the library). Free.", shape: { folderId: id, generationId: id } },
   delete_folder: {
@@ -1597,8 +1600,8 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       case "list_folders":
         return json(await listFolders());
       case "create_folder": {
-        const f = await createFolder(ctx.user, String(input.name ?? ""));
-        return json({ folder_id: f.id, name: f.name });
+        const f = await createFolder(ctx.user, String(input.name ?? ""), input.parentId ? String(input.parentId) : null);
+        return json({ folder_id: f.id, name: f.name, parent_id: f.parentId });
       }
       case "add_to_folder":
         await addToFolder(ctx.user, String(input.folderId ?? ""), String(input.generationId ?? ""));

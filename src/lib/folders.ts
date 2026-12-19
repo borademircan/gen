@@ -11,7 +11,7 @@ const { folders, folderGenerations, folderDesigns, folderStudioProjects, designs
 
 export async function listFolders() {
   return db()
-    .select({ id: folders.id, name: folders.name, items: count(folderGenerations.generationId) })
+    .select({ id: folders.id, name: folders.name, parentId: folders.parentId, items: count(folderGenerations.generationId) })
     .from(folders)
     .leftJoin(folderGenerations, eq(folderGenerations.folderId, folders.id))
     .groupBy(folders.id)
