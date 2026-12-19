@@ -26,14 +26,26 @@ export type RenderOptions = {
 // resolve to something the recorder can answer. `.invalid` never resolves on a real network.
 const WEBGL_ORIGIN = "https://render.gen.invalid";
 const THREE_DIR = path.join(process.cwd(), "node_modules", "three");
+// The app's standalone image has no node_modules/three, only the copy the build puts in public/.
+const VENDOR_DIR = path.join(process.cwd(), "public", "vendor", "three");
 
-/** A file under /vendor/three/ (as public/vendor/three lays it out), read from the three package. */
+/**
+ * A file under /vendor/three/ (as public/vendor/three lays it out): from the three package where
+ * it's installed (the worker), else from public/vendor/three (the app).
+ */
 async function threeFile(urlPath: string): Promise<Buffer | null> {
   const rel = decodeURIComponent(urlPath.slice("/vendor/three/".length));
-  const file = rel.startsWith("addons/") ? path.join(THREE_DIR, "examples", "jsm", rel.slice("addons/".length)) : path.join(THREE_DIR, "build", rel);
-  const root = rel.startsWith("addons/") ? path.join(THREE_DIR, "examples", "jsm") : path.join(THREE_DIR, "build");
-  if (!file.startsWith(root + path.sep) || !file.endsWith(".js")) return null;
-  return readFile(file).catch(() => null);
+  if (!rel.endsWith(".js")) return null;
+  const addon = rel.startsWith("addons/");
+  const pkgRoot = addon ? path.join(THREE_DIR, "examples", "jsm") : path.join(THREE_DIR, "build");
+  const pkgFile = path.join(pkgRoot, addon ? rel.slice("addons/".length) : rel);
+  const vendorFile = path.join(VENDOR_DIR, rel);
+  for (const [file, root] of [[pkgFile, pkgRoot], [vendorFile, VENDOR_DIR]]) {
+    if (!file.startsWith(root + path.sep)) return null; // no ../ out of the folder
+    const body = await readFile(file).catch(() => null);
+    if (body) return body;
+  }
+  return null;
 }
 
 
