@@ -450,6 +450,10 @@ export const threePages = pgTable("three_pages", {
   prompt: text("prompt").notNull(),
   title: text("title").notNull().default(""),
   html: text("html"),
+  /** "blender": Claude wrote a Blender script (source); html is the model viewer, render_key its Cycles still. */
+  engine: text("engine", { enum: ["three", "blender"] }).notNull().default("three"),
+  source: text("source"),
+  renderKey: text("render_key"),
   status: text("status", { enum: ["pending", "ready", "failed"] }).notNull().default("pending"),
   error: text("error"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

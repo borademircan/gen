@@ -26,6 +26,37 @@ function ProgressLine({ p }: { p: NonNullable<ThreePage["progress"]> }) {
   );
 }
 
+const fileLink =
+  "inline-flex items-center gap-1.5 rounded-chip border border-line px-3 py-1.5 text-caption text-ink-muted transition-colors hover:border-line-strong hover:text-ink";
+
+/** A Blender model's Cycles still, and its files to download. */
+function BlenderFiles({ renderUrl, modelUrl, title }: { renderUrl: string | null; modelUrl: string | null; title: string }) {
+  const name = title.replace(/[^\w -]+/g, "").trim() || "model";
+  return (
+    <div className="space-y-2">
+      {renderUrl && (
+        // eslint-disable-next-line @next/next/no-img-element -- a stored render, shown at its own size
+        <img src={renderUrl} alt={`${title}, rendered with Cycles`} className="w-full rounded-card border border-line" />
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-caption text-ink-faint">Above: the Cycles render from Blender. The viewer shows the shapes and colours of the model; textures show only in the render.</span>
+        {renderUrl && (
+          <a href={renderUrl} download={`${name}.png`} className={fileLink}>
+            <Icon name="download" className="size-3.5" />
+            Render (PNG)
+          </a>
+        )}
+        {modelUrl && (
+          <a href={modelUrl} download={`${name}.glb`} className={fileLink}>
+            <Icon name="download" className="size-3.5" />
+            Model (GLB)
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default async function ThreeDPageView({ params }: PageProps<"/3d/[id]">) {
   const { id } = await params;
   const user = await requireUser();
@@ -54,17 +85,22 @@ export default async function ThreeDPageView({ params }: PageProps<"/3d/[id]">) 
           <Spinner className="size-6" />
           <p className="text-body text-ink">{page.progress?.step ?? "Starting…"}</p>
           {page.progress && <ProgressLine p={page.progress} />}
-          <p className="text-caption text-ink-faint">Usually a minute or two, plus a minute or two for each version and fix round.</p>
+          <p className="text-caption text-ink-faint">
+            {page.engine === "blender"
+              ? "Usually a few minutes: Claude writes the script, then this server builds and renders it. A few minutes more for each fix round."
+              : "Usually a minute or two, plus a minute or two for each version and fix round."}
+          </p>
         </div>
       )}
       {page.status === "failed" && (
-        <Notice tone="danger" title="The page wasn't made">
+        <Notice tone="danger" title={page.engine === "blender" ? "The model wasn't made" : "The page wasn't made"}>
           {page.error ?? "Something went wrong."}
         </Notice>
       )}
       {html && (
         <>
           <ThreeFrame srcDoc={framedPage(html, await publicOrigin())} title={page.title} />
+          {page.engine === "blender" && <BlenderFiles renderUrl={page.renderUrl} modelUrl={page.modelUrl} title={page.title} />}
           <PageActions id={page.id} title={page.title} />
         </>
       )}

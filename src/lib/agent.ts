@@ -42,7 +42,7 @@ import {
   listModels,
 } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
-import { createThreePage, getThreePage, makeThreePageVideo, screenshotThreePage } from "@/lib/three/pages";
+import { createBlenderModel, createThreePage, getThreePage, makeThreePageVideo, screenshotThreePage } from "@/lib/three/pages";
 import { importStock, searchStock } from "@/lib/stock";
 import { IMAGE_EFFECTS, indexToPlaceAfter } from "@/lib/studio-timeline";
 import {
@@ -128,7 +128,7 @@ Working rules:
 Other pages you can act on:
 - Voice: quote_speech makes speech on its own (saved to the library). Music: quote_song makes a Suno song or instrumental on its own (two takes). Inside a Studio project use quote_studio_voice / quote_studio_music instead.
 - Changing an image: quote_edit_image, mode "revise" for a change to the whole picture, "inpaint" to redraw only boxed areas (you can't paint, so give generous boxes around the thing to change). An Animation video: edit_animation changes one scene (get_generation lists them) or the whole video, free. quote_video also takes an end frame and, for Animation, voice-over and music on or off, the music engine, the person's own lines or voice, and their own voice or music tracks.
-- 3D: make_3d_page has Claude write an interactive three.js page from a description (free; link it as [title](/3d/<id>)); get_3d_page tells whether a page is still being written, ready or failed (3D page ids aren't jobs, so get_generation doesn't know them); to report back when it's ready, call wait_for_jobs with its id (it waits for free work too); record_3d_page records a finished one to a video in the library (free); screenshot_3d_page takes a still of one (saved to the library, and you see it), so you can check a page or give the person a picture of it. make_3d_page with kind "panorama" makes a 360° world to look around in from inside. For a 3D video straight from a prompt, quote_video with the "three-video" model.
+- 3D: make_3d_page has Claude write an interactive three.js page from a description (free; link it as [title](/3d/<id>)); get_3d_page tells whether a page is still being written, ready or failed (3D page ids aren't jobs, so get_generation doesn't know them); to report back when it's ready, call wait_for_jobs with its id (it waits for free work too); record_3d_page records a finished one to a video in the library (free); screenshot_3d_page takes a still of one (saved to the library, and you see it), so you can check a page or give the person a picture of it. make_3d_page with kind "panorama" makes a 360° world to look around in from inside. make_blender_model builds a model in Blender instead (a realistic Cycles render plus a GLB to orbit and download; same 3D page, same get_3d_page and wait_for_jobs). For a 3D video straight from a prompt, quote_video with the "three-video" model.
 - Jobs: cancel_generation stops one when asked; quote_rerun runs one again with the same settings.
 - Characters and avatars: quote_train_character makes a new character from 10+ library photos of one person (only with their stated permission); create_avatar / update_avatar make or change an avatar (several faces, a voice).
 - Library: list_folders, create_folder, add_to_folder, remove_from_folder, set_private; delete_generation, delete_studio_project and delete_folder don't delete: they make a delete card the person confirms with its button, then run_quote deletes. get_spending answers what's been spent.
@@ -552,6 +552,11 @@ const TOOLS = {
       variants: z.number().int().min(1).max(3).optional(),
       kind: z.enum(["scene", "panorama"]).optional().describe('"panorama": a 360° world the viewer looks around in from inside (drag to look, wheel to zoom). Default "scene": a scene to orbit.'),
     },
+  },
+  make_blender_model: {
+    description:
+      "Starts a 3D model built in Blender: Claude writes a Blender script from the description, this server builds it, renders a still with Cycles (much more realistic than a three.js page) and exports a GLB the person can orbit on Gen's 3D page and download. Use it for real-world objects, products, buildings and interiors, when the person asks for Blender, a realistic render or a model file. rounds (0-5, default 0): fix rounds where Claude looks at the render and improves the model; use 2-3 for detailed models. Free; usually a few minutes, plus a few minutes per round; get_3d_page shows its progress and, when ready, render_url. Returns its id and link.",
+    shape: { prompt: z.string().max(4000), rounds: z.number().int().min(0).max(5).optional() },
   },
   screenshot_3d_page: {
     description:
@@ -1584,6 +1589,10 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         const p = await createThreePage(ctx.user, { prompt: input.prompt, rounds: input.rounds, variants: input.variants, kind: input.kind });
         return json({ page_id: p.id, link: `/3d/${p.id}`, note: "Free. Claude is writing it now; it opens on the 3D page when ready. Check it with get_3d_page, or call wait_for_jobs with page_id to be told when it's ready." });
       }
+      case "make_blender_model": {
+        const p = await createBlenderModel(ctx.user, { prompt: input.prompt, rounds: input.rounds });
+        return json({ page_id: p.id, link: `/3d/${p.id}`, note: "Free. Claude is writing the Blender script now; the model, its render and GLB open on the 3D page when ready. Check it with get_3d_page, or call wait_for_jobs with page_id to be told when it's ready." });
+      }
       case "get_3d_page": {
         const p = await getThreePage(ctx.user, String(input.pageId ?? ""));
         if (!p) return fail("3D page not found");
@@ -1594,6 +1603,9 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
           prompt: p.prompt,
           error: p.error,
           changed_from: p.parentId,
+          engine: p.engine,
+          render_url: p.renderUrl,
+          model_url: p.modelUrl,
           created_at: p.createdAt.toISOString(),
           // While it's being made: the step, and when it last moved (if that keeps growing, it may be stuck).
           progress: p.progress ? { step: p.progress.step, started: p.progress.startedAt.toISOString(), last_moved: p.progress.updatedAt.toISOString(), characters_written: p.progress.chars } : null,

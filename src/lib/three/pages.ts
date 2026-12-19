@@ -7,6 +7,8 @@ import { inspectThreePage } from "@/lib/animation/render";
 import { applyEdits, EDIT_FORMAT, extractHtml } from "@/lib/animation/source";
 import { runClaude } from "@/lib/claude-cli";
 import { createVideoGeneration, InputError } from "@/lib/generations";
+import { deleteObject, putObject, publicUrl } from "@/lib/storage";
+import { BLENDER_SYSTEM, extractPython, modelViewerHtml, runBlender, scriptTitle, type BlenderRun } from "@/lib/three/blender";
 import { editRules, interactiveSystem, pageTitle, withThreeImports, type PageKind } from "@/lib/three/page";
 import { createUpload } from "@/lib/uploads";
 
@@ -30,6 +32,10 @@ export type ThreePage = {
   status: "pending" | "ready" | "failed";
   error: string | null;
   createdAt: Date;
+  /** "blender": a Blender model (its viewer is the page); renderUrl is its Cycles still and modelUrl its GLB. */
+  engine: "three" | "blender";
+  renderUrl: string | null;
+  modelUrl: string | null;
   /** While it's being made: the step it's on, when that last moved, and how much Claude has written in it. */
   progress: (ThreeProgress & { secondsIn: number; secondsSinceMoved: number }) | null;
 };
@@ -72,6 +78,9 @@ function view(row: typeof threePages.$inferSelect): ThreePage {
     status: stale ? "failed" : row.status,
     error: stale ? "Gen restarted while this page was being written. Try again." : row.error,
     createdAt: row.createdAt,
+    engine: row.engine,
+    renderUrl: row.renderKey ? publicUrl(row.renderKey) : null,
+    modelUrl: row.engine === "blender" && row.status === "ready" ? publicUrl(modelKey(row.id)) : null,
     progress: row.status === "pending" && !stale ? withAges(progress.get(row.id)) : null,
   };
 }
@@ -250,6 +259,108 @@ export async function createThreePage(user: User, raw: unknown): Promise<ThreePa
   return view(row);
 }
 
+const modelKey = (id: string) => `three/${id}/model.glb`;
+const renderKey = (id: string) => `three/${id}/render.png`;
+
+/** The last error line of a Blender traceback, for a failed model's message. */
+const lastLine = (e: string | null) => (e ?? "").trim().split("\n").filter(Boolean).pop()?.slice(0, 300) ?? "unknown error";
+
+const blenderInput = z.object({
+  prompt: z.string().trim().min(1, "Describe the model").max(4000, "That's too long (4000 characters max)"),
+  quality,
+  rounds,
+});
+
+/**
+ * A Blender model from a prompt. Claude writes a Blender script; the blender service runs it,
+ * renders a preview and exports a GLB. If the script fails, Claude gets the error and tries again
+ * (twice). Each fix round Claude looks at the render and improves the script (a round whose script
+ * fails keeps the last good one). Then a final, sharper render. Returns at once; made in the background.
+ */
+export async function createBlenderModel(user: User, raw: unknown): Promise<ThreePage> {
+  if (!process.env.BLENDER_URL) throw new InputError("Blender isn't set up on this server.");
+  const parsed = blenderInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const { prompt } = parsed.data;
+  const [row] = await db().insert(threePages).values({ userId: user.id, prompt, engine: "blender" }).returning();
+  write(row.id, () => blenderJob(row.id, prompt, `Build this in Blender: ${prompt}`, parsed.data.rounds ?? 0, parsed.data.quality));
+  return view(row);
+}
+
+/**
+ * Makes a Blender model: Claude writes the script from `first`, the blender service runs it, renders
+ * a preview and exports a GLB. If the script fails, Claude gets the error and tries again (twice).
+ * Each fix round Claude looks at the render and improves the script (a round whose script fails
+ * keeps the last good one). Then a final, sharper render. Returns the model viewer page.
+ */
+async function blenderJob(id: string, goal: string, first: string, n: number, q: "fast" | "best" | undefined): Promise<string> {
+  const ask = async (text: string) =>
+    extractPython(
+      (await runClaude({ onTextDelta: counter(id), prompt: text, systemPrompt: BLENDER_SYSTEM, maxTurns: 1, effort: "medium", quality: q })).text,
+    );
+  const stats = (r: BlenderRun) => `${r.objects} objects, ${r.triangles.toLocaleString("en")} triangles, ${r.seconds} s in Blender`;
+
+  setStep(id, "Claude is writing the Blender script");
+  let script = await ask(first);
+  setStep(id, "Blender is building and rendering it");
+  let run = await runBlender(script);
+  for (let attempt = 1; !run.ok && attempt <= 2; attempt++) {
+    setStep(id, `Claude is fixing a Blender error (try ${attempt} of 2)`);
+    script = await ask(`The model is for: ${goal}\n\nWhen Blender ran your script it failed:\n${run.error}\n\nFix it and reply with the whole corrected script.\n\nScript:\n${script}`);
+    setStep(id, "Blender is building and rendering it");
+    run = await runBlender(script);
+  }
+  if (!run.ok) throw new Error(`Blender couldn't run the script: ${lastLine(run.error)}`);
+
+  for (let round = 1; round <= n && run.render; round++) {
+    setStep(id, `Fix round ${round} of ${n}: Claude is looking at the render`);
+    const reply = (
+      await runClaude({
+        onTextDelta: counter(id),
+        prompt: [
+          `Fix round ${round} of ${n}. The model is for: ${goal}`,
+          `The image is Gen's Cycles render of your script (${stats(run)}).`,
+          "Fix anything that looks wrong, missing, floating, intersecting, badly proportioned, badly lit or framed, or not like what it's for. Then make it closer to the request and more polished, keeping what already works. Reply with the whole new script.",
+          `If nothing needs changing, reply with just ${NO_CHANGES}.`,
+          `Current script:\n${script}`,
+        ].join("\n\n"),
+        images: [{ data: run.render, contentType: "image/png" }],
+        systemPrompt: BLENDER_SYSTEM,
+        maxTurns: 1,
+        effort: "medium",
+        quality: q,
+      })
+    ).text;
+    if (reply.trim().toUpperCase().startsWith(NO_CHANGES)) break;
+    let next: string;
+    try {
+      next = extractPython(reply);
+    } catch {
+      break;
+    }
+    setStep(id, `Fix round ${round} of ${n}: Blender is building and rendering it`);
+    const tried = await runBlender(next);
+    if (!tried.ok) {
+      console.error("[three] a Blender fix round's script failed; keeping the last good one", id, lastLine(tried.error));
+      break;
+    }
+    script = next;
+    run = tried;
+  }
+
+  setStep(id, "Blender is rendering the final still");
+  const final = await runBlender(script, { width: 1600, height: 900, samples: 64 }).catch(() => null);
+  const best = final?.ok && final.glb ? final : run;
+  if (!best.glb) throw new Error("Blender made no model");
+  await putObject(modelKey(id), best.glb, "model/gltf-binary");
+  if (best.render) await putObject(renderKey(id), best.render, "image/png");
+  await db()
+    .update(threePages)
+    .set({ source: script, renderKey: best.render ? renderKey(id) : null })
+    .where(eq(threePages.id, id));
+  return modelViewerHtml(best.glb, scriptTitle(script, goal));
+}
+
 const changeInput = z.object({ instruction: z.string().trim().min(1, "Describe the change").max(2000, "That's too long (2000 characters max)"), rounds });
 
 /** A new page made from a finished one with a change. The original stays as it is. */
@@ -261,6 +372,16 @@ export async function changeThreePage(user: User, id: string, raw: unknown): Pro
   if (src.status !== "ready" || !src.html) throw new InputError("Wait until the page is finished before changing it.");
   const { instruction } = parsed.data;
   const before = src.html;
+  if (src.engine === "blender") {
+    if (!src.source) throw new InputError("This model has no Blender script to change.");
+    const [row] = await db()
+      .insert(threePages)
+      .values({ userId: user.id, parentId: src.id, prompt: instruction, title: src.title, engine: "blender" })
+      .returning();
+    const goal = `${src.prompt} — changed: ${instruction}`;
+    write(row.id, () => blenderJob(row.id, goal, `Change this Blender model: ${instruction}\n\nIt was made for: ${src.prompt}\n\nReply with the whole new script.\n\nCurrent script:\n${src.source}`, parsed.data.rounds ?? 0, undefined));
+    return view(row);
+  }
   const [row] = await db()
     .insert(threePages)
     .values({ userId: user.id, parentId: src.id, prompt: instruction, title: src.title })
@@ -283,6 +404,7 @@ export async function deleteThreePage(user: User, id: string): Promise<void> {
   const row = await own(user, id);
   if (!row) throw new InputError("3D page not found");
   await db().delete(threePages).where(eq(threePages.id, row.id));
+  if (row.engine === "blender") await Promise.all([deleteObject(modelKey(row.id)), row.renderKey ? deleteObject(row.renderKey) : null]).catch(() => {});
 }
 
 const videoInput = z.object({

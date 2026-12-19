@@ -5,7 +5,7 @@ import { useClaudeQuality } from "@/components/claude-quality";
 import { useState } from "react";
 import { Field, IconButton, Select, SubTabs, Textarea } from "@/components/ui";
 
-type Mode = "page" | "panorama" | "video";
+type Mode = "page" | "panorama" | "blender" | "video";
 
 const DURATIONS = [5, 10, 15, 20, 30];
 const RATIOS = ["16:9", "9:16", "1:1"];
@@ -105,7 +105,9 @@ export function ThreeCreate() {
         ? fetch("/api/three", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ prompt, quality, rounds, variants, kind: mode === "panorama" ? "panorama" : "scene" }),
+            body: JSON.stringify(
+              mode === "blender" ? { engine: "blender", prompt, quality, rounds } : { prompt, quality, rounds, variants, kind: mode === "panorama" ? "panorama" : "scene" },
+            ),
           })
         : fetch("/api/three/video", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, quality, ...video }) });
     const res = await req.catch(() => null);
@@ -126,6 +128,7 @@ export function ThreeCreate() {
           items={[
             { value: "page", label: "Interactive page", icon: "model" },
             { value: "panorama", label: "Panorama", icon: "circle" },
+            { value: "blender", label: "Blender model", icon: "layers" },
             { value: "video", label: "Video", icon: "video" },
           ]}
         />
@@ -147,7 +150,9 @@ export function ThreeCreate() {
             ? "A low-poly island you can orbit, with a lighthouse whose beam sweeps the sea…"
             : mode === "panorama"
               ? "Standing on a cliff-top temple at sunrise, mountains and clouds all around, lanterns swaying…"
-              : "A glass perfume bottle turning on a marble plinth, slow camera push-in, warm studio light…"
+              : mode === "blender"
+                ? "A modern two-storey villa with stone and wood walls, floor-to-ceiling glass and an infinity pool…"
+                : "A glass perfume bottle turning on a marble plinth, slow camera push-in, warm studio light…"
         }
         rows={3}
         maxLength={4000}
@@ -159,20 +164,22 @@ export function ThreeCreate() {
             ? "Claude writes a three.js page you can rotate and click."
             : mode === "panorama"
               ? "Claude builds a 360° world you stand inside: drag to look around, scroll to zoom."
-              : "Claude builds the scene and this server records it to the library."}{" "}
+              : mode === "blender"
+                ? "Claude writes a Blender script; this server builds the model, renders it with Cycles and shows it in a 3D viewer. A few minutes, more with fix rounds."
+                : "Claude builds the scene and this server records it to the library."}{" "}
           {quality === "fast" ? "Fast: Claude writes it straight away." : "Best: Claude thinks it through first, so detailed or very interactive scenes come out better, but it takes longer."}{" "}
           Free on your Claude plan.
         </p>
         <div className="flex shrink-0 items-center gap-2">
         {mode !== "video" && (
           <>
-            <VersionsSelect value={variants} onChange={setVariants} />
+            {mode !== "blender" && <VersionsSelect value={variants} onChange={setVariants} />}
             <RoundsSelect value={rounds} onChange={setRounds} />
           </>
         )}
         <IconButton
           icon="generate"
-          label={mode === "video" ? "Make the video" : mode === "panorama" ? "Make the panorama" : "Make the page"}
+          label={mode === "video" ? "Make the video" : mode === "panorama" ? "Make the panorama" : mode === "blender" ? "Make the model" : "Make the page"}
           variant="primary"
           size="lg"
           busy={busy}

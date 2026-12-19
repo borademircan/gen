@@ -47,6 +47,9 @@ services:
     environment:
       <<: *app-env
       STT_URL: http://stt:8000
+      BLENDER_URL: http://blender:8000
+    # The Blender service sits on its own network with no way out to the internet.
+    networks: [default, blender]
     # claude_home keeps Claude Code's chat sessions so the assistant can continue them after a restart.
     volumes: [media:/data/media, claude_home:/home/node]
     # Reachable only from this machine: put a reverse proxy in front (the bundled Caddy with
@@ -73,6 +76,21 @@ services:
     build: services/stt
     restart: unless-stopped
 
+  # Headless Blender for Blender models: runs scripts Claude wrote, so it gets no internet (an
+  # internal network only the app can reach), a non-root user, and capped CPU and memory.
+  blender:
+    build: services/blender
+    networks: [blender]
+    environment:
+      THREADS: "12"
+    cpus: 12
+    mem_limit: 8g
+    pids_limit: 512
+    read_only: true
+    tmpfs: ["/tmp:size=2g"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
   # Optional HTTPS proxy for a server with nothing else on ports 80/443: `docker compose --profile caddy up -d`.
   caddy:
     profiles: ["caddy"]
@@ -88,6 +106,10 @@ services:
       - caddy_config:/config
     depends_on: [app]
     restart: unless-stopped
+
+networks:
+  blender:
+    internal: true
 
 volumes:
   pgdata:
