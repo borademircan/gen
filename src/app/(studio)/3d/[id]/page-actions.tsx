@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { IconButton, iconButtonClass, Icon, Textarea } from "@/components/ui";
-import { VideoSettings, type VideoChoice } from "../three-create";
+import { RoundsSelect, VideoSettings, type VideoChoice } from "../three-create";
 
 type Panel = "change" | "video" | null;
 type Reply = { page?: { id: string }; generation?: { id: string }; error?: string };
@@ -13,6 +13,7 @@ export function PageActions({ id, title }: { id: string; title: string }) {
   const router = useRouter();
   const [panel, setPanel] = useState<Panel>(null);
   const [instruction, setInstruction] = useState("");
+  const [rounds, setRounds] = useState(0);
   const [video, setVideo] = useState<VideoChoice>({ duration: 10, ratio: "16:9", resolution: "720p" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +30,7 @@ export function PageActions({ id, title }: { id: string; title: string }) {
   }
 
   const json = (body: unknown): RequestInit => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  const change = () => send(`/api/three/${id}`, json({ instruction }), (d) => (d.page ? `/3d/${d.page.id}` : null));
+  const change = () => send(`/api/three/${id}`, json({ instruction, rounds }), (d) => (d.page ? `/3d/${d.page.id}` : null));
   const record = () => send(`/api/three/${id}/video`, json(video), (d) => (d.generation ? `/library/${d.generation.id}` : null));
   const remove = () => {
     if (!window.confirm(`Delete “${title}”? Videos made from it stay in the library.`)) return;
@@ -57,6 +58,7 @@ export function PageActions({ id, title }: { id: string; title: string }) {
             maxLength={2000}
             className="flex-1"
           />
+          <RoundsSelect value={rounds} onChange={setRounds} />
           <IconButton icon="generate" label="Make the change (a new page)" variant="primary" busy={busy} disabled={busy || !instruction.trim()} onClick={change} />
         </div>
       )}

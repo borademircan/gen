@@ -652,7 +652,7 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
     const res = await fetch(`/api/agent/sessions/${id}/messages`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: message, page: window.location.pathname, attachments }),
+      body: JSON.stringify({ text: message, page: window.location.pathname, attachments, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     });
     if (!res.ok || !res.body) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };

@@ -14,7 +14,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/agent/sessions/
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const { id } = await ctx.params;
-  const body = (await req.json().catch(() => null)) as { text?: unknown; page?: unknown; attachments?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { text?: unknown; page?: unknown; attachments?: unknown; tz?: unknown } | null;
   const text = typeof body?.text === "string" ? body.text : "";
   // The page the person has open (a path in this app), so "this project" means something.
   const page = appPage(body?.page);
@@ -34,7 +34,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/agent/sessions/
         }
       };
       try {
-        await runTurn(user, id, text, (e) => send(e.type, e), { page, attachments });
+        await runTurn(user, id, text, (e) => send(e.type, e), { page, attachments, tz: typeof body?.tz === "string" ? body.tz.slice(0, 64) : undefined });
         send("done", { session: await getSession(user, id) });
       } catch (e) {
         if (!(e instanceof InputError)) console.error("[agent] turn failed", e);

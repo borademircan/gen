@@ -81,6 +81,53 @@ export async function snapshotHtml(html: string, width: number, height: number, 
   }
 }
 
+/** What a 3D page did when it ran: its errors and warnings, and screenshots (JPEG) a moment apart. */
+export type PageCheck = { errors: string[]; shots: Buffer[] };
+
+/**
+ * Runs a three.js page (with its import map) for a few seconds in real time, the way a person would
+ * see it, for Claude's fix rounds: the same no-network rules and three.js serving as recording.
+ */
+export async function inspectThreePage(html: string, o: { width?: number; height?: number; at?: number[] } = {}): Promise<PageCheck> {
+  const { default: puppeteer } = await import("puppeteer-core");
+  const browser = await puppeteer.launch(launchOptions(true));
+  const errors: string[] = [];
+  const note = (m: string) => errors.length < 12 && !errors.includes(m) && errors.push(m.slice(0, 400));
+  try {
+    const tab = await browser.newPage();
+    await tab.setViewport({ width: o.width ?? 1280, height: o.height ?? 720, deviceScaleFactor: 1 });
+    await tab.setRequestInterception(true);
+    const self = `${WEBGL_ORIGIN}/`;
+    tab.on("request", (r) => {
+      const url = r.url();
+      if (url.startsWith("data:") || url.startsWith("blob:")) return void r.continue();
+      if (url === self) return void r.respond({ status: 200, contentType: "text/html; charset=utf-8", body: html });
+      const at = url.startsWith(WEBGL_ORIGIN) ? new URL(url).pathname : "";
+      if (!at.startsWith("/vendor/three/")) {
+        if (at !== "/favicon.ico") note(`Blocked a request (the page has no network): ${url.slice(0, 200)}`);
+        return void r.abort();
+      }
+      threeFile(at)
+        .then((body) => (body ? r.respond({ status: 200, contentType: "text/javascript", body }) : (note(`No such three.js file: ${at}`), r.abort())))
+        .catch(() => r.abort());
+    });
+    tab.on("pageerror", (e) => note(`Error: ${(e as Error).message}`));
+    // "Failed to load resource" only repeats a blocked request, already noted above.
+    tab.on("console", (m) => (m.type() === "error" || m.type() === "warn") && !m.text().startsWith("Failed to load resource") && note(`console.${m.type()}: ${m.text()}`));
+    await tab.goto(self, { waitUntil: "load", timeout: 30_000 });
+    const shots: Buffer[] = [];
+    let waited = 0;
+    for (const t of o.at ?? [1500, 4000]) {
+      await new Promise((r) => setTimeout(r, Math.max(0, t - waited)));
+      waited = t;
+      shots.push(Buffer.from(await tab.screenshot({ type: "jpeg", quality: 70 })));
+    }
+    return { errors, shots };
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
 /** Browser tabs per render: more is faster, up to the CPU count. */
 const TABS = Math.max(1, Number(process.env.ANIMATION_TABS) || 4);
 

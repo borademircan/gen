@@ -3,10 +3,11 @@ import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
+import { inspectThreePage } from "@/lib/animation/render";
 import { applyEdits, EDIT_FORMAT, extractHtml } from "@/lib/animation/source";
 import { runClaude } from "@/lib/claude-cli";
 import { createVideoGeneration, InputError } from "@/lib/generations";
-import { editRules, interactiveSystem, pageTitle } from "@/lib/three/page";
+import { editRules, interactiveSystem, pageTitle, withThreeImports } from "@/lib/three/page";
 
 // 3D pages: Claude writes an interactive three.js page from a prompt (on your Claude plan, so free).
 // It's written here in the app, in the background: the page shows "writing" until it's done. A change
@@ -14,8 +15,11 @@ import { editRules, interactiveSystem, pageTitle } from "@/lib/three/page";
 
 const { threePages } = schema;
 
-/** A page still "writing" after this long was cut off (Gen restarted), so it's shown as failed. */
-const STALE_MS = 15 * 60_000;
+/**
+ * A page still "writing" that this run of Gen isn't making (it's not in `progress`) was cut off by a
+ * restart, so it's shown as failed. A page being made is never cut off by time: large scenes can
+ * take Claude well over 15 minutes. (A page gets its entry the moment it's saved: write() sets it.)
+ */
 
 export type ThreePage = {
   id: string;
@@ -25,10 +29,37 @@ export type ThreePage = {
   status: "pending" | "ready" | "failed";
   error: string | null;
   createdAt: Date;
+  /** While it's being made: the step it's on, when that last moved, and how much Claude has written in it. */
+  progress: (ThreeProgress & { secondsIn: number; secondsSinceMoved: number }) | null;
+};
+
+export type ThreeProgress = { step: string; startedAt: Date; updatedAt: Date; chars: number };
+
+// What each page being made is doing. Kept in memory: pages are made in this process, so a page
+// pending without an entry here was cut off by a restart.
+const progress = new Map<string, ThreeProgress>();
+
+/** Progress as of now: how long it's been going, and since it last moved. */
+function withAges(p: ThreeProgress | undefined) {
+  if (!p) return null;
+  const now = Date.now();
+  return { ...p, secondsIn: Math.round((now - p.startedAt.getTime()) / 1000), secondsSinceMoved: Math.round((now - p.updatedAt.getTime()) / 1000) };
+}
+
+/** The page has moved on to `step` (its written-characters count starts again). */
+function setStep(id: string, step: string) {
+  const now = new Date();
+  progress.set(id, { step, startedAt: progress.get(id)?.startedAt ?? now, updatedAt: now, chars: 0 });
+}
+
+/** For Claude's streamed text: counts what it has written so far in this step. */
+const counter = (id: string) => (text: string) => {
+  const p = progress.get(id);
+  if (p) progress.set(id, { ...p, chars: p.chars + text.length, updatedAt: new Date() });
 };
 
 function view(row: typeof threePages.$inferSelect): ThreePage {
-  const stale = row.status === "pending" && Date.now() - row.updatedAt.getTime() > STALE_MS;
+  const stale = row.status === "pending" && !progress.has(row.id);
   return {
     id: row.id,
     parentId: row.parentId,
@@ -37,6 +68,7 @@ function view(row: typeof threePages.$inferSelect): ThreePage {
     status: stale ? "failed" : row.status,
     error: stale ? "Gen restarted while this page was being written. Try again." : row.error,
     createdAt: row.createdAt,
+    progress: row.status === "pending" && !stale ? withAges(progress.get(row.id)) : null,
   };
 }
 
@@ -66,7 +98,9 @@ export async function threePageHtml(user: User, id: string): Promise<string | nu
 
 /** Writes the page in the background and stores the result (or why it failed). */
 function write(id: string, job: () => Promise<string>) {
+  setStep(id, "Starting");
   void job()
+    .finally(() => progress.delete(id))
     .then((html) => db().update(threePages).set({ html, title: pageTitle(html), status: "ready", error: null, updatedAt: new Date() }).where(eq(threePages.id, id)))
     .catch((e: unknown) =>
       db()
@@ -79,11 +113,121 @@ function write(id: string, job: () => Promise<string>) {
 
 /** Fast or Best for this one page or video; left out, Gen's saved setting decides (lib/claude-quality). */
 const quality = z.enum(["fast", "best"]).optional();
+/** Fix rounds after the first version: Gen runs the page and Claude fixes what it sees, up to this many times. */
+export const MAX_ROUNDS = 5;
+const rounds = z.number().int().min(0).max(MAX_ROUNDS).optional();
+/** Versions written side by side for a new page; a judge picks the best before any fix rounds. */
+export const MAX_VARIANTS = 3;
 
 const promptInput = z.object({
   prompt: z.string().trim().min(1, "Describe the 3D page").max(4000, "That's too long (4000 characters max)"),
   quality,
+  rounds,
+  variants: z.number().int().min(1).max(MAX_VARIANTS).optional(),
 });
+
+const NO_CHANGES = "NO CHANGES";
+
+/**
+ * Several writers, then a judge: each writer gets the same request with a nudge toward its own
+ * visual approach, Gen runs every version that came back, and one more Claude call looks at their
+ * screenshots and errors and picks one. With one version (or if running or judging fails) that's
+ * the page. Writers that fail are left out; the page fails only if none wrote a page.
+ */
+async function bestOf(id: string, prompt: string, n: number, q: "fast" | "best" | undefined): Promise<string> {
+  setStep(id, n === 1 ? "Claude is writing the page" : `Claude is writing ${n} versions side by side`);
+  let done = 0;
+  const nudge = (i: number) =>
+    n === 1 ? "" : `\n\n(Version ${i + 1} of ${n}: ${["take the most natural approach", "take a clearly different visual approach: other composition, palette and camera", "take a bold, unexpected but fitting approach"][i] ?? ""}.)`;
+  const written = await Promise.allSettled(
+    Array.from({ length: n }, (_, i) =>
+      runClaude({ prompt: prompt + nudge(i), systemPrompt: interactiveSystem(), maxTurns: 1, effort: "medium", quality: q, onTextDelta: counter(id) }).finally(() => {
+        done++;
+        if (n > 1 && done < n) {
+          const p = progress.get(id);
+          if (p) progress.set(id, { ...p, step: `Claude is writing ${n} versions side by side (${done} of ${n} done)`, updatedAt: new Date() });
+        }
+      }),
+    ),
+  );
+  const pages = written.flatMap((w) => (w.status === "fulfilled" ? [extractHtml(w.value.text)] : [])).filter((h): h is string => Boolean(h));
+  if (!pages.length) {
+    const failed = written.find((w) => w.status === "rejected");
+    throw failed?.status === "rejected" && failed.reason instanceof Error ? failed.reason : new Error("Claude didn't write an HTML page. Try again or reword the prompt.");
+  }
+  if (pages.length === 1) return pages[0];
+  try {
+    // One at a time: each runs WebGL in software on the server's CPU.
+    const checks = [];
+    for (const [i, page] of pages.entries()) {
+      setStep(id, `Running version ${i + 1} of ${pages.length} to compare them`);
+      checks.push(await inspectThreePage(withThreeImports(page), { at: [3000] }));
+    }
+    setStep(id, `A judge is picking the best of ${pages.length} versions`);
+    const { text } = await runClaude({
+      prompt: [
+        `The request: ${prompt}`,
+        `Here are ${pages.length} versions of this interactive 3D page, as screenshots taken 3 s after loading, in order (version 1 first).`,
+        ...checks.map((c, i) => `Version ${i + 1}: ${c.errors.length ? `reported ${c.errors.join("; ")}` : "no errors"}.`),
+        "Pick the one that works, best matches the request and looks most polished. Reply with just its number.",
+      ].join("\n"),
+      images: checks.flatMap((c) => c.shots.map((data) => ({ data, contentType: "image/jpeg" }))),
+      systemPrompt: "You judge versions of a three.js page for a design studio. You reply with one number only.",
+      maxTurns: 1,
+      effort: "low",
+    });
+    const pick = Number(text.match(/\d+/)?.[0]) - 1;
+    return pages[pick >= 0 && pick < pages.length ? pick : 0];
+  } catch (e) {
+    console.error("[three] couldn't compare the versions; keeping the first", e);
+    return pages[0];
+  }
+}
+
+/**
+ * Fix rounds: each one runs the page in a headless browser for a few seconds and gives Claude its
+ * errors and two screenshots, plus what the page is for; Claude sends fixes in the edit format, or
+ * says it's fine (then the rounds stop early). A round that can't run or whose fixes don't apply
+ * keeps the page as it was and ends the rounds; the page itself never fails because of a round.
+ */
+async function fixRounds(id: string, html: string, goal: string, n: number, q: "fast" | "best" | undefined): Promise<string> {
+  let page = html;
+  for (let round = 1; round <= n; round++) {
+    setStep(id, `Fix round ${round} of ${n}: running the page`);
+    let check;
+    try {
+      check = await inspectThreePage(withThreeImports(page));
+    } catch (e) {
+      console.error("[three] couldn't run the page for a fix round", id, e);
+      break;
+    }
+    setStep(id, `Fix round ${round} of ${n}: Claude is fixing what it saw${check.errors.length ? ` (${check.errors.length} problem${check.errors.length === 1 ? "" : "s"} reported)` : ""}`);
+    const { text } = await runClaude({
+      onTextDelta: counter(id),
+      prompt: [
+        `Fix round ${round} of ${n}. The page is for: ${goal}`,
+        check.errors.length ? `When Gen ran it (1280x720, no network), it reported:\n- ${check.errors.join("\n- ")}` : "When Gen ran it (1280x720, no network), it reported no errors or warnings.",
+        "The images are screenshots taken 1.5 s and 4 s after it loaded (software WebGL, so a little slower than a person's computer).",
+        "Fix every error, and anything that looks broken, empty, cut off, badly lit or framed, or not like what the page is for. Then make it closer to what it's for and more polished, keeping what already works.",
+        `If nothing needs changing, reply with just ${NO_CHANGES}.`,
+        `Current page:\n${page}`,
+      ].join("\n\n"),
+      images: check.shots.map((data) => ({ data, contentType: "image/jpeg" })),
+      systemPrompt: [editRules("page"), EDIT_FORMAT].join("\n"),
+      maxTurns: 1,
+      effort: "medium",
+      quality: q,
+    });
+    if (text.trim().toUpperCase().startsWith(NO_CHANGES)) break;
+    try {
+      page = applyEdits(page, text);
+    } catch (e) {
+      console.error("[three] a fix round's changes didn't apply", id, e);
+      break;
+    }
+  }
+  return page;
+}
 
 /** A new interactive 3D page from a prompt. Returns at once; the page is written in the background. */
 export async function createThreePage(user: User, raw: unknown): Promise<ThreePage> {
@@ -92,15 +236,13 @@ export async function createThreePage(user: User, raw: unknown): Promise<ThreePa
   const { prompt } = parsed.data;
   const [row] = await db().insert(threePages).values({ userId: user.id, prompt }).returning();
   write(row.id, async () => {
-    const { text } = await runClaude({ prompt, systemPrompt: interactiveSystem(), maxTurns: 1, effort: "medium", quality: parsed.data.quality });
-    const html = extractHtml(text);
-    if (!html) throw new Error("Claude didn't write an HTML page. Try again or reword the prompt.");
-    return html;
+    const html = await bestOf(row.id, prompt, parsed.data.variants ?? 1, parsed.data.quality);
+    return fixRounds(row.id, html, prompt, parsed.data.rounds ?? 0, parsed.data.quality);
   });
   return view(row);
 }
 
-const changeInput = z.object({ instruction: z.string().trim().min(1, "Describe the change").max(2000, "That's too long (2000 characters max)") });
+const changeInput = z.object({ instruction: z.string().trim().min(1, "Describe the change").max(2000, "That's too long (2000 characters max)"), rounds });
 
 /** A new page made from a finished one with a change. The original stays as it is. */
 export async function changeThreePage(user: User, id: string, raw: unknown): Promise<ThreePage> {
@@ -116,13 +258,15 @@ export async function changeThreePage(user: User, id: string, raw: unknown): Pro
     .values({ userId: user.id, parentId: src.id, prompt: instruction, title: src.title })
     .returning();
   write(row.id, async () => {
+    setStep(row.id, "Claude is making the change");
     const { text } = await runClaude({
+      onTextDelta: counter(row.id),
       prompt: `Change: ${instruction}\n\nCurrent page:\n${before}`,
       systemPrompt: [editRules("page"), EDIT_FORMAT].join("\n"),
       maxTurns: 1,
       effort: "medium",
     });
-    return applyEdits(before, text);
+    return fixRounds(row.id, applyEdits(before, text), `${src.prompt} — changed: ${instruction}`, parsed.data.rounds ?? 0, undefined);
   });
   return view(row);
 }

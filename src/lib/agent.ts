@@ -127,7 +127,7 @@ Working rules:
 Other pages you can act on:
 - Voice: quote_speech makes speech on its own (saved to the library). Music: quote_song makes a Suno song or instrumental on its own (two takes). Inside a Studio project use quote_studio_voice / quote_studio_music instead.
 - Changing an image: quote_edit_image, mode "revise" for a change to the whole picture, "inpaint" to redraw only boxed areas (you can't paint, so give generous boxes around the thing to change). An Animation video: edit_animation changes one scene (get_generation lists them) or the whole video, free. quote_video also takes an end frame and, for Animation, voice-over and music on or off, the music engine, the person's own lines or voice, and their own voice or music tracks.
-- 3D: make_3d_page has Claude write an interactive three.js page from a description (free; link it as [title](/3d/<id>)); get_3d_page tells whether a page is still being written, ready or failed (3D page ids aren't jobs, so get_generation doesn't know them); record_3d_page records a finished one to a video in the library (free). For a 3D video straight from a prompt, quote_video with the "three-video" model.
+- 3D: make_3d_page has Claude write an interactive three.js page from a description (free; link it as [title](/3d/<id>)); get_3d_page tells whether a page is still being written, ready or failed (3D page ids aren't jobs, so get_generation doesn't know them); to report back when it's ready, call wait_for_jobs with its id (it waits for free work too); record_3d_page records a finished one to a video in the library (free). For a 3D video straight from a prompt, quote_video with the "three-video" model.
 - Jobs: cancel_generation stops one when asked; quote_rerun runs one again with the same settings.
 - Characters and avatars: quote_train_character makes a new character from 10+ library photos of one person (only with their stated permission); create_avatar / update_avatar make or change an avatar (several faces, a voice).
 - Library: list_folders, create_folder, add_to_folder, remove_from_folder, set_private; delete_generation, delete_studio_project and delete_folder don't delete: they make a delete card the person confirms with its button, then run_quote deletes. get_spending answers what's been spent.
@@ -544,8 +544,8 @@ const TOOLS = {
   },
   make_3d_page: {
     description:
-      "Starts an interactive 3D page (three.js) that Claude writes from the description: a scene the person can orbit, zoom and click, viewed on Gen's 3D page. Free; takes a minute or two. Returns its id and link.",
-    shape: { prompt: z.string().max(4000) },
+      "Starts an interactive 3D page (three.js) that Claude writes from the description: a scene the person can orbit, zoom and click, viewed on Gen's 3D page. rounds (0-5, default 0): fix rounds after the first version, where Gen runs the page and Claude fixes its errors and anything that looks off; use 2-3 for large or detailed scenes, or when the person asks for it to be checked or polished. variants (1-3, default 1): versions written side by side, each its own way; Gen runs them and a judge keeps the best (use 2-3 when the look matters or the person wants options weighed). Free; takes a minute or two, plus a minute or two per version and round; get_3d_page shows its progress. Returns its id and link.",
+    shape: { prompt: z.string().max(4000), rounds: z.number().int().min(0).max(5).optional(), variants: z.number().int().min(1).max(3).optional() },
   },
   get_3d_page: {
     description: "Gets one of the person's 3D pages: whether Claude is still writing it (pending), it's ready, or it failed (with the error), its title, prompt and link. Use this for 3D page ids; get_generation is for jobs.",
@@ -733,8 +733,8 @@ const TOOLS = {
   },
   wait_for_jobs: {
     description:
-      "Waits for jobs to finish without the person: your reply ends, and when every job is done (or has failed) you get a message saying so and carry on by yourself. Use it whenever the next step needs a job's result (a voice line's length, a finished video) instead of asking the person to send \"continue\". With no ids it waits for the jobs started in this message. After calling it, end your reply in one sentence: no more tools this turn. Free.",
-    shape: { generationIds: z.array(id).max(50).optional().describe("The jobs to wait for; default: every job started in this message") },
+      "Waits for jobs and 3D pages to finish without the person, free or paid: your reply ends, and when every one is done (or has failed) you get a message saying so and carry on by yourself. Use it whenever the next step needs a result (a voice line's length, a finished video, a 3D page being written) or the person asks you to watch something and report back, instead of asking them to send \"continue\". With no ids it waits for the jobs and 3D pages started in this message. After calling it, end your reply in one sentence: no more tools this turn. Free.",
+    shape: { generationIds: z.array(id).max(50).optional().describe("Job (generation) ids and/or 3D page ids to wait for; default: everything started in this message") },
   },
   ask_question: {
     description:
@@ -1436,8 +1436,14 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
           .select({ id: G.id, status: G.status })
           .from(G)
           .where(given ? inArray(G.id, given) : and(eq(G.userId, ctx.user.id), gte(G.createdAt, ctx.startedAt ?? new Date())));
-        const open = rows.filter((r) => !JOB_DONE.has(r.status)).map((r) => r.id);
-        if (!open.length) return json({ waiting: 0, jobs: rows, next: rows.length ? "They're already finished: carry on now." : "No such jobs are running: carry on now." });
+        const P = schema.threePages;
+        const pages = await db()
+          .select({ id: P.id, status: P.status })
+          .from(P)
+          .where(and(eq(P.userId, ctx.user.id), given ? inArray(P.id, given) : gte(P.createdAt, ctx.startedAt ?? new Date())));
+        const open = [...rows.filter((r) => !JOB_DONE.has(r.status)).map((r) => r.id), ...pages.filter((p) => p.status === "pending").map((p) => p.id)];
+        if (!open.length)
+          return json({ waiting: 0, jobs: rows, pages, next: rows.length || pages.length ? "They're already finished: carry on now." : "No such jobs or 3D pages are running: carry on now." });
         // Like a question, this ends the turn; the chat is woken when they finish (watchJobs).
         ctx.waiting = true;
         ctx.wakeOn = open;
@@ -1560,13 +1566,24 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         return json({ started: true, generation_id: g.id, note: "Free. The new version appears in the library when done." });
       }
       case "make_3d_page": {
-        const p = await createThreePage(ctx.user, { prompt: input.prompt });
-        return json({ page_id: p.id, link: `/3d/${p.id}`, note: "Free. Claude is writing it now; it opens on the 3D page when ready. Check it with get_3d_page." });
+        const p = await createThreePage(ctx.user, { prompt: input.prompt, rounds: input.rounds, variants: input.variants });
+        return json({ page_id: p.id, link: `/3d/${p.id}`, note: "Free. Claude is writing it now; it opens on the 3D page when ready. Check it with get_3d_page, or call wait_for_jobs with page_id to be told when it's ready." });
       }
       case "get_3d_page": {
         const p = await getThreePage(ctx.user, String(input.pageId ?? ""));
         if (!p) return fail("3D page not found");
-        return json({ page_id: p.id, status: p.status, title: p.title, prompt: p.prompt, error: p.error, changed_from: p.parentId, created_at: p.createdAt.toISOString(), link: `/3d/${p.id}` });
+        return json({
+          page_id: p.id,
+          status: p.status,
+          title: p.title,
+          prompt: p.prompt,
+          error: p.error,
+          changed_from: p.parentId,
+          created_at: p.createdAt.toISOString(),
+          // While it's being made: the step, and when it last moved (if that keeps growing, it may be stuck).
+          progress: p.progress ? { step: p.progress.step, started: p.progress.startedAt.toISOString(), last_moved: p.progress.updatedAt.toISOString(), characters_written: p.progress.chars } : null,
+          link: `/3d/${p.id}`,
+        });
       }
       case "record_3d_page": {
         const g = await makeThreePageVideo(ctx.user, String(input.pageId ?? ""), { duration: input.duration, ratio: input.ratio, resolution: input.resolution ?? "720p" });
@@ -1906,6 +1923,20 @@ async function ownAttachments(user: User, ids: string[]) {
  * One turn: saves your message, then runs Claude (through Claude Code) with this app's tools
  * until it answers. The conversation continues the chat's Claude Code session.
  */
+// Each chat's timezone, from the person's browser with each message (also used when jobs wake it).
+const chatZones = new Map<string, string>();
+
+/** The date and time now, in the person's timezone (the server's when it's unknown or invalid). */
+function nowIn(tz: string | undefined): string {
+  const fmt = (timeZone?: string) =>
+    new Date().toLocaleString("en-GB", { timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+  try {
+    return tz ? `${fmt(tz)} (${tz})` : fmt();
+  } catch {
+    return fmt();
+  }
+}
+
 /** A finished job as the chat shows it when it wakes the assistant: its results, numbered from 1 across all jobs. */
 export type JobResult = { generationId: string; kind: string; status: string; error: string | null; items: { n: number; assetId: string; type: string; url: string }[] };
 
@@ -1914,7 +1945,7 @@ export async function runTurn(
   sessionId: string,
   text: string,
   onEvent: (e: AgentEvent) => void = () => {},
-  opts: { page?: string; attachments?: string[]; jobs?: JobResult[]; note?: string } = {},
+  opts: { page?: string; attachments?: string[]; jobs?: JobResult[]; note?: string; tz?: string } = {},
 ) {
   const message = text.trim();
   if (!message) throw new InputError("Write a message");
@@ -1952,7 +1983,9 @@ export async function runTurn(
     // Messages are saved as they arrive, so a turn that fails part-way still shows what happened.
     // Where they are and what's attached is context for Claude, not part of the saved message.
     const subject = opts.page ? await pageSubject(user, opts.page) : null;
+    if (opts.tz) chatZones.set(sessionId, opts.tz);
     const context = [
+      `[Now: ${nowIn(chatZones.get(sessionId))}]`,
       opts.page ? `[The person has this page open: ${opts.page}${subject ? `, ${subject}` : ""}]` : "",
       ...attached.map((x) =>
         x.type === "image"
@@ -2044,16 +2077,24 @@ function watchJobs(user: User, sessionId: string, ids: string[]) {
     try {
       const G = schema.generations;
       const rows = await db().select({ id: G.id, kind: G.kind, status: G.status, error: G.error, createdAt: G.createdAt }).from(G).where(inArray(G.id, ids)).orderBy(asc(G.createdAt));
+      const P = schema.threePages;
+      const pages = await db()
+        .select({ id: P.id, title: P.title, status: P.status, error: P.error })
+        .from(P)
+        .where(and(eq(P.userId, user.id), inArray(P.id, ids)))
+        .orderBy(asc(P.createdAt));
       const late = Date.now() > until;
-      // Not before every job is done, nor while the chat is answering something else.
-      if ((rows.some((r) => !JOB_DONE.has(r.status)) && !late) || busy.has(sessionId)) {
+      // Not before every job and 3D page is done, nor while the chat is answering something else.
+      if (((rows.some((r) => !JOB_DONE.has(r.status)) || pages.some((p) => p.status === "pending")) && !late) || busy.has(sessionId)) {
         watches.set(sessionId, { ids, timer: setTimeout(tick, WATCH_EVERY_MS) });
         return;
       }
       watches.delete(sessionId);
       const line = (r: (typeof rows)[number]) =>
         `${JOB_LABEL[r.kind] ?? r.kind} ${r.status === "succeeded" ? "done" : r.status === "failed" ? `failed${r.error ? ` (${clip(r.error, 120)})` : ""}` : "still running"}`;
-      const text = `${late ? "Waited 45 minutes" : "Jobs finished"}: ${rows.map(line).join(", ") || "none found"}. Carry on (sent automatically).`;
+      const pageLine = (p: (typeof pages)[number]) =>
+        `3D page${p.title ? ` "${clip(p.title, 60)}"` : ""} ${p.status === "ready" ? "ready" : p.status === "failed" ? `failed${p.error ? ` (${clip(p.error, 120)})` : ""}` : "still being written"}`;
+      const text = `${late ? "Waited 45 minutes" : "Jobs finished"}: ${[...rows.map(line), ...pages.map(pageLine)].join(", ") || "none found"}. Carry on (sent automatically).`;
       // Their results show in the chat, numbered; the assistant gets the same numbers.
       const A = schema.assets;
       const files = rows.length ? await db().select().from(A).where(inArray(A.generationId, rows.map((r) => r.id))).orderBy(asc(A.createdAt)) : [];
@@ -2068,9 +2109,10 @@ function watchJobs(user: User, sessionId: string, ids: string[]) {
       const listed = jobs.flatMap((j) => j.items.map((x) => `${x.n} = ${x.type}, generation ${j.generationId}, asset ${x.assetId}`));
       const goThere =
         "[Then take the person to where the work is: if you put the results into something (a Studio project, an episode, a design, a board), open that page with open_page once you're done changing it.]";
-      const note = listed.length
+      const pageNote = pages.length ? ` [3D pages: ${pages.map((p) => `${p.id} (${p.status}) at /3d/${p.id}`).join("; ")}. Link a ready one as [title](/3d/<id>); open it with open_page if it's what they should look at.]` : "";
+      const note = (listed.length
         ? `[The results show in the chat above this message as numbered thumbnails (each links to its page): ${listed.join("; ")}. Refer to them by these numbers. Then take the person to where the work is: if you put the results into something (a Studio project, an episode, a design, a board), open that page with open_page once you're done changing it; if one result is what they should look at (e.g. a single finished video), open /library/<generation id>.]`
-        : goThere;
+        : goThere) + pageNote;
       await runTurn(user, sessionId, text, () => {}, { jobs, note });
     } catch (e) {
       watches.delete(sessionId);

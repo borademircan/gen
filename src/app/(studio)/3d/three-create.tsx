@@ -13,6 +13,46 @@ const RESOLUTIONS = ["720p", "1080p"];
 
 export type VideoChoice = { duration: number; ratio: string; resolution: string };
 
+const ROUNDS = [0, 1, 2, 3, 5];
+
+/** Versions of a new page written side by side; a judge picks the best one (before any fix rounds). */
+export function VersionsSelect({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  return (
+    <Select
+      value={value}
+      onChange={(e) => onChange(Number(e.target.value))}
+      aria-label="Versions"
+      title="Versions: several Claude writers make the page side by side, each its own way; Gen runs them all and a judge keeps the best"
+      className="w-32"
+    >
+      {[1, 2, 3].map((n) => (
+        <option key={n} value={n}>
+          {n === 1 ? "1 version" : `Best of ${n}`}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+/** Fix rounds for a page: after writing it, Gen runs it and Claude fixes what it sees, this many times. */
+export function RoundsSelect({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  return (
+    <Select
+      value={value}
+      onChange={(e) => onChange(Number(e.target.value))}
+      aria-label="Fix rounds"
+      title="Fix rounds: after writing the page, Gen runs it and Claude fixes errors and anything that looks off, this many times (each round adds a minute or two)"
+      className="w-36"
+    >
+      {ROUNDS.map((n) => (
+        <option key={n} value={n}>
+          {n === 0 ? "No fix rounds" : `${n} fix round${n === 1 ? "" : "s"}`}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
 /** Video settings shared by a new 3D video and recording a page. */
 export function VideoSettings({ value, onChange }: { value: VideoChoice; onChange: (v: VideoChoice) => void }) {
   return (
@@ -52,6 +92,8 @@ export function ThreeCreate() {
   // Gen's one Fast / Best setting (also in the sidebar); the request sends it so this page gets what it shows.
   const [quality, setQuality] = useClaudeQuality();
   const [video, setVideo] = useState<VideoChoice>({ duration: 10, ratio: "16:9", resolution: "720p" });
+  const [rounds, setRounds] = useState(0);
+  const [variants, setVariants] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,7 +102,7 @@ export function ThreeCreate() {
     setError(null);
     const req =
       mode === "page"
-        ? fetch("/api/three", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, quality }) })
+        ? fetch("/api/three", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, quality, rounds, variants }) })
         : fetch("/api/three/video", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, quality, ...video }) });
     const res = await req.catch(() => null);
     const data = (await res?.json().catch(() => ({}))) as { page?: { id: string }; generation?: { id: string }; error?: string } | undefined;
@@ -110,6 +152,13 @@ export function ThreeCreate() {
           {quality === "fast" ? "Fast: Claude writes it straight away." : "Best: Claude thinks it through first, so detailed or very interactive scenes come out better, but it takes longer."}{" "}
           Free on your Claude plan.
         </p>
+        <div className="flex shrink-0 items-center gap-2">
+        {mode === "page" && (
+          <>
+            <VersionsSelect value={variants} onChange={setVariants} />
+            <RoundsSelect value={rounds} onChange={setRounds} />
+          </>
+        )}
         <IconButton
           icon="generate"
           label={mode === "page" ? "Make the page" : "Make the video"}
@@ -119,6 +168,7 @@ export function ThreeCreate() {
           disabled={busy || !prompt.trim()}
           onClick={make}
         />
+        </div>
       </div>
       {error && <p className="text-caption text-danger">{error}</p>}
     </div>

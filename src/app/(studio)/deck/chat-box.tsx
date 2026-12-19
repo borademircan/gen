@@ -345,6 +345,19 @@ const TYPES: TypeDef[] = [
         f.push(sel("dur", "Length", "clock", THREE_DURATIONS.map((d) => ({ value: String(d), label: `${d} s` })), { def: "10" }));
         f.push(sel("ratio", "Aspect ratio", "grid", THREE_RATIOS.map((r) => ({ value: r, label: r, glyph: ratioGlyph(r) }))));
         f.push(sel("res", "Size", "parameters", ["720p", "1080p"].map((r) => ({ value: r, label: r }))));
+      } else {
+        f.push(
+          sel("variants", "Versions", "layers", [1, 2, 3].map((n) => ({ value: String(n), label: n === 1 ? "1 version" : `Best of ${n}`, short: n === 1 ? "1 version" : `Best of ${n}` })), {
+            def: "1",
+            tip: "Several Claude writers make the page side by side; Gen runs them all and a judge keeps the best",
+          }),
+        );
+        f.push(
+          sel("rounds", "Fix rounds", "refresh", [0, 1, 2, 3, 5].map((n) => ({ value: String(n), label: n === 0 ? "No fix rounds" : `${n} fix round${n === 1 ? "" : "s"}`, short: n === 0 ? "No fixes" : `${n} fix${n === 1 ? "" : "es"}` })), {
+            def: "0",
+            tip: "After writing the page, Gen runs it and Claude fixes errors and anything that looks off, this many times",
+          }),
+        );
       }
       f.push(text("prompt", "Description", "Describe the 3D scene…", 2000, { main: true, required: true }));
       return f;
@@ -356,7 +369,7 @@ const TYPES: TypeDef[] = [
       const res = await fetch(video ? "/api/three/video" : "/api/three", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(video ? { prompt, duration: Number(str(v, "dur")) || 10, ratio: str(v, "ratio") || "16:9", resolution: str(v, "res") || "720p" } : { prompt }),
+        body: JSON.stringify(video ? { prompt, duration: Number(str(v, "dur")) || 10, ratio: str(v, "ratio") || "16:9", resolution: str(v, "res") || "720p" } : { prompt, rounds: Number(str(v, "rounds")) || 0, variants: Number(str(v, "variants")) || 1 }),
       }).catch(() => null);
       const d = (await res?.json().catch(() => ({}))) as { page?: { id: string }; generation?: { id: string }; error?: string } | undefined;
       if (d?.page) return { ok: true, note: `3D page: ${prompt.slice(0, 60)}`, open: `/3d/${d.page.id}` };

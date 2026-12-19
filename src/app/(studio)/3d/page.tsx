@@ -38,7 +38,7 @@ export default async function ThreeDPage() {
                 </p>
                 <p className="line-clamp-2 text-caption text-ink-muted">{p.parentId ? `Change: ${p.prompt}` : p.prompt}</p>
                 <p className="text-caption text-ink-faint">
-                  {p.status === "pending" ? "Claude is writing it…" : p.status === "failed" ? "Failed" : new Date(p.createdAt).toLocaleDateString()}
+                  {p.status === "pending" ? (p.progress?.step ?? "Starting…") : p.status === "failed" ? "Failed" : new Date(p.createdAt).toLocaleDateString()}
                 </p>
               </Link>
               <div className="absolute top-2 right-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
