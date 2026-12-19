@@ -19,7 +19,10 @@ COPY --from=build --chown=node:node /app/public ./public
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 # ffmpeg: the /media route grabs a still frame from each video as its poster.
-RUN apk add --no-cache ffmpeg && mkdir -p /data/media && chown node:node /data/media
+# Chromium + Mesa: 3D pages are run here headless for their fix rounds and to compare versions
+# (lib/animation/render's inspectThreePage), with WebGL drawn in software like the worker's.
+RUN apk add --no-cache ffmpeg chromium font-noto mesa-gl mesa-egl mesa-dri-gallium && fc-cache -f && mkdir -p /data/media && chown node:node /data/media
+ENV CHROME_PATH=/usr/bin/chromium-browser
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

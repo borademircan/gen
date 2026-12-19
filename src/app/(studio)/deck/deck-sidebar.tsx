@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Icon, cn, type IconName } from "@/components/ui";
 import { RibbonLogo } from "@/app/landing/ribbon-logo";
 import { QUALITY_TIP, useClaudeQuality } from "@/components/claude-quality";
@@ -11,6 +11,29 @@ import { CollapseButton } from "../collapse-button";
 import { firstFew } from "./menu";
 
 const NAV_COOKIE = "gen-nav";
+
+// Which of the menu's groups are folded (Library, Tools), kept in this browser.
+const FOLDED_KEY = "gen-nav-folded";
+type Group = "library" | "tools";
+const subscribeFolded = (on: () => void) => {
+  window.addEventListener(FOLDED_KEY, on);
+  window.addEventListener("storage", on);
+  return () => {
+    window.removeEventListener(FOLDED_KEY, on);
+    window.removeEventListener("storage", on);
+  };
+};
+function useFolded(): [string, (g: Group) => void] {
+  const folded = useSyncExternalStore(subscribeFolded, () => window.localStorage.getItem(FOLDED_KEY) ?? "", () => "");
+  const toggle = (g: Group) => {
+    const set = new Set(folded.split(",").filter(Boolean));
+    if (set.has(g)) set.delete(g);
+    else set.add(g);
+    window.localStorage.setItem(FOLDED_KEY, [...set].join(","));
+    window.dispatchEvent(new Event(FOLDED_KEY));
+  };
+  return [folded, toggle];
+}
 
 /** The other screens: listed here and under "Open" in the gallery's type menu. */
 export const PLACES: { href: string; label: string; icon: IconName }[] = [
@@ -46,6 +69,23 @@ export function DeckSidebar({
   const sp = useSearchParams();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(initialCollapsed);
+  const [foldedList, toggleFold] = useFolded();
+  const folded = (g: Group) => foldedList.split(",").includes(g);
+  // A folded group's header; in the icon-only menu there are no headers and every row shows.
+  const groupHead = (g: Group, title: string) => (
+    <button
+      type="button"
+      aria-expanded={!folded(g)}
+      onClick={() => toggleFold(g)}
+      className="flex items-center gap-1 px-2.5 pb-1 text-micro font-medium tracking-wider text-ink-faint uppercase transition-colors hover:text-ink md:group-data-[collapsed=true]:hidden"
+    >
+      <Icon name={folded(g) ? "chevronRight" : "chevronDown"} className="size-3" />
+      {title}
+    </button>
+  );
+  // Rows of a folded group are hidden, except the page you're on (and all of them in the icon-only menu).
+  // (The wrapper holds the only display class, since cn doesn't merge "flex" and "hidden".)
+  const foldWrap = (g: Group, active: boolean) => (folded(g) && !active ? "hidden flex-col md:group-data-[collapsed=true]:flex" : "flex flex-col");
   const [phoneOpen, setPhoneOpen] = useState(false);
   const home = path === "/";
   const view = home ? (sp.get("view") ?? (sp.get("project") ? "project" : "all")) : null;
@@ -172,19 +212,31 @@ export function DeckSidebar({
       </div>
 
       <nav aria-label="Views" className="flex flex-col gap-0.5">
-        {viewLink("/", "all", "grid", "All work")}
-        {viewLink("/?view=private", "private", "lock", "Private")}
-        {viewLink("/?view=uploads", "uploads", "upload", "Uploads")}
+        {groupHead("library", "Library")}
+        {(
+          [
+            ["/", "all", "grid", "All work"],
+            ["/?view=private", "private", "lock", "Private"],
+            ["/?view=uploads", "uploads", "upload", "Uploads"],
+          ] as const
+        ).map(([href, key, icon, text]) => (
+          <div key={key} className={foldWrap("library", view === key)}>
+            {viewLink(href, key, icon, text)}
+          </div>
+        ))}
       </nav>
 
       <nav aria-label="Open" className="flex flex-col gap-0.5">
+        {groupHead("tools", "Tools")}
         {PLACES.map((p) => {
           const active = path === p.href || path.startsWith(`${p.href}/`);
           return (
-            <Link key={p.href} href={p.href} aria-current={active ? "page" : undefined} data-tip={collapsed ? p.label : undefined} data-tip-pos="end" className={row(active)}>
-              <Icon name={p.icon} className="size-4 shrink-0" />
-              <span className={label}>{p.label}</span>
-            </Link>
+            <div key={p.href} className={foldWrap("tools", active)}>
+              <Link href={p.href} aria-current={active ? "page" : undefined} data-tip={collapsed ? p.label : undefined} data-tip-pos="end" className={row(active)}>
+                <Icon name={p.icon} className="size-4 shrink-0" />
+                <span className={label}>{p.label}</span>
+              </Link>
+            </div>
           );
         })}
       </nav>
