@@ -32,7 +32,6 @@ export default async function ThreeDPageView({ params }: PageProps<"/3d/[id]">) 
       <PageHeader
         title={page.title}
         description={<span className="line-clamp-2">{page.parentId ? `Change: ${page.prompt}` : page.prompt}</span>}
-        className="mb-0!"
       />
       <RefreshWhileWriting active={page.status === "pending"} />
       {page.status === "pending" && (

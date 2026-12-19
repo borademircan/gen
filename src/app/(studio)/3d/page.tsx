@@ -17,7 +17,6 @@ export default async function ThreeDPage() {
         eyebrow="3D"
         title="3D"
         description="Describe a 3D scene. Claude builds it with three.js as a page you can explore, or as a video for the library."
-        className="mb-0!"
       />
       <ThreeCreate />
       <RefreshWhileWriting active={pages.some((p) => p.status === "pending")} />
