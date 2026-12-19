@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { AssetView } from "@/lib/generations";
 import { ButtonGroup, Icon, IconButton, IconLink, iconButtonClass } from "@/components/ui";
 import { AssetPreview } from "../../generation-card";
+import { PanoramaViewer } from "@/components/panorama-viewer";
 
 /**
  * The generation detail page, shown as a fullscreen box over everything: the result on the
@@ -49,15 +50,31 @@ export function DetailModal({ stage, children }: { stage: ReactNode; children: R
 export type StageAsset = AssetView & { canStart: boolean };
 
 /** The result area: one output at a time (thumbnails to switch), images zoomable. */
-export function AssetStage({ assets, alt, text, empty }: { assets: StageAsset[]; alt: string; text?: unknown; empty: ReactNode }) {
+export function AssetStage({
+  assets,
+  alt,
+  text,
+  empty,
+  panorama = false,
+}: {
+  assets: StageAsset[];
+  alt: string;
+  text?: unknown;
+  empty: ReactNode;
+  /** 360° equirectangular images: shown in the 360° viewer, with a switch to the flat image. */
+  panorama?: boolean;
+}) {
   const [index, setIndex] = useState(0);
+  const [look, setLook] = useState(true);
   const a = assets[Math.min(index, assets.length - 1)];
   if (!a) return <div className="flex flex-1 items-center justify-center p-6 text-body text-ink-muted">{empty}</div>;
 
   return (
     <>
       <div className="relative flex min-h-0 flex-1 items-center justify-center">
-        {a.type === "image" ? (
+        {a.type === "image" && panorama && look ? (
+          <PanoramaViewer key={a.id} src={a.url} className="absolute inset-0" />
+        ) : a.type === "image" ? (
           <ZoomableImage key={a.id} src={a.url} alt={alt} width={a.width} height={a.height} />
         ) : (
           <div className="max-h-full w-full max-w-4xl overflow-auto p-6">
@@ -85,6 +102,9 @@ export function AssetStage({ assets, alt, text, empty }: { assets: StageAsset[];
             </button>
           ))}
         <span className="flex-1" />
+        {panorama && a.type === "image" && (
+          <IconButton icon={look ? "image" : "circle"} label={look ? "Show the flat image" : "Look around in 360°"} onClick={() => setLook((v) => !v)} />
+        )}
         <a href={a.url.startsWith("/media/") ? `${a.url}?download=1` : a.url} download aria-label="Download" data-tip="Download" className={iconButtonClass()}>
           <Icon name="download" className="size-[18px]" />
         </a>

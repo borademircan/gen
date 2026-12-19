@@ -250,6 +250,12 @@ export function toFalInput(
   }
 }
 
+/** Runs a fal endpoint to completion (queue, then result) for a step inside another job. */
+export async function falRun<T>(endpoint: string, input: Record<string, unknown>): Promise<T> {
+  const res = await withFalErrors(() => fal().subscribe(endpoint, { input, logs: false }));
+  return res.data as T;
+}
+
 /** Uploads bytes to fal's storage and returns a URL fal's models can read. */
 export async function uploadToFal(file: StartImage, name?: string): Promise<string> {
   return uploadStartImage(file, name);

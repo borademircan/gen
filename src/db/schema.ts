@@ -51,6 +51,8 @@ export type ModelCapabilities = {
   imageSizes?: string[];
   /** LoRA weights always applied by this model (e.g. 360° panoramas), and the phrase that triggers them. */
   builtInLora?: { url: string; scale: number; trigger: string };
+  /** 360° equirectangular panoramas: the worker seals the left/right seam (lib/panorama), and Gen shows them in a 360° viewer. */
+  panorama?: boolean;
   aspectRatios?: string[]; // image models that take aspect_ratio instead of image_size
   maxImages?: number;
   supportsAudio?: boolean;

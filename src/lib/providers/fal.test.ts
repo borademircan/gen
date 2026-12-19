@@ -10,7 +10,7 @@ describe("toFalInput: 360° panorama model", () => {
     const body = toFalInput(panorama, { prompt: "a mountain temple at sunrise", imageSize: "panorama_2_1", numImages: 1 }) as Record<string, unknown>;
     expect(body.loras).toEqual([{ path: lora.url, scale: 1 }]);
     expect(body.prompt).toBe("equirectangular 360 degree panorama, a mountain temple at sunrise");
-    expect(body.image_size).toEqual({ width: 1920, height: 960 });
+    expect(body.image_size).toEqual({ width: 1536, height: 768 });
   });
 
   it("doesn't repeat the trigger when the prompt has it", () => {

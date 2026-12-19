@@ -213,11 +213,13 @@ const LORA_MODELS: NewModel[] = [
     endpoint: "fal-ai/flux-lora",
     kind: "image",
     name: "360° panorama (FLUX)",
-    description: "Equirectangular 360° panoramas (1920×960) from a prompt, for 360° viewers and VR. FLUX dev with a 360° LoRA. ≈ $0.07 per image.",
+    description: "Equirectangular 360° panoramas (1536×768) from a prompt, with the left and right edges joined, for 360° viewers and VR. FLUX dev with a 360° LoRA. ≈ $0.14 per image.",
     tier: "budget",
-    pricing: { unit: "megapixel", usd: 0.035, roundUp: true },
+    // Two fal calls at $0.035/MP each on the same size: the panorama, then the seam repaint.
+    pricing: { unit: "megapixel", usd: 0.07, roundUp: true },
     capabilities: {
       imageSizes: ["panorama_2_1"],
+      panorama: true,
       maxImages: 4,
       builtInLora: {
         url: "https://huggingface.co/Akbartus/Flux360-LORA/resolve/main/equirectangular_flux_lora_v3_000003072.safetensors",
@@ -226,7 +228,7 @@ const LORA_MODELS: NewModel[] = [
       },
     },
     priceSource:
-      "fal.ai/models/fal-ai/flux-lora — $0.035/MP, rounded up per image: 1920×960 is 1.84 MP, so 2 MP = $0.07 (checked 2026-12-19). LoRA: huggingface.co/Akbartus/Flux360-LORA (FLUX.1-dev non-commercial licence)",
+      "fal.ai/models/fal-ai/flux-lora and fal-ai/flux-lora-fill — $0.035/MP each, rounded up per image: 1536×768 is 1.18 MP, so 2 MP = $0.07 per call, $0.14 for both (checked 2026-12-19). LoRA: huggingface.co/Akbartus/Flux360-LORA (FLUX.1-dev non-commercial licence)",
     sortOrder: 18,
   },
   {

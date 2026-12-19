@@ -11,6 +11,7 @@ import { enqueuePoll, QUEUE_NAME, redisConnection, type PollJob, type SubmitJob 
 import { zipSync } from "fflate";
 import { loadAllPhotos, loadReferenceImages } from "@/lib/characters";
 import { uploadToFal } from "@/lib/providers/fal";
+import { sealPanoramaSeam } from "@/lib/panorama";
 import { needsRehost, singleLayoutLora } from "@/lib/loras";
 import { refreshSecrets, secret } from "@/lib/secrets";
 import { audioDurationSeconds } from "@/lib/audio";
@@ -384,7 +385,17 @@ async function finalize(gen: Generation, model: Model) {
 
   try {
     for (const [i, o] of outputs.entries()) {
-      const data = o.data ?? (await download(o.url!));
+      let data = o.data ?? (await download(o.url!));
+      const lora = model.capabilities.builtInLora;
+      if (model.capabilities.panorama && lora && o.contentType.startsWith("image/")) {
+        // Join the left and right edges; if that step fails, keep the image as it came.
+        const p = (gen.inputs as ImageInputs).prompt;
+        const prompt = p.toLowerCase().includes(lora.trigger) ? p : `${lora.trigger}, ${p}`;
+        data = await sealPanoramaSeam(data, { prompt, lora }).then(
+          (s) => s.data,
+          (e: unknown) => (console.warn(`[worker] ${gen.id}: couldn't seal the panorama's seam: ${msg(e)}`), data),
+        );
+      }
       // Trust the bytes over the provider's label (fal calls some PNGs JPEG).
       const contentType = (o.contentType.startsWith("image/") && imageTypeOf(data)) || o.contentType;
       const key = `generations/${gen.id}/${i}.${extForContentType(contentType)}`;

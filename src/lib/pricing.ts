@@ -12,7 +12,7 @@ export const IMAGE_SIZES = {
   landscape_4_3: [1024, 768],
   landscape_16_9: [1024, 576],
   /** 2:1 equirectangular 360° panorama: not a fal preset, sent as { width, height } (lib/providers/fal). */
-  panorama_2_1: [1920, 960],
+  panorama_2_1: [1536, 768],
 } as const;
 
 /** fal's own image_size presets; any other size goes to fal as { width, height }. */
@@ -27,7 +27,7 @@ export const IMAGE_SIZE_LABELS: Record<ImageSize, string> = {
   portrait_16_9: "Portrait 9:16 (576×1024)",
   landscape_4_3: "Landscape 4:3 (1024×768)",
   landscape_16_9: "Landscape 16:9 (1024×576)",
-  panorama_2_1: "360° panorama (1920×960)",
+  panorama_2_1: "360° panorama (1536×768)",
 };
 
 /** Cost of `count` images at the given size, in micro-dollars. */
