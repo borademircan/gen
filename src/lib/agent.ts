@@ -42,7 +42,7 @@ import {
   listModels,
 } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
-import { createThreePage, getThreePage, makeThreePageVideo } from "@/lib/three/pages";
+import { createThreePage, getThreePage, makeThreePageVideo, screenshotThreePage } from "@/lib/three/pages";
 import { importStock, searchStock } from "@/lib/stock";
 import { IMAGE_EFFECTS, indexToPlaceAfter } from "@/lib/studio-timeline";
 import {
@@ -90,7 +90,8 @@ const MAX_BATCH = 50;
 export const MAX_MESSAGE_CHARS = 4000;
 const SERVER = "gen";
 
-type ToolResult = { content: string; isError?: boolean };
+/** images: pictures Claude sees with the result (e.g. a screenshot); never saved with the chat. */
+type ToolResult = { content: string; isError?: boolean; images?: { data: Buffer; mimeType: string }[] };
 /** `waiting`: a skill checkpoint or a question was reached this turn, so it ends there (no more tools, no automatic continue). */
 type Ctx = { user: User; sessionId: string; waiting?: boolean; startedAt?: Date; wakeOn?: string[] };
 
@@ -127,7 +128,7 @@ Working rules:
 Other pages you can act on:
 - Voice: quote_speech makes speech on its own (saved to the library). Music: quote_song makes a Suno song or instrumental on its own (two takes). Inside a Studio project use quote_studio_voice / quote_studio_music instead.
 - Changing an image: quote_edit_image, mode "revise" for a change to the whole picture, "inpaint" to redraw only boxed areas (you can't paint, so give generous boxes around the thing to change). An Animation video: edit_animation changes one scene (get_generation lists them) or the whole video, free. quote_video also takes an end frame and, for Animation, voice-over and music on or off, the music engine, the person's own lines or voice, and their own voice or music tracks.
-- 3D: make_3d_page has Claude write an interactive three.js page from a description (free; link it as [title](/3d/<id>)); get_3d_page tells whether a page is still being written, ready or failed (3D page ids aren't jobs, so get_generation doesn't know them); to report back when it's ready, call wait_for_jobs with its id (it waits for free work too); record_3d_page records a finished one to a video in the library (free). For a 3D video straight from a prompt, quote_video with the "three-video" model.
+- 3D: make_3d_page has Claude write an interactive three.js page from a description (free; link it as [title](/3d/<id>)); get_3d_page tells whether a page is still being written, ready or failed (3D page ids aren't jobs, so get_generation doesn't know them); to report back when it's ready, call wait_for_jobs with its id (it waits for free work too); record_3d_page records a finished one to a video in the library (free); screenshot_3d_page takes a still of one (saved to the library, and you see it), so you can check a page or give the person a picture of it. make_3d_page with kind "panorama" makes a 360° world to look around in from inside. For a 3D video straight from a prompt, quote_video with the "three-video" model.
 - Jobs: cancel_generation stops one when asked; quote_rerun runs one again with the same settings.
 - Characters and avatars: quote_train_character makes a new character from 10+ library photos of one person (only with their stated permission); create_avatar / update_avatar make or change an avatar (several faces, a voice).
 - Library: list_folders, create_folder, add_to_folder, remove_from_folder, set_private; delete_generation, delete_studio_project and delete_folder don't delete: they make a delete card the person confirms with its button, then run_quote deletes. get_spending answers what's been spent.
@@ -545,7 +546,21 @@ const TOOLS = {
   make_3d_page: {
     description:
       "Starts an interactive 3D page (three.js) that Claude writes from the description: a scene the person can orbit, zoom and click, viewed on Gen's 3D page. rounds (0-5, default 0): fix rounds after the first version, where Gen runs the page and Claude fixes its errors and anything that looks off; use 2-3 for large or detailed scenes, or when the person asks for it to be checked or polished. variants (1-3, default 1): versions written side by side, each its own way; Gen runs them and a judge keeps the best (use 2-3 when the look matters or the person wants options weighed). Free; takes a minute or two, plus a minute or two per version and round; get_3d_page shows its progress. Returns its id and link.",
-    shape: { prompt: z.string().max(4000), rounds: z.number().int().min(0).max(5).optional(), variants: z.number().int().min(1).max(3).optional() },
+    shape: {
+      prompt: z.string().max(4000),
+      rounds: z.number().int().min(0).max(5).optional(),
+      variants: z.number().int().min(1).max(3).optional(),
+      kind: z.enum(["scene", "panorama"]).optional().describe('"panorama": a 360° world the viewer looks around in from inside (drag to look, wheel to zoom). Default "scene": a scene to orbit.'),
+    },
+  },
+  screenshot_3d_page: {
+    description:
+      "Takes a screenshot of a finished 3D page: Gen runs it on the server for the given seconds (default 3, as it moves by itself) and saves a PNG to the library. You see the picture in the result, so use it to check how a page looks, or when the person wants a still or a thumbnail. Free. Returns the image's asset id (usable as an input image) and any errors the page reported.",
+    shape: {
+      pageId: id,
+      seconds: z.number().min(0.5).max(30).optional().describe("How long after loading to take it"),
+      ratio: z.enum(["16:9", "9:16", "1:1", "4:3"]).optional().describe("Default 16:9 (1280x720)"),
+    },
   },
   get_3d_page: {
     description: "Gets one of the person's 3D pages: whether Claude is still writing it (pending), it's ready, or it failed (with the error), its title, prompt and link. Use this for 3D page ids; get_generation is for jobs.",
@@ -1566,7 +1581,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         return json({ started: true, generation_id: g.id, note: "Free. The new version appears in the library when done." });
       }
       case "make_3d_page": {
-        const p = await createThreePage(ctx.user, { prompt: input.prompt, rounds: input.rounds, variants: input.variants });
+        const p = await createThreePage(ctx.user, { prompt: input.prompt, rounds: input.rounds, variants: input.variants, kind: input.kind });
         return json({ page_id: p.id, link: `/3d/${p.id}`, note: "Free. Claude is writing it now; it opens on the 3D page when ready. Check it with get_3d_page, or call wait_for_jobs with page_id to be told when it's ready." });
       }
       case "get_3d_page": {
@@ -1584,6 +1599,13 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
           progress: p.progress ? { step: p.progress.step, started: p.progress.startedAt.toISOString(), last_moved: p.progress.updatedAt.toISOString(), characters_written: p.progress.chars } : null,
           link: `/3d/${p.id}`,
         });
+      }
+      case "screenshot_3d_page": {
+        const s = await screenshotThreePage(ctx.user, String(input.pageId ?? ""), { seconds: input.seconds, ratio: input.ratio });
+        return {
+          content: JSON.stringify({ asset_id: s.asset.id, url: s.asset.url, width: s.width, height: s.height, page_errors: s.errors, note: "Saved to the library. The picture is attached." }),
+          images: [{ data: s.png, mimeType: "image/png" }],
+        };
       }
       case "record_3d_page": {
         const g = await makeThreePageVideo(ctx.user, String(input.pageId ?? ""), { duration: input.duration, ratio: input.ratio, resolution: input.resolution ?? "720p" });
@@ -1894,7 +1916,10 @@ function displayBlocks(m: SDKMessage): { role: "user" | "assistant"; content: un
   }
   if (m.type === "user" && Array.isArray(m.message.content)) {
     // Only tool results: they never contain a text block, so they can't count as approval.
-    const results = m.message.content.filter((b) => b.type === "tool_result");
+    // Pictures in results (screenshots) stay out of the saved chat: the text names the library asset.
+    const results = m.message.content
+      .flatMap((b) => (b.type === "tool_result" ? [b] : []))
+      .map((b) => (Array.isArray(b.content) ? { ...b, content: b.content.filter((c) => c.type !== "image") } : b));
     return results.length ? { role: "user", content: results } : null;
   }
   return null;
@@ -1968,7 +1993,8 @@ export async function runTurn(
     tools: Object.entries(TOOLS).map(([name, def]) =>
       tool(name, def.description, def.shape, async (args) => {
         const out = await runTool(ctx, name, args as Record<string, unknown>);
-        return { content: [{ type: "text" as const, text: out.content }], isError: out.isError };
+        const images = (out.images ?? []).map((i) => ({ type: "image" as const, data: i.data.toString("base64"), mimeType: i.mimeType }));
+        return { content: [{ type: "text" as const, text: out.content }, ...images], isError: out.isError };
       }),
     ),
   });

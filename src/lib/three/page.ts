@@ -100,8 +100,27 @@ const RULES = [
   "Make it look professionally designed: considered colour and lighting, a good camera angle, smooth easing.",
 ].join("\n");
 
+/** The kinds of interactive page: a scene you orbit, or a 360° panorama you look around in from inside. */
+export type PageKind = "scene" | "panorama";
+
+/** For a panorama: the viewer stands inside the scene and drags to look around in every direction. */
+function panoramaSystem(): string {
+  return [
+    "You write a single self-contained HTML file: an interactive 360° panorama built with three.js. The viewer stands at one spot inside the scene and looks around in every direction.",
+    "The scene fills the whole window (body margin 0, overflow hidden) and follows window resizes. Use renderer.setPixelRatio(Math.min(devicePixelRatio, 2)).",
+    "Build a complete surrounding world around the camera (ground, horizon, sky, near and far elements in every direction, above and below too), so no direction is empty. A big sky sphere or box with a CanvasTexture gradient or painted environment works well; add real 3D geometry near the viewer for depth.",
+    "Look-around controls: dragging (mouse and touch) turns the view (yaw any amount, pitch clamped to about ±85°), the mouse wheel and pinch change the field of view (zoom between about 30° and 90°), and the arrow keys turn too. The camera stays where it is: don't use OrbitControls around a far target and don't let it walk.",
+    "When nobody touches it, it slowly pans around by itself (and gentle scene motion, like clouds, water or lights), so it can also be recorded as a video; touching it takes over and the slow pan resumes a few seconds after the last touch.",
+    "Clicks on things in the scene may reveal or animate them where the request suggests it. Keep any UI minimal and out of the way.",
+    "Give it a short, descriptive <title>.",
+    RULES,
+    "Reply with the HTML only, starting with <!doctype html>. No explanation and no code fence.",
+  ].join("\n");
+}
+
 /** For an interactive page someone explores in the browser. */
-export function interactiveSystem(): string {
+export function interactiveSystem(kind: PageKind = "scene"): string {
+  if (kind === "panorama") return panoramaSystem();
   return [
     "You write a single self-contained HTML file: an interactive 3D page built with three.js.",
     "The scene fills the whole window (body margin 0, overflow hidden) and follows window resizes. Use renderer.setPixelRatio(Math.min(devicePixelRatio, 2)).",

@@ -88,7 +88,7 @@ export type PageCheck = { errors: string[]; shots: Buffer[] };
  * Runs a three.js page (with its import map) for a few seconds in real time, the way a person would
  * see it, for Claude's fix rounds: the same no-network rules and three.js serving as recording.
  */
-export async function inspectThreePage(html: string, o: { width?: number; height?: number; at?: number[] } = {}): Promise<PageCheck> {
+export async function inspectThreePage(html: string, o: { width?: number; height?: number; at?: number[]; png?: boolean } = {}): Promise<PageCheck> {
   const { default: puppeteer } = await import("puppeteer-core");
   const browser = await puppeteer.launch(launchOptions(true));
   const errors: string[] = [];
@@ -120,7 +120,7 @@ export async function inspectThreePage(html: string, o: { width?: number; height
     for (const t of o.at ?? [1500, 4000]) {
       await new Promise((r) => setTimeout(r, Math.max(0, t - waited)));
       waited = t;
-      shots.push(Buffer.from(await tab.screenshot({ type: "jpeg", quality: 70 })));
+      shots.push(Buffer.from(await tab.screenshot(o.png ? { type: "png" } : { type: "jpeg", quality: 70 })));
     }
     return { errors, shots };
   } finally {

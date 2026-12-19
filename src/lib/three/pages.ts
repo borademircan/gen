@@ -7,7 +7,8 @@ import { inspectThreePage } from "@/lib/animation/render";
 import { applyEdits, EDIT_FORMAT, extractHtml } from "@/lib/animation/source";
 import { runClaude } from "@/lib/claude-cli";
 import { createVideoGeneration, InputError } from "@/lib/generations";
-import { editRules, interactiveSystem, pageTitle, withThreeImports } from "@/lib/three/page";
+import { editRules, interactiveSystem, pageTitle, withThreeImports, type PageKind } from "@/lib/three/page";
+import { createUpload } from "@/lib/uploads";
 
 // 3D pages: Claude writes an interactive three.js page from a prompt (on your Claude plan, so free).
 // It's written here in the app, in the background: the page shows "writing" until it's done. A change
@@ -124,6 +125,8 @@ const promptInput = z.object({
   quality,
   rounds,
   variants: z.number().int().min(1).max(MAX_VARIANTS).optional(),
+  /** "panorama": a 360° world you look around in from inside; otherwise a scene you orbit. */
+  kind: z.enum(["scene", "panorama"]).optional(),
 });
 
 const NO_CHANGES = "NO CHANGES";
@@ -134,14 +137,14 @@ const NO_CHANGES = "NO CHANGES";
  * screenshots and errors and picks one. With one version (or if running or judging fails) that's
  * the page. Writers that fail are left out; the page fails only if none wrote a page.
  */
-async function bestOf(id: string, prompt: string, n: number, q: "fast" | "best" | undefined): Promise<string> {
+async function bestOf(id: string, prompt: string, n: number, q: "fast" | "best" | undefined, kind: PageKind = "scene"): Promise<string> {
   setStep(id, n === 1 ? "Claude is writing the page" : `Claude is writing ${n} versions side by side`);
   let done = 0;
   const nudge = (i: number) =>
     n === 1 ? "" : `\n\n(Version ${i + 1} of ${n}: ${["take the most natural approach", "take a clearly different visual approach: other composition, palette and camera", "take a bold, unexpected but fitting approach"][i] ?? ""}.)`;
   const written = await Promise.allSettled(
     Array.from({ length: n }, (_, i) =>
-      runClaude({ prompt: prompt + nudge(i), systemPrompt: interactiveSystem(), maxTurns: 1, effort: "medium", quality: q, onTextDelta: counter(id) }).finally(() => {
+      runClaude({ prompt: prompt + nudge(i), systemPrompt: interactiveSystem(kind), maxTurns: 1, effort: "medium", quality: q, onTextDelta: counter(id) }).finally(() => {
         done++;
         if (n > 1 && done < n) {
           const p = progress.get(id);
@@ -236,8 +239,10 @@ export async function createThreePage(user: User, raw: unknown): Promise<ThreePa
   const { prompt } = parsed.data;
   const [row] = await db().insert(threePages).values({ userId: user.id, prompt }).returning();
   write(row.id, async () => {
-    const html = await bestOf(row.id, prompt, parsed.data.variants ?? 1, parsed.data.quality);
-    return fixRounds(row.id, html, prompt, parsed.data.rounds ?? 0, parsed.data.quality);
+    const kind = parsed.data.kind ?? "scene";
+    const html = await bestOf(row.id, prompt, parsed.data.variants ?? 1, parsed.data.quality, kind);
+    const goal = kind === "panorama" ? `a 360° panorama you look around in from inside: ${prompt}` : prompt;
+    return fixRounds(row.id, html, goal, parsed.data.rounds ?? 0, parsed.data.quality);
   });
   return view(row);
 }
@@ -312,4 +317,27 @@ export async function createThreeVideo(user: User, raw: unknown) {
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
   const { quality: q, ...rest } = parsed.data;
   return createVideoGeneration(user, { modelId: "three-video", generateAudio: false, ...rest }, { meta: q ? { quality: q } : {} });
+}
+
+const SHOT_SIZES = { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [1024, 1024], "4:3": [1200, 900] } as const;
+const shotInput = z.object({
+  seconds: z.number().min(0.5).max(30).default(3),
+  ratio: z.enum(["16:9", "9:16", "1:1", "4:3"]).default("16:9"),
+});
+
+/**
+ * A still of a finished 3D page: Gen runs it on the server (no network, software WebGL), waits the
+ * given seconds, and saves a PNG to the library. Returns the image too, so the Assistant can see it.
+ */
+export async function screenshotThreePage(user: User, id: string, raw: unknown) {
+  const parsed = shotInput.safeParse(raw ?? {});
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const html = await threePageHtml(user, id);
+  if (!html) throw new InputError("That 3D page isn't ready yet (or doesn't exist)");
+  const [width, height] = SHOT_SIZES[parsed.data.ratio];
+  const check = await inspectThreePage(withThreeImports(html), { width, height, at: [Math.round(parsed.data.seconds * 1000)], png: true });
+  const png = check.shots[0];
+  if (!png) throw new Error("Gen couldn't take the screenshot");
+  const asset = await createUpload(user, new File([new Uint8Array(png)], "3d-page.png", { type: "image/png" }));
+  return { asset, png, width, height, errors: check.errors };
 }
