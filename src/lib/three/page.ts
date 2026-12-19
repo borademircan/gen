@@ -22,9 +22,9 @@ export function withThreeImports(html: string): string {
  * The Content-Security-Policy a 3D page is served with: its own sandbox (no cookies, no Gen API, no
  * navigating the window that shows it) and no network apart from three.js on `origin`.
  */
-export function pageCsp(origin: string): string {
+export function pageCsp(origin: string, opts: { sandbox?: boolean } = { sandbox: true }): string {
   return [
-    "sandbox allow-scripts allow-pointer-lock",
+    ...(opts.sandbox ? ["sandbox allow-scripts allow-pointer-lock"] : []),
     "default-src 'none'",
     `script-src 'unsafe-inline' ${origin}${THREE_BASE}`,
     "style-src 'unsafe-inline'",
@@ -34,6 +34,18 @@ export function pageCsp(origin: string): string {
     "connect-src data: blob:",
     "worker-src blob:",
   ].join("; ");
+}
+
+/**
+ * The page for an <iframe srcdoc> on Gen (nginx forbids framing any URL of the site): the import map,
+ * and the same policy as a <meta> tag. A <meta> policy can't hold `sandbox`: the iframe's sandbox
+ * attribute does that part.
+ */
+export function framedPage(html: string, origin: string): string {
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${pageCsp(origin, { sandbox: false })}">`;
+  const page = withThreeImports(html);
+  const head = page.match(/<head[^>]*>/i);
+  return head ? page.replace(head[0], `${head[0]}${meta}`) : meta + page;
 }
 
 /** The page's <title>, cleaned up, for its name in Gen. */

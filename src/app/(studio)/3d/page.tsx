@@ -11,7 +11,7 @@ export default async function ThreeDPage() {
   const user = await requireUser();
   const pages = await listThreePages(user);
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 pb-36">
       <PageHeader
         icon="model"
         eyebrow="3D"

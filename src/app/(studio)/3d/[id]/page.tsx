@@ -1,20 +1,25 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
-import { getThreePage } from "@/lib/three/pages";
+import { framedPage } from "@/lib/three/page";
+import { publicOrigin } from "@/lib/three/origin";
+import { getThreePage, threePageHtml } from "@/lib/three/pages";
 import { Icon, IconLink, Notice, PageHeader, Spinner } from "@/components/ui";
 import { RefreshWhileWriting } from "../refresh-while-writing";
 import { PageActions } from "./page-actions";
 
-// One 3D page, running in a sandboxed frame (its own CSP from /api/three/[id]/html, plus the iframe's).
+// One 3D page, running in a sandboxed frame: the iframe's sandbox (no origin, so no session, API or
+// navigating Gen) plus a CSP that allows no network but Gen's three.js. It's put in with srcdoc
+// because nginx sends X-Frame-Options: DENY for every URL of the site.
 export default async function ThreeDPageView({ params }: PageProps<"/3d/[id]">) {
   const { id } = await params;
   const user = await requireUser();
   const page = await getThreePage(user, id);
   if (!page) notFound();
+  const html = page.status === "ready" ? await threePageHtml(user, page.id) : null;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 pb-36">
       <div className="flex flex-wrap items-center gap-3">
         <IconLink href="/3d" icon="back" label="All 3D pages" size="sm" tip="right" />
         {page.parentId && (
@@ -41,10 +46,10 @@ export default async function ThreeDPageView({ params }: PageProps<"/3d/[id]">) 
           {page.error ?? "Something went wrong."}
         </Notice>
       )}
-      {page.status === "ready" && (
+      {html && (
         <>
           <iframe
-            src={`/api/three/${page.id}/html`}
+            srcDoc={framedPage(html, await publicOrigin())}
             title={page.title}
             sandbox="allow-scripts allow-pointer-lock"
             referrerPolicy="no-referrer"

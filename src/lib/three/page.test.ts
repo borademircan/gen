@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pageCsp, pageTitle, withThreeImports } from "./page";
+import { framedPage, pageCsp, pageTitle, withThreeImports } from "./page";
 
 const MAP = '<script type="importmap">{"imports":{"three":"/vendor/three/three.module.js","three/addons/":"/vendor/three/addons/"}}</script>';
 
@@ -37,5 +37,16 @@ describe("pageCsp", () => {
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("script-src 'unsafe-inline' https://gen.example/vendor/three/");
     expect(csp).toContain("connect-src data: blob:");
+  });
+});
+
+describe("framedPage", () => {
+  it("puts the policy before the import map and any script, without sandbox (the iframe has that)", () => {
+    const out = framedPage("<html><head><script>x()</script></head></html>", "https://gen.example");
+    const meta = out.indexOf('http-equiv="Content-Security-Policy"');
+    expect(meta).toBeGreaterThan(0);
+    expect(meta).toBeLessThan(out.indexOf("importmap"));
+    expect(out.indexOf("importmap")).toBeLessThan(out.indexOf("x()"));
+    expect(out).not.toContain("sandbox");
   });
 });
