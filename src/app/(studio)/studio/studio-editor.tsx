@@ -45,7 +45,7 @@ import { LoudnessMeter, loudnessAt, setLoudness, SoundShape, useLoudness } from 
 import { STUDIO_CHANGED } from "./studio-events";
 import { Icon, IconButton, TransitionIcon, tipAt, type IconName } from "./studio-icons";
 import { ChatToggle } from "@/components/chat-toggle";
-import { IconLink, Select, Slider, IconButton as UiButton } from "@/components/ui";
+import { IconLink, Select, Slider, Spinner, IconButton as UiButton } from "@/components/ui";
 
 type Sel = { k: "s" | "t" | "a" | "o"; i: number } | null;
 type Modal = null | { step: "menu" } | { step: "pick"; type: "video" | "image"; replace?: number } | { step: "sound" } | { step: "overlay" };
@@ -1395,8 +1395,8 @@ export function StudioEditor({
               <Level icon="music" label="Music during this scene" value={s.levels?.music ?? 1} onChange={(music) => update(sel.i, { levels: { ...s.levels, music } })} />
             </div>
           )}
+          {ov && sel && <OverlayChange key={ov.id} prompt={ov.prompt} onChange={(change) => overlayRequest("PATCH", { index: sel.i, change })} />}
         </div>
-        {ov && sel && <OverlayChange key={ov.id} prompt={ov.prompt} onChange={(change) => overlayRequest("PATCH", { index: sel.i, change })} />}
         {tr && sel && (
           <BridgeForm
             key={sel.i}
@@ -2411,15 +2411,22 @@ function OverlayChange({ prompt, onChange }: { prompt: string; onChange: (change
     if (err) setError(err);
     else setChange("");
   }
+  // On the footer's line, after the overlay's settings; the prompt it was made from is in the box's tooltip.
   return (
-    <div className={FOOTER_EXTRA}>
-      <div className="flex flex-wrap items-center gap-2">
-        <span title={prompt} className="max-w-72 min-w-0 truncate text-ink-faint">
-          {prompt}
-        </span>
-        <input value={change} onChange={(e) => setChange(e.target.value)} maxLength={2000} placeholder="Change it, e.g. make the bar red and the text larger" aria-label="Change it" className={`min-w-48 flex-1 ${MINI_FIELD}`} />
-        {busy && <span>Claude is changing it…</span>}
-        <IconButton icon="sparkles" label={busy ? "Changing the overlay…" : "Change with Claude"} tip="end" variant="primary" onClick={go} disabled={busy || change.trim().length < 3} />
+    <div className="flex min-w-56 flex-1 flex-col">
+      <div className="flex items-center gap-1.5">
+        <input
+          value={change}
+          onChange={(e) => setChange(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && !busy && change.trim().length >= 3 && go()}
+          maxLength={2000}
+          placeholder="Change it with Claude, e.g. make the bar red"
+          aria-label="Change it"
+          title={`Made from: ${prompt}`}
+          className={`min-w-0 flex-1 ${MINI_FIELD}`}
+        />
+        {busy && <Spinner className="size-3.5 shrink-0" />}
+        <IconButton size="sm" icon="sparkles" label={busy ? "Claude is changing it…" : "Change with Claude"} tip="end" variant="primary" onClick={go} disabled={busy || change.trim().length < 3} />
       </div>
       {error && (
         <p role="alert" className="pt-1 text-danger">
