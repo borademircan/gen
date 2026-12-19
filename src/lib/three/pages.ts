@@ -36,6 +36,10 @@ export type ThreePage = {
   /** "blender": a Blender model (its viewer is the page); renderUrl is its Cycles still and modelUrl its GLB. */
   engine: "three" | "panorama" | "blender";
   renderUrl: string | null;
+  /** A small still for the list, made once the page is ready. */
+  thumbUrl: string | null;
+  /** Its thumbnail is queued or being made. */
+  thumbComing: boolean;
   modelUrl: string | null;
   /** While it's being made: the step it's on, when that last moved, and how much Claude has written in it. */
   progress: (ThreeProgress & { secondsIn: number; secondsSinceMoved: number }) | null;
@@ -81,6 +85,8 @@ function view(row: typeof threePages.$inferSelect): ThreePage {
     createdAt: row.createdAt,
     engine: row.engine,
     renderUrl: row.renderKey ? publicUrl(row.renderKey) : null,
+    thumbUrl: row.thumbKey ? publicUrl(row.thumbKey) : null,
+    thumbComing: thumbs.queued.has(row.id),
     modelUrl: row.engine === "blender" && row.status === "ready" ? publicUrl(modelKey(row.id)) : null,
     progress: row.status === "pending" && !stale ? withAges(progress.get(row.id)) : null,
   };
@@ -96,6 +102,8 @@ async function own(user: User, id: string) {
 
 export async function listThreePages(user: User): Promise<ThreePage[]> {
   const rows = await db().select().from(threePages).where(eq(threePages.userId, user.id)).orderBy(desc(threePages.createdAt));
+  // Pages made before thumbnails existed (or while the server restarted) get theirs now, one at a time.
+  for (const r of rows) if (r.status === "ready" && !r.thumbKey) queueThumb(r.id);
   return rows.map(view);
 }
 
@@ -125,7 +133,10 @@ function write(id: string, job: () => Promise<string>) {
   setStep(id, "Starting");
   void job()
     .finally(() => progress.delete(id))
-    .then((html) => db().update(threePages).set({ html, title: pageTitle(html), status: "ready", error: null, updatedAt: new Date() }).where(eq(threePages.id, id)))
+    .then(async (html) => {
+      await db().update(threePages).set({ html, title: pageTitle(html), status: "ready", error: null, updatedAt: new Date() }).where(eq(threePages.id, id));
+      queueThumb(id);
+    })
     .catch((e: unknown) =>
       db()
         .update(threePages)
@@ -272,6 +283,34 @@ export async function createThreePage(user: User, raw: unknown): Promise<ThreePa
 
 const modelKey = (id: string) => `three/${id}/model.glb`;
 const renderKey = (id: string) => `three/${id}/render.png`;
+const thumbKey = (id: string) => `three/${id}/thumb.webp`;
+
+// Thumbnails are made one at a time (each runs the page in Chromium). On globalThis like progress, so
+// the list page and the API route share one queue; a page that failed isn't tried again until a restart.
+const tg = globalThis as typeof globalThis & { __threeThumbs?: { queued: Set<string>; failed: Set<string>; chain: Promise<void> } };
+const thumbs = (tg.__threeThumbs ??= { queued: new Set(), failed: new Set(), chain: Promise.resolve() });
+
+function queueThumb(id: string) {
+  if (thumbs.queued.has(id) || thumbs.failed.has(id)) return;
+  thumbs.queued.add(id);
+  thumbs.chain = thumbs.chain
+    .then(() => makeThumb(id))
+    .catch(() => void thumbs.failed.add(id))
+    .finally(() => void thumbs.queued.delete(id));
+}
+
+/** A 640×360 WebP still: a three.js page's screenshot after 3 s, or a Blender model's render. */
+async function makeThumb(id: string) {
+  const [row] = await db().select().from(threePages).where(eq(threePages.id, id));
+  if (!row || row.status !== "ready" || row.thumbKey) return;
+  let still: Buffer | undefined;
+  if (row.engine === "blender") still = row.renderKey ? await readObject(row.renderKey) : undefined;
+  else if (row.html) still = (await inspectThreePage(withThreeImports(row.html), { width: 1280, height: 720, at: [3000], png: true })).shots[0];
+  if (!still) throw new Error("No still for this page");
+  const webp = await sharp(still).resize(640, 360, { fit: "cover" }).webp({ quality: 80 }).toBuffer();
+  await putObject(thumbKey(id), webp, "image/webp");
+  await db().update(threePages).set({ thumbKey: thumbKey(id) }).where(eq(threePages.id, id));
+}
 
 /** The last error line of a Blender traceback, for a failed model's message. */
 const lastLine = (e: string | null) => (e ?? "").trim().split("\n").filter(Boolean).pop()?.slice(0, 300) ?? "unknown error";
@@ -434,6 +473,7 @@ export async function deleteThreePage(user: User, id: string): Promise<void> {
   if (!row) throw new InputError("3D page not found");
   await db().delete(threePages).where(eq(threePages.id, row.id));
   if (row.engine === "blender") await Promise.all([deleteObject(modelKey(row.id)), row.renderKey ? deleteObject(row.renderKey) : null]).catch(() => {});
+  if (row.thumbKey) await deleteObject(row.thumbKey).catch(() => {});
 }
 
 const videoInput = z.object({

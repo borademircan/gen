@@ -459,6 +459,8 @@ export const threePages = pgTable("three_pages", {
   engine: text("engine", { enum: ["three", "panorama", "blender"] }).notNull().default("three"),
   source: text("source"),
   renderKey: text("render_key"),
+  /** A small still for the 3D list: a screenshot of the page (a Blender model's render, made smaller). */
+  thumbKey: text("thumb_key"),
   status: text("status", { enum: ["pending", "ready", "failed"] }).notNull().default("pending"),
   error: text("error"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

@@ -1,0 +1,1 @@
+ALTER TABLE "three_pages" ADD COLUMN "thumb_key" text;
