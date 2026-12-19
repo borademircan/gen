@@ -86,7 +86,7 @@ export async function createThreePage(user: User, raw: unknown): Promise<ThreePa
   const { prompt } = parsed.data;
   const [row] = await db().insert(threePages).values({ userId: user.id, prompt }).returning();
   write(row.id, async () => {
-    const { text } = await runClaude({ prompt, systemPrompt: interactiveSystem(), maxTurns: 1, effort: "high" });
+    const { text } = await runClaude({ prompt, systemPrompt: interactiveSystem(), maxTurns: 1, effort: "medium" });
     const html = extractHtml(text);
     if (!html) throw new Error("Claude didn't write an HTML page. Try again or reword the prompt.");
     return html;
