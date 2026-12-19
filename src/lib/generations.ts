@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { estimateSpeechSeconds } from "@/lib/audio";
+import { EDITABLE_ANIMATION_MODELS } from "@/lib/animation/source";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { Generation, Model, User } from "@/db/schema";
@@ -1031,7 +1032,7 @@ const animationEditInput = z.object({
 /** An animation whose page was kept, so it can be edited. */
 export function isEditableAnimation(g: { modelId: string; status: string; inputs: Record<string, unknown> }): boolean {
   return (
-    g.modelId === "html-animation" &&
+    EDITABLE_ANIMATION_MODELS.includes(g.modelId) &&
     g.status === "succeeded" &&
     Array.isArray(g.inputs.sourceFiles) &&
     (g.inputs.sourceFiles as string[]).some((k) => k.endsWith("/index.html"))

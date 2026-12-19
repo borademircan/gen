@@ -4,6 +4,9 @@
 
 export type Scene = { title: string; start: number; end: number };
 
+/** Models whose videos keep their page and can be edited scene by scene: Animation and 3D video. */
+export const EDITABLE_ANIMATION_MODELS = ["html-animation", "three-video"];
+
 /** Stored next to the video as sound.json; the audio files sit beside it. */
 export type SoundSpec = {
   lines: { text: string; start: number; end: number; file: string; contentType: string }[];

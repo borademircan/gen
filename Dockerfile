@@ -29,7 +29,8 @@ FROM deps AS worker
 ENV NODE_ENV=production
 # Animation jobs: a headless Chromium records the page and ffmpeg encodes it. Fonts so text renders.
 # The font cache is built here so the first render after a restart doesn't spend ~40 s on it.
-RUN apk add --no-cache chromium ffmpeg font-noto font-noto-emoji font-noto-cjk && fc-cache -f
+# Mesa: WebGL for three.js videos, drawn in software (llvmpipe) since the server has no graphics card.
+RUN apk add --no-cache chromium ffmpeg font-noto font-noto-emoji font-noto-cjk mesa-gl mesa-egl mesa-dri-gallium && fc-cache -f
 ENV CHROME_PATH=/usr/bin/chromium-browser
 # Only the code belongs to node. The packages stay root's (they're only read): changing their owner
 # stores all of them a second time, which took minutes on every deploy.

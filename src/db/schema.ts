@@ -437,6 +437,23 @@ export const designs = pgTable("designs", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// 3D pages: interactive three.js pages Claude writes from a prompt (lib/three). The page runs in a
+// sandbox when viewed; a change makes a new page (parentId = the one it was made from).
+export const threePages = pgTable("three_pages", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  parentId: uuid("parent_id"),
+  prompt: text("prompt").notNull(),
+  title: text("title").notNull().default(""),
+  html: text("html"),
+  status: text("status", { enum: ["pending", "ready", "failed"] }).notNull().default("pending"),
+  error: text("error"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // Calendar: a series (a run of episodes, e.g. a YouTube playlist) and its episodes. Each episode
 // has a number in its series, a status from idea to published, and a publish day (lib/calendar.ts).
 export const series = pgTable("series", {

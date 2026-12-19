@@ -11,7 +11,30 @@ import { overlayDoc } from "@/lib/studio-timeline";
 // frame shows exactly its moment however long it takes to capture. Several tabs each render a slice
 // of the frames, and the slices are joined without re-encoding. Runs in the worker (Chromium + ffmpeg).
 
-export type RenderOptions = { html: string; width: number; height: number; durationS: number; fps?: number; signal?: AbortSignal };
+export type RenderOptions = {
+  html: string;
+  width: number;
+  height: number;
+  durationS: number;
+  fps?: number;
+  signal?: AbortSignal;
+  /** A three.js page: WebGL is switched on and three.js is served from node_modules (lib/three). */
+  webgl?: boolean;
+};
+
+// three.js pages are served from this made-up origin, so their import map's /vendor/three/ paths
+// resolve to something the recorder can answer. `.invalid` never resolves on a real network.
+const WEBGL_ORIGIN = "https://render.gen.invalid";
+const THREE_DIR = path.join(process.cwd(), "node_modules", "three");
+
+/** A file under /vendor/three/ (as public/vendor/three lays it out), read from the three package. */
+async function threeFile(urlPath: string): Promise<Buffer | null> {
+  const rel = decodeURIComponent(urlPath.slice("/vendor/three/".length));
+  const file = rel.startsWith("addons/") ? path.join(THREE_DIR, "examples", "jsm", rel.slice("addons/".length)) : path.join(THREE_DIR, "build", rel);
+  const root = rel.startsWith("addons/") ? path.join(THREE_DIR, "examples", "jsm") : path.join(THREE_DIR, "build");
+  if (!file.startsWith(root + path.sep) || !file.endsWith(".js")) return null;
+  return readFile(file).catch(() => null);
+}
 
 
 function chromePath(): string {
@@ -19,12 +42,21 @@ function chromePath(): string {
   return process.platform === "darwin" ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "/usr/bin/chromium-browser";
 }
 
-function launchOptions() {
+function launchOptions(webgl = false) {
+  const linux = process.platform === "linux";
   return {
     executablePath: chromePath(),
     headless: true,
-    // The worker runs as an unprivileged user in Docker, where Chromium's sandbox can't start.
-    args: ["--hide-scrollbars", "--mute-audio", "--font-render-hinting=none", ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : [])],
+    args: [
+      "--hide-scrollbars",
+      "--mute-audio",
+      "--font-render-hinting=none",
+      // The worker runs as an unprivileged user in Docker, where Chromium's sandbox can't start.
+      ...(linux ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
+      // The server has no graphics card: WebGL runs on Mesa's software renderer (llvmpipe) through
+      // ANGLE. Only for three.js pages, so other animations keep rendering as they always have.
+      ...(linux && webgl ? ["--use-gl=angle", "--use-angle=gl-egl", "--ignore-gpu-blocklist"] : []),
+    ],
   };
 }
 
@@ -114,7 +146,7 @@ async function capture(o: RenderOptions, pngDir: string | null, segDir?: string)
   // wait on each other (each screenshot brings its tab to the front) and stall.
   const browsers: Awaited<ReturnType<typeof puppeteer.launch>>[] = [];
   const launch = async () => {
-    const b = await puppeteer.launch(launchOptions());
+    const b = await puppeteer.launch(launchOptions(o.webgl));
     browsers.push(b);
     return b;
   };
@@ -131,10 +163,21 @@ async function capture(o: RenderOptions, pngDir: string | null, segDir?: string)
         // The page may only load itself and inline (data:) content: no network, and no other local
         // files (Claude writes this HTML, so a file: URL could otherwise show secrets in the video).
         await tab.setRequestInterception(true);
-        const self = pathToFileURL(page).href;
-        tab.on("request", (r) => (r.url() === self || r.url().startsWith("data:") ? r.continue() : r.abort()));
+        const self = o.webgl ? `${WEBGL_ORIGIN}/` : pathToFileURL(page).href;
+        tab.on("request", (r) => {
+          const url = r.url();
+          if (url.startsWith("data:") || url.startsWith("blob:")) return void r.continue();
+          if (!o.webgl) return void (url === self ? r.continue() : r.abort());
+          // A three.js page: the page itself and three.js, answered here; nothing else.
+          if (url === self) return void r.respond({ status: 200, contentType: "text/html; charset=utf-8", body: o.html });
+          const at = url.startsWith(WEBGL_ORIGIN) ? new URL(url).pathname : "";
+          if (!at.startsWith("/vendor/three/")) return void r.abort();
+          threeFile(at)
+            .then((body) => (body ? r.respond({ status: 200, contentType: "text/javascript", body }) : r.abort()))
+            .catch(() => r.abort());
+        });
         tab.on("pageerror", (e) => errors.length < 5 && errors.push((e as Error).message));
-        await tab.goto(pathToFileURL(page).href, { waitUntil: "load", timeout: 30_000 });
+        await tab.goto(self, { waitUntil: "load", timeout: 30_000 });
         await tab.evaluate(() => (window as unknown as { __ready: () => Promise<void> }).__ready());
 
         if (pngDir) {

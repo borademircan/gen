@@ -599,6 +599,27 @@ const FAL_VIDEO_MODELS: NewModel[] = [
     sortOrder: 51,
   },
   {
+    // Claude writes a three.js page; the worker records it with WebGL in software (lib/three, lib/animation).
+    id: "three-video",
+    provider: "animation",
+    endpoint: "claude+three",
+    kind: "video",
+    name: "3D video (Claude)",
+    description: "3D scenes Claude builds with three.js: products, abstract shapes, logos and worlds with a moving camera, up to 30 seconds. Optional voice-over and music like Animation. Free on your Claude plan apart from the sound; rendered on this server without a graphics card, so it takes a few minutes.",
+    tier: "budget",
+    pricing: { unit: "second", usd: 0, rates: [{ audio: true, usd: 0.0015 }], perStartedMinute: { music: true, usd: 0.6 } },
+    capabilities: {
+      resolutions: ["720p", "1080p"],
+      ratios: ["16:9", "9:16", "1:1"],
+      durations: [5, 10, 15, 20, 30],
+      supportsAudio: true,
+      supportsVoiceScript: true,
+      supportsStartImage: false,
+    },
+    priceSource: "Runs on your Claude plan and this server: no per-video charge. Sound costs the same as Animation's (ElevenLabs speech, ElevenLabs or Suno music)",
+    sortOrder: 52,
+  },
+  {
     // Studio's render: the worker joins the timeline's scenes with ffmpeg. Never offered as a model.
     id: "studio-render",
     provider: "studio",

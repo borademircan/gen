@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import type { Scene } from "@/lib/animation/source";
+import { EDITABLE_ANIMATION_MODELS, type Scene } from "@/lib/animation/source";
 import { requireUser } from "@/lib/auth";
 import { getGenerationView, imageEditorOptions, isEditableAnimation, listGenerations } from "@/lib/generations";
 import { listRecentImages } from "@/lib/uploads";
@@ -14,7 +14,7 @@ export default async function EditPage({ params, searchParams }: PageProps<"/lib
   const { asset } = await searchParams;
   const user = await requireUser();
   const g = await getGenerationView(id);
-  if (!g || (g.privateTo && g.privateTo !== user.id) || (g.kind !== "image" && g.modelId !== "html-animation")) notFound();
+  if (!g || (g.privateTo && g.privateTo !== user.id) || (g.kind !== "image" && !EDITABLE_ANIMATION_MODELS.includes(g.modelId))) notFound();
 
   const header = (title: string, parent: string | null) => (
     <div className="space-y-4">

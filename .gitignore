@@ -45,3 +45,6 @@ yarn-error.log*
 next-env.d.ts
 
 __pycache__/
+
+# three.js for 3D pages, copied from node_modules (scripts/vendor-three.mjs)
+/public/vendor/three

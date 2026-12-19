@@ -42,6 +42,7 @@ import {
   listModels,
 } from "@/lib/generations";
 import { formatUsd } from "@/lib/pricing";
+import { createThreePage, makeThreePageVideo } from "@/lib/three/pages";
 import { importStock, searchStock } from "@/lib/stock";
 import { IMAGE_EFFECTS, indexToPlaceAfter } from "@/lib/studio-timeline";
 import {
@@ -126,6 +127,7 @@ Working rules:
 Other pages you can act on:
 - Voice: quote_speech makes speech on its own (saved to the library). Music: quote_song makes a Suno song or instrumental on its own (two takes). Inside a Studio project use quote_studio_voice / quote_studio_music instead.
 - Changing an image: quote_edit_image, mode "revise" for a change to the whole picture, "inpaint" to redraw only boxed areas (you can't paint, so give generous boxes around the thing to change). An Animation video: edit_animation changes one scene (get_generation lists them) or the whole video, free. quote_video also takes an end frame and, for Animation, voice-over and music on or off, the music engine, the person's own lines or voice, and their own voice or music tracks.
+- 3D: make_3d_page has Claude write an interactive three.js page from a description (free; link it as [title](/3d/<id>)); record_3d_page records a finished one to a video in the library (free). For a 3D video straight from a prompt, quote_video with the "three-video" model.
 - Jobs: cancel_generation stops one when asked; quote_rerun runs one again with the same settings.
 - Characters and avatars: quote_train_character makes a new character from 10+ library photos of one person (only with their stated permission); create_avatar / update_avatar make or change an avatar (several faces, a voice).
 - Library: list_folders, create_folder, add_to_folder, remove_from_folder, set_private; delete_generation and delete_studio_project don't delete: they make a delete card the person confirms with its button, then run_quote deletes. get_spending answers what's been spent.
@@ -509,6 +511,20 @@ const TOOLS = {
     description:
       "Makes a new version of a finished Animation (Claude) video: Claude changes one scene (scene index from get_generation's scenes) or the whole video as instructed, with the same voice and music. Free. Returns the new job's id.",
     shape: { generationId: id, instruction: z.string(), scene: z.number().int().min(0).optional() },
+  },
+  make_3d_page: {
+    description:
+      "Starts an interactive 3D page (three.js) that Claude writes from the description: a scene the person can orbit, zoom and click, viewed on Gen's 3D page. Free; takes a minute or two. Returns its id and link.",
+    shape: { prompt: z.string().max(4000) },
+  },
+  record_3d_page: {
+    description: "Records a finished 3D page to a video in the library (3D video model), as it moves by itself. Free. Returns the new job's id.",
+    shape: {
+      pageId: id,
+      duration: z.number().int().describe("Seconds: 5, 10, 15, 20 or 30"),
+      ratio: z.enum(["16:9", "9:16", "1:1"]),
+      resolution: z.enum(["720p", "1080p"]).optional(),
+    },
   },
   quote_rerun: {
     description: "Prices running a job again with exactly the same settings (e.g. one that failed) without starting it. Returns a quote_id for run_quote.",
@@ -1434,6 +1450,14 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         if (!src || (src.privateTo && src.privateTo !== ctx.user.id)) return fail("Video not found");
         const g = await createAnimationEdit(ctx.user, src.id, { instruction: input.instruction, scene: input.scene ?? null });
         return json({ started: true, generation_id: g.id, note: "Free. The new version appears in the library when done." });
+      }
+      case "make_3d_page": {
+        const p = await createThreePage(ctx.user, { prompt: input.prompt });
+        return json({ page_id: p.id, link: `/3d/${p.id}`, note: "Free. Claude is writing it now; it opens on the 3D page when ready." });
+      }
+      case "record_3d_page": {
+        const g = await makeThreePageVideo(ctx.user, String(input.pageId ?? ""), { duration: input.duration, ratio: input.ratio, resolution: input.resolution ?? "720p" });
+        return json({ started: true, generation_id: g.id, note: "Free. The video appears in the library when done." });
       }
       case "cancel_generation": {
         const g = await getGenerationView(String(input.generationId ?? ""));

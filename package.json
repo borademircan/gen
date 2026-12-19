@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/vendor-three.mjs",
     "dev": "next dev -p 3200",
+    "prebuild": "node scripts/vendor-three.mjs",
     "build": "next build",
     "start": "next start -p 3300",
     "lint": "eslint",
@@ -37,6 +39,7 @@
     "remark-gfm": "^4.0.1",
     "server-only": "^0.0.1",
     "sharp": "0.35.5",
+    "three": "^0.187.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

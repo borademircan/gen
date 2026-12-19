@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // three.js copied from node_modules for 3D pages (scripts/vendor-three.mjs).
+    "public/vendor/**",
   ]),
 ]);
 

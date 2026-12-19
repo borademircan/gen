@@ -115,6 +115,8 @@ export type VideoInputs = {
   /** Animation edit: the job whose page is changed (the prompt is the change), and the scene it's limited to. */
   editOf?: string;
   editScene?: { title: string; start: number; end: number } | null;
+  /** 3D video: record this 3D page (lib/three) as it is, instead of Claude writing a new one. */
+  threePageId?: string;
 };
 
 export type ProviderOutput = {

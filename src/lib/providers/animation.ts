@@ -5,12 +5,15 @@ import { renderAnimation } from "@/lib/animation/render";
 import { applyEdits, EDIT_FORMAT, extractHtml, parseScenes, scenesInstruction, type SoundSpec } from "@/lib/animation/source";
 import { makeVoiceOver, mixVoiceOver, voiceOverBrief, type Music, type VoiceLine } from "@/lib/animation/voice";
 import { runClaude } from "@/lib/claude-cli";
+import { editRules, videoSystem, withThreeImports } from "@/lib/three/page";
 import { extForContentType, readObject } from "@/lib/storage";
 import type { ModelProvider, ProviderResult, VideoInputs } from "./types";
 
 // Animation: Claude writes an animated HTML page from the prompt (through Claude Code and your Claude
 // plan, so there's no per-request charge), and the worker records it to MP4 in a headless browser
 // (lib/animation). Like Read image, it runs inside the worker: a restart loses jobs in progress.
+// 3D video (endpoint "claude+three") is the same with a three.js page, recorded with WebGL on; it can
+// also record a 3D page someone already made (inputs.threePageId) instead of writing a new one.
 
 const SIZES: Record<string, Record<string, [number, number]>> = {
   "720p": { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [720, 720] },
@@ -70,7 +73,25 @@ async function loadSource(genId: string): Promise<{ html: string; lines: VoiceLi
   return { html, lines, music };
 }
 
-function editSystem(seconds: number) {
+/** A 3D video model (three.js) rather than the 2D Animation one. */
+const isThree = (model: { endpoint: string }) => model.endpoint === "claude+three";
+
+/** Records a page: a three.js one gets its import map and WebGL. */
+function record(html: string, three: boolean, o: { width: number; height: number; durationS: number; signal: AbortSignal }) {
+  return renderAnimation({ ...o, html: three ? withThreeImports(html) : html, webgl: three });
+}
+
+/** The 3D page a video is made from (its owner was checked when the job was made: lib/three/pages). */
+async function loadThreePage(pageId: string): Promise<string> {
+  const [p] = await db().select({ html: schema.threePages.html }).from(schema.threePages).where(eq(schema.threePages.id, pageId));
+  if (!p?.html) throw new Error("The 3D page this video records is gone or isn't finished.");
+  return p.html;
+}
+
+function editSystem(seconds: number, three: boolean) {
+  if (three) {
+    return [editRules("video"), `The video is ${seconds} seconds long. Keep the gen-scenes script accurate if timings change.`, EDIT_FORMAT].join("\n");
+  }
   return [
     `You change an existing animated video. It is a single self-contained HTML page, ${seconds} seconds long, recorded frame by frame in a headless browser.`,
     "Make only the change asked for. Keep everything else exactly as it is: other scenes, timings, the voice-over timing, colours and fonts unless the change is about them.",
@@ -79,17 +100,17 @@ function editSystem(seconds: number) {
   ].join("\n");
 }
 
-async function makeEdit(i: VideoInputs, signal: AbortSignal): Promise<Made> {
+async function makeEdit(i: VideoInputs, signal: AbortSignal, three: boolean): Promise<Made> {
   const [width, height] = SIZES[i.resolution ?? "720p"]?.[i.ratio ?? "16:9"] ?? [1280, 720];
   const src = await loadSource(i.editOf!);
   const where = i.editScene
     ? `Change only the scene "${i.editScene.title}" (${i.editScene.start}–${i.editScene.end} s).`
     : "The change may apply to the whole video.";
   const prompt = [`Change: ${i.prompt}`, where, src.lines.length ? voiceOverBrief(src.lines) : "", "Current page:", src.html].filter(Boolean).join("\n\n");
-  const { text } = await runClaude({ prompt, systemPrompt: editSystem(i.duration), maxTurns: 1, effort: "medium" });
+  const { text } = await runClaude({ prompt, systemPrompt: editSystem(i.duration, three), maxTurns: 1, effort: "medium" });
   if (signal.aborted) throw new Error("Cancelled");
   const html = applyEdits(src.html, text);
-  let video = await renderAnimation({ html, width, height, durationS: i.duration, signal });
+  let video = await record(html, three, { width, height, durationS: i.duration, signal });
   if (signal.aborted) throw new Error("Cancelled");
   // The original voice and music go back in as they were: nothing is spoken or composed again.
   if (src.lines.length || src.music) video = await mixVoiceOver(video, src.lines, src.music, i.duration);
@@ -97,8 +118,8 @@ async function makeEdit(i: VideoInputs, signal: AbortSignal): Promise<Made> {
 }
 const jobs = new Map<string, { done: false } | ({ done: true } & Made) | { done: true; error: string }>();
 
-async function make(i: VideoInputs, signal: AbortSignal): Promise<Made> {
-  if (i.editOf) return makeEdit(i, signal);
+async function make(i: VideoInputs, signal: AbortSignal, three: boolean): Promise<Made> {
+  if (i.editOf) return makeEdit(i, signal, three);
   const stopIfCancelled = () => {
     if (signal.aborted) throw new Error("Cancelled");
   };
@@ -115,14 +136,20 @@ async function make(i: VideoInputs, signal: AbortSignal): Promise<Made> {
           musicAssetId: i.musicAssetId,
           musicEngine: i.musicEngine,
         }) : null;
-  const systemPrompt = [system(width, height, i.duration), scenesInstruction(i.duration), vo?.lines.length ? voiceOverBrief(vo.lines) : ""]
-    .filter(Boolean)
-    .join("\n\n");
-  const { text } = await runClaude({ prompt: i.prompt, systemPrompt, maxTurns: 1, effort: "medium" });
-  stopIfCancelled();
-  const html = extractHtml(text);
+  let html: string | null;
+  if (three && i.threePageId) {
+    // Recording a 3D page as it is: nothing for Claude to write.
+    html = await loadThreePage(i.threePageId);
+  } else {
+    const systemPrompt = [three ? videoSystem(width, height, i.duration) : system(width, height, i.duration), scenesInstruction(i.duration), vo?.lines.length ? voiceOverBrief(vo.lines) : ""]
+      .filter(Boolean)
+      .join("\n\n");
+    const { text } = await runClaude({ prompt: i.prompt, systemPrompt, maxTurns: 1, effort: three ? "high" : "medium" });
+    stopIfCancelled();
+    html = extractHtml(text);
+  }
   if (!html) throw new Error("Claude didn't write an HTML page. Try again or reword the prompt.");
-  let video = await renderAnimation({ html, width, height, durationS: i.duration, signal });
+  let video = await record(html, three, { width, height, durationS: i.duration, signal });
   stopIfCancelled();
   if (vo) video = await mixVoiceOver(video, vo.lines, vo.music, i.duration);
   return {
@@ -142,7 +169,7 @@ export const animationProvider: ModelProvider = {
   // Needs Claude Code's sign-in, Chromium and ffmpeg; a missing one fails the job with its message.
   configured: () => true,
 
-  async submit(_model, inputs) {
+  async submit(model, inputs) {
     const jobId = randomUUID();
     jobs.set(jobId, { done: false });
     // Cancelling marks the job failed in the database; this notices it and stops the browsers.
@@ -155,7 +182,7 @@ export const animationProvider: ModelProvider = {
         .then(([g]) => g?.status === "failed" && abort.abort())
         .catch(() => {});
     }, 3000);
-    make(inputs as VideoInputs, abort.signal)
+    make(inputs as VideoInputs, abort.signal, isThree(model))
       .then((r) => jobs.set(jobId, { done: true, ...r }))
       .catch((e: unknown) => jobs.set(jobId, { done: true, error: e instanceof Error ? e.message : String(e) }))
       .finally(() => clearInterval(watch));
