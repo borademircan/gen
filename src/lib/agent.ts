@@ -41,7 +41,7 @@ import {
   listGenerations,
   listModels,
 } from "@/lib/generations";
-import { formatUsd } from "@/lib/pricing";
+import { formatUsd, IMAGE_SIZES, type ImageSize } from "@/lib/pricing";
 import { createBlenderModel, createThreePage, getThreePage, makeThreePageVideo, screenshotThreePage } from "@/lib/three/pages";
 import { importStock, searchStock } from "@/lib/stock";
 import { IMAGE_EFFECTS, indexToPlaceAfter } from "@/lib/studio-timeline";
@@ -316,7 +316,8 @@ const TOOLS = {
       prompt: z.string(),
       numImages: z.number().int().min(1).max(4),
       aspectRatio: z.string().optional(),
-      imageSize: z.enum(["square_hd", "square", "portrait_4_3", "portrait_16_9", "landscape_4_3", "landscape_16_9"]).optional(),
+      // Every size Gen knows (the model's own list in list_models says which it takes), e.g. panorama_2_1 for 360° panoramas.
+      imageSize: z.enum(Object.keys(IMAGE_SIZES) as [ImageSize, ...ImageSize[]]).optional(),
       characterId: id.optional().describe("Draw this character (reference photos or LoRA)"),
       inputImageAssetIds: z.array(id).max(4).optional().describe("Library image asset ids to edit or combine"),
     },
