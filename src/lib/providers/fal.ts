@@ -1,5 +1,6 @@
 import { createFalClient, type FalClient } from "@fal-ai/client";
 import type { Model } from "@/db/schema";
+import { FAL_SIZE_PRESETS, IMAGE_SIZES, type ImageSize } from "@/lib/pricing";
 import { secret } from "@/lib/secrets";
 import {
   promptWithCharacter,
@@ -94,6 +95,13 @@ function family(model: Model): Family {
   throw new Error(`No fal input mapping for ${e}`);
 }
 
+/** fal takes its own presets by name and any other size as { width, height }. */
+function falImageSize(size: string | undefined) {
+  if (!size || (FAL_SIZE_PRESETS as string[]).includes(size)) return size;
+  const wh = IMAGE_SIZES[size as ImageSize];
+  return wh ? { width: wh[0], height: wh[1] } : size;
+}
+
 /** Builds the request body for this model. Exported for tests. */
 export function toFalInput(
   model: Model,
@@ -135,14 +143,18 @@ export function toFalInput(
   if (f === "flux-lora") {
     const i = inputs as ImageInputs;
     // The character's own LoRA first, then any added from Civitai / Hugging Face.
+    const built = model.capabilities.builtInLora;
     const loras = [
+      ...(built ? [{ path: built.url, scale: built.scale }] : []),
       ...(i.loraUrl ? [{ path: i.loraUrl, scale: i.loraScale ?? 1 }] : []),
       ...(i.extraLoras ?? []).map((l) => ({ path: l.url, scale: l.scale })),
     ];
     if (!loras.length) throw new Error("No LoRA weights for this image");
+    const prompt = promptWithCharacter(i);
     return {
-      prompt: promptWithCharacter(i),
-      image_size: i.imageSize,
+      // A built-in LoRA's trigger phrase leads the prompt, unless the prompt already has it.
+      prompt: built && !prompt.toLowerCase().includes(built.trigger) ? `${built.trigger}, ${prompt}` : prompt,
+      image_size: falImageSize(i.imageSize ?? undefined),
       num_images: i.numImages,
       loras,
       // Off at the owner's request: fal's checker blacks out flagged images (and still bills them).

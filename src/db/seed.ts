@@ -5,11 +5,11 @@ import { sql } from "drizzle-orm";
 import { parseRecipe } from "@/lib/apps";
 import { db, schema } from "@/db";
 import { env } from "@/lib/env";
-import { IMAGE_SIZES } from "@/lib/pricing";
+import { FAL_SIZE_PRESETS } from "@/lib/pricing";
 
 type NewModel = typeof schema.models.$inferInsert;
 
-const ALL_SIZES = Object.keys(IMAGE_SIZES); // FLUX image_size presets
+const ALL_SIZES: string[] = FAL_SIZE_PRESETS; // FLUX image_size presets (not the 360° panorama size)
 
 // ---------- Images (fal). Prices checked on fal.ai model pages. ----------
 const IMAGE_MODELS: NewModel[] = [
@@ -205,6 +205,29 @@ const LORA_MODELS: NewModel[] = [
     capabilities: { imageSizes: ALL_SIZES, maxImages: 4, supportsLora: true, requiresLora: true },
     priceSource: "fal.ai/models/fal-ai/flux-lora — $0.035/MP, rounded up per image (checked 2026-12-01)",
     sortOrder: 16,
+  },
+  {
+    // FLUX dev with an equirectangular 360° LoRA always on: 2:1 images that wrap around a 360° viewer.
+    id: "flux-360-panorama",
+    provider: "fal",
+    endpoint: "fal-ai/flux-lora",
+    kind: "image",
+    name: "360° panorama (FLUX)",
+    description: "Equirectangular 360° panoramas (1920×960) from a prompt, for 360° viewers and VR. FLUX dev with a 360° LoRA. ≈ $0.07 per image.",
+    tier: "budget",
+    pricing: { unit: "megapixel", usd: 0.035, roundUp: true },
+    capabilities: {
+      imageSizes: ["panorama_2_1"],
+      maxImages: 4,
+      builtInLora: {
+        url: "https://huggingface.co/Akbartus/Flux360-LORA/resolve/main/equirectangular_flux_lora_v3_000003072.safetensors",
+        scale: 1,
+        trigger: "equirectangular 360 degree panorama",
+      },
+    },
+    priceSource:
+      "fal.ai/models/fal-ai/flux-lora — $0.035/MP, rounded up per image: 1920×960 is 1.84 MP, so 2 MP = $0.07 (checked 2026-12-19). LoRA: huggingface.co/Akbartus/Flux360-LORA (FLUX.1-dev non-commercial licence)",
+    sortOrder: 18,
   },
   {
     // Same LoRA weights, run on Replicate with its safety checker off (fal moderates every prompt).

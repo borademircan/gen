@@ -39,7 +39,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /** fal-style size presets (what the image form offers) → Replicate's aspect ratio and megapixels. */
-const SIZES: Record<ImageSize, { aspect_ratio: string; megapixels: "1" | "0.25" }> = {
+// The 360° panorama size has no Replicate equivalent: only the fal panorama model offers it.
+const SIZES: Record<Exclude<ImageSize, "panorama_2_1">, { aspect_ratio: string; megapixels: "1" | "0.25" }> = {
   square_hd: { aspect_ratio: "1:1", megapixels: "1" },
   square: { aspect_ratio: "1:1", megapixels: "0.25" },
   portrait_4_3: { aspect_ratio: "3:4", megapixels: "1" },
@@ -53,7 +54,7 @@ export function toReplicateInput(i: ImageInputs) {
   const loras = [...(i.loraUrl ? [{ url: i.loraUrl, scale: i.loraScale ?? 1 }] : []), ...(i.extraLoras ?? [])];
   if (!loras.length) throw new Error("No LoRA weights for this image");
   if (loras.length > 2) throw new Error("Replicate's FLUX LoRA model takes at most 2 LoRAs");
-  const size = SIZES[(i.imageSize ?? "square_hd") as ImageSize] ?? SIZES.square_hd;
+  const size = SIZES[(i.imageSize ?? "square_hd") as keyof typeof SIZES] ?? SIZES.square_hd;
   return {
     prompt: promptWithCharacter(i),
     ...size,

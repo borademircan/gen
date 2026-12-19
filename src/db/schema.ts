@@ -49,6 +49,8 @@ export type ModelPricing = {
 
 export type ModelCapabilities = {
   imageSizes?: string[];
+  /** LoRA weights always applied by this model (e.g. 360° panoramas), and the phrase that triggers them. */
+  builtInLora?: { url: string; scale: number; trigger: string };
   aspectRatios?: string[]; // image models that take aspect_ratio instead of image_size
   maxImages?: number;
   supportsAudio?: boolean;
