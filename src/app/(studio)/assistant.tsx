@@ -216,8 +216,9 @@ function QuoteCard({ q }: { q: AgentQuoteView }) {
 export function PendingQuotes({ a }: { a: AssistantState }) {
   const waiting = (a.session?.quotes ?? []).filter((q) => !q.usedAt && !q.expired);
   if (!waiting.length) return null;
-  // Deletes are always confirmed one by one.
+  // Jobs and deletes each get their own "all" button, so one press never mixes paying and deleting.
   const jobs = waiting.filter((q) => q.kind === "job");
+  const deletes = waiting.filter((q) => q.kind === "delete");
   return (
     <section aria-label="Waiting for your approval" className="mb-2 flex max-h-[60%] min-h-0 shrink-0 flex-col gap-1.5">
       <ul className="min-h-0 space-y-1.5 overflow-y-auto [scrollbar-width:thin]">
@@ -241,7 +242,7 @@ export function PendingQuotes({ a }: { a: AssistantState }) {
                 </button>
               </div>
               {del ? (
-                <Button variant="danger" size="sm" icon="trash" onClick={() => a.approve([q])} disabled={a.busy} className="bg-danger! text-canvas!">
+                <Button variant="danger" size="sm" icon="trash" onClick={() => a.approve([q])} disabled={a.busy} className={deletes.length > 1 ? undefined : "bg-danger! text-canvas!"}>
                   Delete for good
                 </Button>
               ) : (
@@ -256,6 +257,11 @@ export function PendingQuotes({ a }: { a: AssistantState }) {
       {jobs.length > 1 && (
         <Button variant="flare" size="sm" icon="play" onClick={() => a.approve(jobs)} disabled={a.busy} className="w-full shrink-0">
           Approve all {jobs.length} ({formatUsd(jobs.reduce((s, q) => s + q.estMicros, 0))})
+        </Button>
+      )}
+      {deletes.length > 1 && (
+        <Button variant="danger" size="sm" icon="trash" onClick={() => a.approve(deletes)} disabled={a.busy} className="w-full shrink-0 bg-danger! text-canvas!">
+          Delete all {deletes.length} for good
         </Button>
       )}
     </section>

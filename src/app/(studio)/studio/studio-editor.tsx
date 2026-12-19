@@ -45,7 +45,7 @@ import { LoudnessMeter, loudnessAt, setLoudness, SoundShape, useLoudness } from 
 import { STUDIO_CHANGED } from "./studio-events";
 import { Icon, IconButton, TransitionIcon, tipAt, type IconName } from "./studio-icons";
 import { ChatToggle } from "@/components/chat-toggle";
-import { IconLink, Select, Slider, Spinner, IconButton as UiButton } from "@/components/ui";
+import { IconLink, Select, Slider, Spinner, IconButton as UiButton, cn } from "@/components/ui";
 
 type Sel = { k: "s" | "t" | "a" | "o"; i: number } | null;
 type Modal = null | { step: "menu" } | { step: "pick"; type: "video" | "image"; replace?: number } | { step: "sound" } | { step: "overlay" };
@@ -946,13 +946,6 @@ export function StudioEditor({
         </Select>
         <UiButton icon="trash" label="Delete this project" tip="bottom" variant="danger" onClick={deleteProject} />
         <UiButton icon="render" label={renderBusy ? "Starting the render…" : "Render video"} tip="bottom" variant="flare" busy={renderBusy} onClick={render} disabled={renderBusy || !tl.scenes.length} />
-        <UiButton
-          icon={dock ? "chevronDown" : "chevronUp"}
-          label={dock ? "Hide the timeline and controls (D)" : "Show the timeline and controls (D)"}
-          tip="bottom"
-          variant={dock ? "ghost" : "primary"}
-          onClick={toggleDock}
-        />
         <ChatToggle />
       </div>
       {rendering && (
@@ -973,15 +966,15 @@ export function StudioEditor({
           {/* Preview */}
           <div
             ref={stage}
-            className={full ? "group/full flex items-center justify-center bg-black [container-type:size]" : "lg:flex lg:min-h-36 lg:flex-1 lg:items-center lg:justify-center lg:[container-type:size]"}
+            className={full ? "flex items-center justify-center bg-black [container-type:size]" : "lg:flex lg:min-h-36 lg:flex-1 lg:items-center lg:justify-center lg:[container-type:size]"}
             // Fullscreen has no controls: a click plays or pauses.
-            onClick={full ? (e) => e.target === e.currentTarget || !(e.target as HTMLElement).closest("button") ? togglePlay() : undefined : undefined}
+            onClick={full ? (e) => (!(e.target as HTMLElement).closest("button, input") ? togglePlay() : undefined) : undefined}
           >
           <div
             className={
               full
-                ? "relative w-[min(100cqw,100cqh*var(--shape))] overflow-hidden bg-canvas"
-                : "relative mx-auto w-full max-w-[calc(44vh*var(--shape))] overflow-hidden rounded-card border border-line bg-canvas shadow-card lg:mx-0 lg:w-[min(100cqw,100cqh*var(--shape))] lg:max-w-none"
+                ? "group/pv relative w-[min(100cqw,100cqh*var(--shape))] overflow-hidden bg-canvas"
+                : "group/pv relative mx-auto w-full max-w-[calc(44vh*var(--shape))] overflow-hidden rounded-card border border-line bg-canvas shadow-card lg:mx-0 lg:w-[min(100cqw,100cqh*var(--shape))] lg:max-w-none"
             }
             style={{ "--shape": W / H, aspectRatio: `${W} / ${H}`, containerType: "size" } as CSSProperties}
           >
@@ -1004,7 +997,25 @@ export function StudioEditor({
                   ),
                 )}
                 {tl.overlays.map((x) => (shownT >= x.start - 1 && shownT < x.start + x.d && x.start < total ? <OverlayLayer key={x.id} overlay={x} local={shownT - x.start} width={W} height={H} /> : null))}
-                <span className="glass-2 absolute right-3 bottom-3 rounded-full px-2.5 py-0.5 font-mono text-caption text-ink tabular-nums">{timecode(shownT)}</span>
+                {full || !dock ? (
+                  // With the dock hidden or in fullscreen: a small player bar at the bottom.
+                  <div className={cn("glass-2 absolute inset-x-3 bottom-3 flex items-center gap-2.5 rounded-full py-1 pr-3.5 pl-1 transition-opacity", full && playing && "opacity-0 group-hover/pv:opacity-100 focus-within:opacity-100")}>
+                    <UiButton icon={playing ? "pause" : "play"} label={playing ? "Pause (Space)" : "Play (Space)"} variant="primary" size="sm" onClick={togglePlay} />
+                    <Slider min={0} max={Math.max(total, 1 / FPS)} step={1 / FPS} value={shownT} onChange={(e) => seek(Number(e.target.value))} aria-label="Playhead" aria-valuetext={timecode(shownT)} className="flex-1" />
+                    <span className="font-mono text-caption whitespace-nowrap text-ink tabular-nums">
+                      {timecode(shownT)} / {timecode(total)}
+                    </span>
+                  </div>
+                ) : (
+                  <span className="glass-2 absolute right-3 bottom-3 rounded-full px-2.5 py-0.5 font-mono text-caption text-ink tabular-nums">{timecode(shownT)}</span>
+                )}
+                {/* Fullscreen and the dock, in the preview's corner (they show on hover). */}
+                <div className="absolute top-3 right-3 flex items-center gap-1 opacity-0 transition-opacity group-hover/pv:opacity-100 focus-within:opacity-100">
+                  {!full && (
+                    <UiButton icon={dock ? "chevronDown" : "chevronUp"} label={dock ? "Hide the timeline and controls (D)" : "Show the timeline and controls (D)"} tip="bottom" variant="glass" size="sm" onClick={toggleDock} />
+                  )}
+                  <UiButton icon={full ? "shrink" : "expand"} label={full ? "Exit fullscreen (F or Esc)" : "Fullscreen preview (F)"} tip="end" variant="glass" size="sm" onClick={toggleFullscreen} />
+                </div>
                 {tl.sounds.map((x) => {
                   const a = x.assetId ? audioById.get(x.assetId) : undefined;
                   return a && x.start < total ? <SoundPlayer key={x.id} sound={x} url={localUrl(a.url)} t={shownT} playing={playing} end={total} lane={laneLevelAt(lanes[x.kind], shownT)} /> : null;
@@ -1012,9 +1023,6 @@ export function StudioEditor({
               </>
             )}
           </div>
-          {full && (
-            <UiButton icon="shrink" label="Exit fullscreen (F or Esc)" tip="end" variant="glass" size="sm" onClick={toggleFullscreen} className="absolute top-3 right-3 opacity-0 transition-opacity group-hover/full:opacity-100 focus-visible:opacity-100" />
-          )}
           </div>
 
           {/* The dock (controls, timeline and the footer) can be hidden to see the preview larger. */}
@@ -1046,7 +1054,6 @@ export function StudioEditor({
                 </div>
               )}
               <div className="flex items-center gap-0.5">
-                <UiButton icon="expand" label="Fullscreen preview (F)" variant="ghost" size="sm" onClick={toggleFullscreen} disabled={!tl.scenes.length} />
                 <UiButton icon="undo" label="Undo (⌘Z)" variant="ghost" size="sm" onClick={undo} disabled={!history.past.length} />
                 <UiButton icon="redo" label="Redo (⇧⌘Z)" variant="ghost" size="sm" onClick={redo} disabled={!history.future.length} />
                 <UiButton icon="music" label="Add a voice-over or music at the playhead" variant="ghost" size="sm" onClick={() => setModal({ step: "sound" })} />
