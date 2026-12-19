@@ -1,0 +1,1 @@
+ALTER TABLE "app_settings" ADD COLUMN "claude_quality" text DEFAULT 'fast' NOT NULL;

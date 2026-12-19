@@ -77,10 +77,8 @@ function write(id: string, job: () => Promise<string>) {
     .catch((e: unknown) => console.error("[three] couldn't save page", id, e));
 }
 
-const quality = z.enum(["fast", "best"]).default("fast");
-
-/** How hard Claude thinks before writing: Best takes longer and gets fiddly scenes right more often. */
-export const effortFor = (q: "fast" | "best") => (q === "best" ? "high" : "medium");
+/** Fast or Best for this one page or video; left out, Gen's saved setting decides (lib/claude-quality). */
+const quality = z.enum(["fast", "best"]).optional();
 
 const promptInput = z.object({
   prompt: z.string().trim().min(1, "Describe the 3D page").max(4000, "That's too long (4000 characters max)"),
@@ -94,7 +92,7 @@ export async function createThreePage(user: User, raw: unknown): Promise<ThreePa
   const { prompt } = parsed.data;
   const [row] = await db().insert(threePages).values({ userId: user.id, prompt }).returning();
   write(row.id, async () => {
-    const { text } = await runClaude({ prompt, systemPrompt: interactiveSystem(), maxTurns: 1, effort: effortFor(parsed.data.quality) });
+    const { text } = await runClaude({ prompt, systemPrompt: interactiveSystem(), maxTurns: 1, effort: "medium", quality: parsed.data.quality });
     const html = extractHtml(text);
     if (!html) throw new Error("Claude didn't write an HTML page. Try again or reword the prompt.");
     return html;
@@ -169,5 +167,5 @@ export async function createThreeVideo(user: User, raw: unknown) {
   const parsed = newVideoInput.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
   const { quality: q, ...rest } = parsed.data;
-  return createVideoGeneration(user, { modelId: "three-video", generateAudio: false, ...rest }, { meta: { quality: q } });
+  return createVideoGeneration(user, { modelId: "three-video", generateAudio: false, ...rest }, { meta: q ? { quality: q } : {} });
 }

@@ -2,6 +2,8 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { query, type McpSdkServerConfigWithInstance, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { claudeQuality } from "@/lib/claude-quality";
+import { effortFor, type ClaudeQuality } from "@/lib/claude-quality-shared";
 import { InputError } from "@/lib/generations";
 import { refreshSecrets, secret } from "@/lib/secrets";
 
@@ -60,7 +62,10 @@ export type ClaudeRun = {
   /** Continue an earlier Claude Code session. */
   resume?: string | null;
   maxTurns: number;
+  /** The effort for Fast; Best (the setting, or `quality`) runs at high. */
   effort: "low" | "medium" | "high";
+  /** Fast or Best for this call; the saved setting when left out (lib/claude-quality). */
+  quality?: ClaudeQuality;
   /** Each top-level assistant message and tool-result message, in order. */
   onMessage?: (m: SDKMessage) => Promise<void>;
   /** Text as Claude writes it (turns on partial-message streaming). */
@@ -92,7 +97,7 @@ export async function runClaude(
       options: {
         model: CLAUDE_MODEL,
         systemPrompt: run.systemPrompt,
-        effort: run.effort,
+        effort: effortFor(run.quality ?? (await claudeQuality()), run.effort),
         maxTurns: run.maxTurns,
         cwd: WORK_DIR,
         env: await cliEnv(run.oauthToken),
@@ -164,6 +169,7 @@ export async function testClaude(oauthToken?: string): Promise<{ ok: boolean; me
       systemPrompt: "You are checking a connection. Reply with the single word OK and nothing else.",
       maxTurns: 1,
       effort: "low",
+      quality: "fast", // a connection check: never worth thinking longer
       oauthToken,
     });
     return { ok: true, message: `Claude answered (${CLAUDE_MODEL}): ${r.text.slice(0, 40) || "(empty reply)"}` };

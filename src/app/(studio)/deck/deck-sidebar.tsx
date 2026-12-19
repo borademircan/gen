@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { Icon, cn, type IconName } from "@/components/ui";
 import { RibbonLogo } from "@/app/landing/ribbon-logo";
+import { QUALITY_TIP, useClaudeQuality } from "@/components/claude-quality";
 import type { ProjectNode } from "@/lib/folders";
 import { CollapseButton } from "../collapse-button";
 import { firstFew } from "./menu";
@@ -133,6 +134,7 @@ export function DeckSidebar({
     </div>
   );
 
+  const [quality, setQuality] = useClaudeQuality();
   const row = (active: boolean) =>
     cn(
       "group/row flex w-full items-center gap-2.5 rounded-control px-2.5 py-1.5 text-caption whitespace-nowrap transition-colors",
@@ -278,6 +280,19 @@ export function DeckSidebar({
       {alerts}
 
       <div className="mt-auto flex flex-col gap-0.5 border-t border-line pt-3">
+        <button
+          type="button"
+          onClick={() => setQuality(quality === "fast" ? "best" : "fast")}
+          data-tip={QUALITY_TIP[quality]}
+          data-tip-pos="end"
+          aria-label={`Claude: ${quality === "fast" ? "Fast" : "Best"}`}
+          aria-pressed={quality === "best"}
+          className={row(false)}
+        >
+          <Icon name={quality === "best" ? "sparkles" : "run"} className="size-4 shrink-0" />
+          <span className={cn(label, "flex-1 text-left")}>Claude</span>
+          <span className="font-mono text-micro text-ink-faint md:group-data-[collapsed=true]:hidden">{quality === "fast" ? "Fast" : "Best"}</span>
+        </button>
         <Link
           href="/spend"
           data-tip={collapsed ? `Spending · ${spendToday} today` : undefined}

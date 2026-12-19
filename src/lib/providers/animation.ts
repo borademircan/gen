@@ -144,9 +144,8 @@ async function make(i: VideoInputs, signal: AbortSignal, three: boolean): Promis
     const systemPrompt = [three ? videoSystem(width, height, i.duration) : system(width, height, i.duration), scenesInstruction(i.duration), vo?.lines.length ? voiceOverBrief(vo.lines) : ""]
       .filter(Boolean)
       .join("\n\n");
-    // 3D videos made with Best get Claude's high effort.
-    const effort = three && i.quality === "best" ? "high" : "medium";
-    const { text } = await runClaude({ prompt: i.prompt, systemPrompt, maxTurns: 1, effort });
+    // i.quality: the Fast / Best chosen for this video, if any; otherwise Gen's saved setting.
+    const { text } = await runClaude({ prompt: i.prompt, systemPrompt, maxTurns: 1, effort: "medium", quality: i.quality });
     stopIfCancelled();
     html = extractHtml(text);
   }

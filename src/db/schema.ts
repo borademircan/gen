@@ -266,6 +266,8 @@ export const appSettings = pgTable("app_settings", {
   setupCodeAttempts: integer("setup_code_attempts").notNull().default(0),
   /** Sender for sign-in emails; overrides MAIL_FROM in .env. */
   mailFrom: text("mail_from"),
+  /** Fast or Best: how hard Claude thinks before everything it writes in Gen (lib/claude-quality). */
+  claudeQuality: text("claude_quality", { enum: ["fast", "best"] }).notNull().default("fast"),
   /** Last test of each connection (Claude, each key, email), shown on the Keys page. */
   checks: jsonb("checks").$type<Record<string, { ok: boolean | null; message: string; at: string }>>().notNull().default({}),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

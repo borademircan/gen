@@ -1,11 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { useClaudeQuality } from "@/components/claude-quality";
 import { useState } from "react";
 import { Field, IconButton, Select, SubTabs, Textarea } from "@/components/ui";
 
 type Mode = "page" | "video";
-type Quality = "fast" | "best";
 
 const DURATIONS = [5, 10, 15, 20, 30];
 const RATIOS = ["16:9", "9:16", "1:1"];
@@ -49,7 +49,8 @@ export function ThreeCreate() {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("page");
   const [prompt, setPrompt] = useState("");
-  const [quality, setQuality] = useState<Quality>("fast");
+  // Gen's one Fast / Best setting (also in the sidebar); the request sends it so this page gets what it shows.
+  const [quality, setQuality] = useClaudeQuality();
   const [video, setVideo] = useState<VideoChoice>({ duration: 10, ratio: "16:9", resolution: "720p" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
