@@ -14,6 +14,7 @@ import { SUNO_MODEL_ID } from "@/lib/music";
 import { secret } from "@/lib/secrets";
 import { listStudioProjects, studioCovers, type StudioProject } from "@/lib/studio";
 import { timecode, totalLength } from "@/lib/studio-timeline";
+import { listThreePages, type ThreePage } from "@/lib/three/pages";
 import { listRecentImages, listUploadedImages } from "@/lib/uploads";
 import type { ChatData, DeckData, DeckFilters, DeckWork, DeckModel, DeckView } from "./types";
 
@@ -76,7 +77,7 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
   if (view.kind === "private") f.privateTo = user.id;
   if (view.kind === "project") f.folderId = view.folderId ?? view.projectId;
 
-  const worksOnly = filters.type === "design" || filters.type === "studio";
+  const worksOnly = filters.type === "design" || filters.type === "studio" || filters.type === "three";
   const [page, uploads, projects, names, chat, works] = await Promise.all([
     view.kind === "uploads" || worksOnly ? Promise.resolve({ items: [], more: false }) : loadPages(f, pages),
     view.kind === "uploads" ? listUploadedImages(120) : Promise.resolve([]),
@@ -115,17 +116,21 @@ async function loadWorks(user: User, view: DeckView, filters: DeckFilters): Prom
   const none = { works: [], designImages: {} };
   if (view.kind !== "all" && view.kind !== "project") return none;
   if (filters.model || filters.status || filters.range) return none;
-  if (filters.type && filters.type !== "design" && filters.type !== "studio") return none;
+  if (filters.type && filters.type !== "design" && filters.type !== "studio" && filters.type !== "three") return none;
   let designs: Design[];
   let studio: StudioProject[];
+  // 3D pages aren't filed in projects, so they're only in All work.
+  let three: ThreePage[] = [];
   if (view.kind === "project") ({ designs, studio } = await filedIn(user, await folderAndChildren(view.folderId ?? view.projectId)));
-  else [designs, studio] = await Promise.all([listDesigns(user), listStudioProjects(user)]);
-  if (filters.type === "design") studio = [];
-  if (filters.type === "studio") designs = [];
+  else [designs, studio, three] = await Promise.all([listDesigns(user), listStudioProjects(user), listThreePages(user)]);
+  if (filters.type && filters.type !== "design") designs = [];
+  if (filters.type && filters.type !== "studio") studio = [];
+  if (filters.type && filters.type !== "three") three = [];
   const q = filters.q?.toLowerCase();
   if (q) {
     designs = designs.filter((d) => d.name.toLowerCase().includes(q));
     studio = studio.filter((p) => p.name.toLowerCase().includes(q));
+    three = three.filter((t) => `${t.title} ${t.prompt}`.toLowerCase().includes(q));
   }
   const covers = await studioCovers(user, studio);
   const works: DeckWork[] = [
@@ -140,6 +145,7 @@ async function loadWorks(user: User, view: DeckView, filters: DeckFilters): Prom
       ratio: p.timeline.ratio,
       cover: covers[p.id] ?? null,
     })),
+    ...three.map((t) => ({ kind: "three" as const, id: t.id, name: t.title || t.prompt.slice(0, 60), updatedAt: t.createdAt.toISOString(), status: t.status })),
   ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return { works, designImages: await designImageUrls(designs.map((d) => d.doc), true) };
 }

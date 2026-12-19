@@ -3,7 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChatPanelContext } from "@/components/chat-toggle";
-import { Icon, cn, type IconName } from "@/components/ui";
+import { Button, Icon, IconButton, cn, type IconName } from "@/components/ui";
 import { useAssistant } from "../assistant";
 import { ChatBox } from "./chat-box";
 import { SideColumn, SideResizer, useSideWidth, useWide, type Note } from "./side-column";
@@ -19,7 +19,7 @@ const EDITOR = /^\/edit\/[^/]+|^\/library\/[^/]+\/edit/;
 /**
  * The frame around every page. Characters, avatars, the video studio, canvas and apps have the
  * assistant's column beside them (over them on narrow screens). Other pages have the home screen's
- * generation box docked at the bottom (behind a button in image editors), with the column sliding
+ * generation box behind a Generate button at the bottom (a round button in image editors), with the column sliding
  * in from the right. Home has its own box and column (deck.tsx). The chat closes from its own
  * header and opens from the page's row of icon buttons, or a floating button where there's none.
  */
@@ -62,12 +62,20 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
       </ChatPanelContext>
     );
   const editor = EDITOR.test(path);
-  const open = !editor || expanded;
+  // Like Home: the box opens from a button and hides again (arrow or Esc), keeping what was typed.
+  const open = expanded;
 
   const roundBtn = "flex size-9 items-center justify-center rounded-full border border-line bg-surface-2/90 shadow-float backdrop-blur";
   const box = (
-    <div className="flex w-full max-w-[568px] items-end gap-1.5">
-      <div className="min-w-0 flex-1">
+    <div
+      className="flex w-full max-w-[568px] items-end gap-1.5"
+      onKeyDown={(e) => {
+        // Only from the box itself: its menus are drawn elsewhere and close on their own Escape.
+        if (e.key === "Escape" && e.currentTarget.contains(e.target as Node)) setExpanded(false);
+      }}
+    >
+      <div className="flex min-w-0 flex-1 flex-col">
+        {!editor && <IconButton icon="chevronDown" label="Hide (Esc)" tip="top" variant="glass" size="sm" onClick={() => setExpanded(false)} className="mb-1.5 self-end" />}
         <ChatBox
           data={data}
           onCreated={() => {
@@ -135,7 +143,14 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
               <div className="pointer-events-auto flex w-full justify-center">{box}</div>
             </div>
           ))}
-        {!open && (
+        {!open && !editor && (
+          <div className="pointer-events-none sticky bottom-3 z-30 mt-8 flex justify-center">
+            <Button variant="primary" size="lg" icon="sparkles" onClick={() => setExpanded(true)} className="pointer-events-auto shadow-float">
+              Generate
+            </Button>
+          </div>
+        )}
+        {!open && editor && (
           <button
             type="button"
             aria-label="Open the generation box"

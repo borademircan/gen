@@ -29,6 +29,7 @@ const TYPES: { value: string | null; label: string; icon: IconName; kind: string
   { value: "music", label: "Music", icon: "music", kind: "tts" },
   { value: "design", label: "Designs", icon: "palette", kind: "design" },
   { value: "studio", label: "Studio projects", icon: "studio", kind: "studio" },
+  { value: "three", label: "3D pages", icon: "model", kind: "three" },
 ];
 const STATUS = [
   { value: null, label: "Any status" },
@@ -255,6 +256,8 @@ export function Deck({ data }: { data: DeckData }) {
                   .filter((it) => !gone.has(tileKey(it)))
                   .map((it) => {
                     const key = tileKey(it);
+                    // 3D pages can't be filed, so their tiles have no actions.
+                    if (!("assets" in it) && it.kind === "three") return <WorkTile key={key} w={it} images={data.designImages} actions={null} />;
                     const actions = (
                       <TileActions
                         kind={"assets" in it ? "generation" : it.kind}
@@ -404,10 +407,15 @@ const RATIO: Record<string, string> = { "16:9": "16 / 9", "9:16": "9 / 16", "1:1
 function WorkTile({ w, images, actions }: { w: DeckWork; images: Record<string, string>; actions: ReactNode }) {
   return (
     <div className="group relative overflow-hidden rounded-card border border-line bg-surface-2/80 transition-colors hover:border-line-strong">
-      <Link href={w.kind === "design" ? `/designs/${w.id}` : `/studio/${w.id}`} title={w.name} className="block">
+      <Link href={w.kind === "design" ? `/designs/${w.id}` : w.kind === "three" ? `/3d/${w.id}` : `/studio/${w.id}`} title={w.name} className="block">
         {w.kind === "design" ? (
           <div className="bg-dots p-2" style={{ aspectRatio: `${w.doc.width} / ${w.doc.height}` }}>
             <DesignThumb doc={w.doc} images={images} className="rounded-control" />
+          </div>
+        ) : w.kind === "three" ? (
+          <div className="flex aspect-video flex-col items-center justify-center gap-1.5 bg-surface-1 bg-dots text-micro text-ink-muted">
+            <Icon name="model" className="size-7 text-brand-mist" />
+            {w.status === "pending" ? "Claude is writing it…" : w.status === "failed" ? "Failed" : "Interactive 3D page"}
           </div>
         ) : (
           <div className="relative flex items-center justify-center bg-surface-1 bg-dots text-ink-muted" style={{ aspectRatio: RATIO[w.ratio] ?? "16 / 9" }}>
@@ -415,8 +423,8 @@ function WorkTile({ w, images, actions }: { w: DeckWork; images: Record<string, 
           </div>
         )}
       </Link>
-      <span className="pointer-events-none absolute top-1.5 left-1.5 flex size-6 items-center justify-center rounded-full bg-black/60 text-white" title={w.kind === "design" ? "Design" : "Studio video"}>
-        <Icon name={w.kind === "design" ? "palette" : "studio"} className="size-3.5" />
+      <span className="pointer-events-none absolute top-1.5 left-1.5 flex size-6 items-center justify-center rounded-full bg-black/60 text-white" title={w.kind === "design" ? "Design" : w.kind === "three" ? "3D page" : "Studio video"}>
+        <Icon name={w.kind === "design" ? "palette" : w.kind === "three" ? "model" : "studio"} className="size-3.5" />
       </span>
       <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pt-6 pb-1.5 text-micro text-white">
         <p className="truncate">{w.name}</p>

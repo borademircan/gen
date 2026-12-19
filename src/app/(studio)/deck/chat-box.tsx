@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, cn, type IconName } from "@/components/ui";
 import type { AssetView, GenerationView } from "@/lib/generations";
@@ -62,9 +63,10 @@ const modelOpts = (ms: DeckModel[], note: (m: DeckModel) => string): Opt[] =>
 // ---------- What each type needs ----------
 
 type Ctx = { data: ChatData };
-type Result = { ok: true; generation?: GenerationView; note: string } | { ok: false; error: string };
+/** `open`: a page to go to once it has started (3D opens its page there). */
+type Result = { ok: true; generation?: GenerationView; note: string; open?: string } | { ok: false; error: string };
 
-type TypeKey = "image" | "video" | "talk" | "voice" | "music";
+type TypeKey = "image" | "video" | "talk" | "voice" | "music" | "three";
 type TypeDef = {
   key: TypeKey;
   name: string;
@@ -328,10 +330,47 @@ const TYPES: TypeDef[] = [
       return r.ok ? { ok: true, generation: r.generation, note: `Make song: ${(str(v, "title") || str(v, "desc") || str(v, "style")).slice(0, 60)}` } : r;
     },
   },
+  {
+    key: "three",
+    name: "3D",
+    icon: "model",
+    sd: "Make an interactive three.js page or a 3D video",
+    action: (v) => (str(v, "make") === "video" ? "Make 3D video" : "Make 3D page"),
+    // Fast or Best is Gen's saved setting (switched from the sidebar), so it isn't asked here.
+    fields: (v) => {
+      const f: Field[] = [
+        sel("make", "Make", "model", [{ value: "page", label: "Interactive page", short: "Page" }, { value: "video", label: "Video", short: "Video" }], { tip: "A page you can move around in, or a video in the library" }),
+      ];
+      if (str(v, "make") === "video") {
+        f.push(sel("dur", "Length", "clock", THREE_DURATIONS.map((d) => ({ value: String(d), label: `${d} s` })), { def: "10" }));
+        f.push(sel("ratio", "Aspect ratio", "grid", THREE_RATIOS.map((r) => ({ value: r, label: r, glyph: ratioGlyph(r) }))));
+        f.push(sel("res", "Size", "parameters", ["720p", "1080p"].map((r) => ({ value: r, label: r }))));
+      }
+      f.push(text("prompt", "Description", "Describe the 3D scene…", 2000, { main: true, required: true }));
+      return f;
+    },
+    price: () => "Free",
+    submit: async (v) => {
+      const prompt = str(v, "prompt");
+      const video = str(v, "make") === "video";
+      const res = await fetch(video ? "/api/three/video" : "/api/three", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(video ? { prompt, duration: Number(str(v, "dur")) || 10, ratio: str(v, "ratio") || "16:9", resolution: str(v, "res") || "720p" } : { prompt }),
+      }).catch(() => null);
+      const d = (await res?.json().catch(() => ({}))) as { page?: { id: string }; generation?: { id: string }; error?: string } | undefined;
+      if (d?.page) return { ok: true, note: `3D page: ${prompt.slice(0, 60)}`, open: `/3d/${d.page.id}` };
+      if (d?.generation) return { ok: true, note: `3D video: ${prompt.slice(0, 60)}`, open: `/library/${d.generation.id}` };
+      return { ok: false, error: d?.error ?? "Couldn't start it. Try again." };
+    },
+  },
 ];
 
+const THREE_DURATIONS = [5, 10, 15, 20, 30];
+const THREE_RATIOS = ["16:9", "9:16", "1:1"];
+
 /** What the box can make, in the order its drop-up lists them. */
-const KINDS: TypeKey[] = ["image", "video", "talk", "voice", "music"];
+const KINDS: TypeKey[] = ["image", "video", "talk", "voice", "music", "three"];
 
 /** Dictated words go after what's already written. */
 const withWords = (written: string, words: string) => (written ? `${written.trimEnd()} ` : "") + words;
@@ -365,6 +404,7 @@ export function ChatBox({
   /** Where new work lands, for the Send button's tooltip ("Lighthouse › Stills"). */
   saveTo: string | null;
 }) {
+  const router = useRouter();
   const [cmd, setCmd] = useState<TypeKey>("image");
   const [vals, setVals] = useState<Vals>(() => normalize(typeOf("image"), {}, data));
   const [opened, setOpened] = useState<Set<string>>(new Set());
@@ -457,6 +497,7 @@ export function ChatBox({
     if (!r.ok) return setError(r.error);
     if (r.generation) onCreated(r.generation);
     if (r.note) onNote(`${r.note}${price && r.generation ? ` · ${price}` : ""}`, def.icon);
+    if (r.open) router.push(r.open);
     // Keep the settings; clear what was written and attached.
     setVals((v) => {
       const next = { ...v };

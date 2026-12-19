@@ -32,7 +32,8 @@ export type ChatData = Pick<DeckData, "recentImages" | "models" | "characters" |
 /** A design or Studio video shown as a gallery tile (yours: all of them in All work, the filed ones in a project). */
 export type DeckWork =
   | { kind: "design"; id: string; name: string; updatedAt: string; doc: DesignDoc }
-  | { kind: "studio"; id: string; name: string; updatedAt: string; scenes: number; length: string; ratio: string; cover: StudioCover | null };
+  | { kind: "studio"; id: string; name: string; updatedAt: string; scenes: number; length: string; ratio: string; cover: StudioCover | null }
+  | { kind: "three"; id: string; name: string; updatedAt: string; status: "pending" | "ready" | "failed" };
 
 export type DeckData = {
   /** Designs and Studio videos for this view and filters, newest edit first. */
