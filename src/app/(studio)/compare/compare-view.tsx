@@ -4,7 +4,7 @@ import { useMemo, useState, useSyncExternalStore, type CSSProperties, type Point
 import Link from "next/link";
 import { Chip, IconButton, Slider, SubTabs } from "@/components/ui";
 
-export type CompareItem = { key: string; generationId: string | null; url: string; width: number; height: number; group: string; name: string };
+export type CompareItem = { key: string; type: "image" | "video"; generationId: string | null; url: string; width: number; height: number; group: string; name: string };
 
 const ALL = "__all";
 const PHONE = "(max-width: 639px)";
@@ -24,11 +24,12 @@ function loupeStyle(url: string, zoom: number, p: { x: number; y: number }): CSS
  * Pick a group and the images to show; they sit side by side at the same height. With the loupe
  * on, pointing at one image magnifies the same spot in all of them.
  */
-export function CompareView({ items }: { items: CompareItem[] }) {
+export function CompareView({ items, onRemove, onClear }: { items: CompareItem[]; onRemove?: (key: string) => void; onClear?: () => void }) {
   const groups = useMemo(() => [...new Set(items.map((i) => i.group))].filter(Boolean), [items]);
   const names = useMemo(() => [...new Set(items.map((i) => i.name))], [items]);
   const [group, setGroup] = useState(groups[0] ?? ALL);
-  const [picked, setPicked] = useState<Set<string>>(() => new Set(names));
+  // Names turned off (so anything added later shows).
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
   const [height, setHeight] = useState(560);
   const [loupe, setLoupe] = useState(false);
   const [zoom, setZoom] = useState(2.5);
@@ -37,9 +38,9 @@ export function CompareView({ items }: { items: CompareItem[] }) {
   const phone = useSyncExternalStore(subscribePhone, () => window.matchMedia(PHONE).matches, () => false);
   const [cols, setCols] = useState(2);
 
-  const shown = items.filter((i) => (group === ALL || i.group === group || !i.group) && picked.has(i.name));
+  const shown = items.filter((i) => (group === ALL || !groups.includes(group) || i.group === group || !i.group) && !hidden.has(i.name));
   const toggle = (name: string) =>
-    setPicked((p) => {
+    setHidden((p) => {
       const next = new Set(p);
       if (next.has(name)) next.delete(name);
       else next.add(name);
@@ -58,7 +59,7 @@ export function CompareView({ items }: { items: CompareItem[] }) {
         )}
         <div className="-mx-1 flex w-full items-center gap-1.5 overflow-x-auto px-1 pb-1 sm:mx-0 sm:w-auto sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
           {names.map((n) => (
-            <Chip key={n} selected={picked.has(n)} onClick={() => toggle(n)} className="shrink-0">
+            <Chip key={n} selected={!hidden.has(n)} onClick={() => toggle(n)} className="shrink-0">
               {n}
             </Chip>
           ))}
@@ -72,6 +73,7 @@ export function CompareView({ items }: { items: CompareItem[] }) {
             <Slider min={240} max={1100} step={20} value={height} onChange={(e) => setHeight(Number(e.target.value))} className="w-32" aria-label="Image size" />
           </label>
         )}
+        {onClear && <IconButton icon="trash" label="Empty the compare list" variant="glass" tip="end" onClick={onClear} />}
         <IconButton icon="zoomIn" label={loupe ? "Turn the loupe off" : "Loupe: point at (or drag on) one image to magnify the same spot in all"} variant={loupe ? "primary" : "glass"} tip="end" onClick={() => setLoupe((v) => !v)} />
         {loupe && (
           <label className="flex items-center gap-2 text-caption text-ink-muted">
@@ -105,9 +107,27 @@ export function CompareView({ items }: { items: CompareItem[] }) {
                   onPointerLeave={() => setPoint(null)}
                   onPointerUp={(e) => e.pointerType !== "mouse" && setPoint(null)}
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={i.url} alt={[i.group, i.name].filter(Boolean).join(" · ")} className="size-full object-cover" draggable={false} />
-                  {loupe && point && <div className="pointer-events-none absolute inset-0" style={loupeStyle(i.url, zoom, point)} />}
+                  {i.type === "video" ? (
+                    <video src={i.url} className="size-full object-cover" muted loop playsInline autoPlay controls={!loupe} />
+                  ) : (
+                    <>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={i.url} alt={[i.group, i.name].filter(Boolean).join(" · ")} className="size-full object-cover" draggable={false} />
+                      {loupe && point && <div className="pointer-events-none absolute inset-0" style={loupeStyle(i.url, zoom, point)} />}
+                    </>
+                  )}
+                  {onRemove && (
+                    <IconButton
+                      icon="x"
+                      label="Remove from compare"
+                      size="sm"
+                      variant="glass"
+                      tip="bottom"
+                      className="absolute top-1.5 right-1.5"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => onRemove(i.key)}
+                    />
+                  )}
                 </div>
                 <p className="flex items-baseline justify-between gap-2 px-0.5 text-caption">
                   <span className="truncate font-medium text-ink">{i.name}</span>

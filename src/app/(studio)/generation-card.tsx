@@ -3,6 +3,8 @@ import type { AssetView, GenerationView } from "@/lib/generations";
 import { Badge, Spinner as KitSpinner } from "@/components/ui";
 import { formatUsd } from "@/lib/pricing";
 import { CancelJobButton } from "./cancel-job-button";
+import { CompareButton } from "./compare/compare-button";
+import { compareEntries } from "./compare/compare-store";
 import { JobProgress } from "./job-progress";
 
 // Plain component (no hooks), used by both server pages and client screens.
@@ -88,6 +90,11 @@ export function GenerationCard({ g, overlay }: { g: GenerationView; overlay?: Re
   return (
     <li className="group relative overflow-hidden rounded-card border border-line bg-surface-2/80 shadow-card transition-colors duration-(--dur-base) hover:border-line-strong">
       {overlay}
+      {g.status === "succeeded" && (
+        <div className="absolute top-1.5 right-1.5 z-10 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+          <CompareButton entries={compareEntries(g.assets, g.prompt || g.modelName, g.id)} />
+        </div>
+      )}
       <Link href={`/library/${g.id}`} className="block">
         {g.assets.length > 0 ? (
           <div className={g.assets.length > 1 ? "grid grid-cols-2 gap-px" : ""}>

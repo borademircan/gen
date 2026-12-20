@@ -9,6 +9,7 @@ import { QUALITY_TIP, useClaudeQuality } from "@/components/claude-quality";
 import type { ProjectNode } from "@/lib/folders";
 import { CollapseButton } from "../collapse-button";
 import { firstFew } from "./menu";
+import { useCompare } from "../compare/compare-store";
 
 const NAV_COOKIE = "gen-nav";
 
@@ -66,6 +67,7 @@ export function DeckSidebar({
   alerts: ReactNode;
 }) {
   const path = usePathname();
+  const compareCount = useCompare().length;
   const sp = useSearchParams();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(initialCollapsed);
@@ -224,6 +226,21 @@ export function DeckSidebar({
             {viewLink(href, key, icon, text)}
           </div>
         ))}
+        <div className={foldWrap("library", path.startsWith("/compare"))}>
+          <Link
+            href="/compare"
+            aria-current={path.startsWith("/compare") ? "page" : undefined}
+            data-tip={collapsed ? `Compare (${compareCount})` : undefined}
+            data-tip-pos="end"
+            className={row(path.startsWith("/compare"))}
+          >
+            <Icon name="layers" className="size-4 shrink-0" />
+            <span className={label}>Compare</span>
+            {compareCount > 0 && (
+              <span className="ml-auto font-mono text-micro tabular-nums text-ink-faint md:group-data-[collapsed=true]:hidden">{compareCount}</span>
+            )}
+          </Link>
+        </div>
       </nav>
 
       <nav aria-label="Open" className="flex flex-col gap-0.5">

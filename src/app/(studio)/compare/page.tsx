@@ -4,9 +4,11 @@ import { assets } from "@/db/schema";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { publicUrl } from "@/lib/storage";
+import { CompareCart } from "./compare-cart";
 import { CompareView, type CompareItem } from "./compare-view";
 
-// Side-by-side comparison of library images, from the link: /compare?i=<assetId>:<label>&i=…
+// Side-by-side comparison of library images and videos. Plain /compare shows your compare list
+// (Add to compare on any image or video); a link can also list them: /compare?i=<assetId>:<label>&i=…
 // A label "Group/Name" puts the image in a group (e.g. "Headshot/Red"): pick the group, then the
 // names to show. Up to 24 images.
 
@@ -22,12 +24,20 @@ export default async function ComparePage({ searchParams }: PageProps<"/compare"
     return UUID.test(id) ? [{ id, label: (at < 0 ? "" : s.slice(at + 1)).trim().slice(0, 80) }] : [];
   });
   const title = typeof sp.title === "string" ? sp.title.slice(0, 80) : "Compare";
+  if (raw.length === 0) {
+    return (
+      <div>
+        <PageHeader icon="layers" eyebrow="Compare" title="Compare" />
+        <CompareCart />
+      </div>
+    );
+  }
   const rows = wanted.length ? await db().select().from(assets).where(inArray(assets.id, wanted.map((w) => w.id))) : [];
   const items: CompareItem[] = wanted.flatMap((w, n) => {
-    const a = rows.find((r) => r.id === w.id && r.type === "image");
+    const a = rows.find((r) => r.id === w.id && (r.type === "image" || r.type === "video"));
     if (!a) return [];
     const [group, name] = w.label.includes("/") ? [w.label.slice(0, w.label.indexOf("/")), w.label.slice(w.label.indexOf("/") + 1)] : ["", w.label || `Image ${n + 1}`];
-    return [{ key: `${n}`, generationId: a.generationId, url: publicUrl(a.storageKey), width: a.width ?? 1, height: a.height ?? 1, group: group.trim(), name: name.trim() }];
+    return [{ key: `${n}`, type: a.type as "image" | "video", generationId: a.generationId, url: publicUrl(a.storageKey), width: a.width ?? 1, height: a.height ?? 1, group: group.trim(), name: name.trim() }];
   });
 
   return (

@@ -12,6 +12,8 @@ import { PendingState, StatusText } from "../../generation-card";
 import { RefreshWhenDone } from "../../refresh-when-done";
 import { addToFolderAction, removeFromFolderAction } from "../actions";
 import { PrivateButton, RerunButton } from "./detail-actions";
+import { CompareButton } from "../../compare/compare-button";
+import { compareEntries } from "../../compare/compare-store";
 import { AssetStage, DetailModal } from "./viewer";
 
 const LABELS: Record<string, string> = {
@@ -92,6 +94,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
       <div className="flex flex-wrap items-start gap-2">
         <RerunButton id={g.id} estimate={formatUsd(g.estCostMicros)} />
         <PrivateButton id={g.id} isPrivate={Boolean(g.privateTo)} />
+        {g.status === "succeeded" && <CompareButton entries={compareEntries(g.assets, g.prompt || g.modelName, g.id)} size="md" tip="top" />}
         {g.kind === "image" && g.status === "succeeded" && g.assets.some((a) => a.type === "image") && (
           <IconLink href={`/library/${g.id}/edit`} icon="edit" label="Edit image" />
         )}

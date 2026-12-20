@@ -9,6 +9,8 @@ import type { FiledKind } from "@/lib/folders";
 import type { GenerationView } from "@/lib/generations";
 import { useAssistant } from "../assistant";
 import { DeleteTileButton } from "../delete-tile-button";
+import { CompareButton } from "../compare/compare-button";
+import { compareEntries, type CompareEntry } from "../compare/compare-store";
 import { DesignThumb } from "../designs/design-thumb";
 import { FileButtons, type EpisodeFiling } from "../file-buttons";
 import { StudioCover } from "../studio/studio-cover";
@@ -265,6 +267,7 @@ export function Deck({ data }: { data: DeckData }) {
                         name={"assets" in it ? null : it.name}
                         deletable={!("assets" in it) || it.status === "succeeded" || it.status === "failed"}
                         downloadable={"assets" in it && it.status === "succeeded" && it.assets.length > 0}
+                        compare={"assets" in it && it.status === "succeeded" ? compareEntries(it.assets, it.prompt || it.modelName, it.id) : []}
                         projects={data.projects}
                         filed={data.filed[key] ?? []}
                         episodes={{ choices: data.episodeChoices, in: data.inEpisodes[key] ?? [] }}
@@ -453,13 +456,14 @@ const DELETE: Record<FiledKind, { url: string; label: string; question: (name: s
   studio: { url: "/api/studio/", label: "Delete this video", question: (n) => `Delete “${n?.trim() || "Untitled video"}”? Its renders stay in the library.` },
 };
 
-/** A tile's Add to project, Add to folder and Delete, top right, shown on hover or keyboard focus. */
+/** A tile's Add to compare, Download, Add to project, Add to folder and Delete, top right, shown on hover or keyboard focus. */
 function TileActions({
   kind,
   id,
   name,
   deletable,
   downloadable,
+  compare,
   projects,
   filed,
   episodes,
@@ -470,6 +474,8 @@ function TileActions({
   name: string | null;
   deletable: boolean;
   downloadable: boolean;
+  /** Images and videos it can add to the compare list. */
+  compare: CompareEntry[];
   projects: DeckData["projects"];
   filed: string[];
   episodes: EpisodeFiling;
@@ -478,6 +484,7 @@ function TileActions({
   const d = DELETE[kind];
   return (
     <div className="absolute top-1.5 right-1.5 flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      <CompareButton entries={compare} />
       {downloadable && (
         <IconLink href={`/api/generations/${id}/download`} download icon="download" label="Download" tip="bottom" variant="glass" size="sm" />
       )}
