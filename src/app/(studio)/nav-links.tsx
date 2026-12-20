@@ -19,6 +19,7 @@ const GROUPS: { title: string | null; items: NavItem[] }[] = [
       { href: "/voice", label: "Voice", icon: "voice" },
       { href: "/music", label: "Music", icon: "music" },
       { href: "/3d", label: "3D", icon: "model" },
+      { href: "/pages", label: "Pages", icon: "browser" },
       { href: "/apps", label: "Apps", icon: "apps" },
       { href: "/canvas", label: "Canvas", icon: "canvas" },
       { href: "/studio", label: "Studio", icon: "studio" },

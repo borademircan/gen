@@ -43,6 +43,7 @@ export const PLACES: { href: string; label: string; icon: IconName }[] = [
   { href: "/studio", label: "Video studio", icon: "studio" },
   { href: "/designs", label: "Designs", icon: "palette" },
   { href: "/3d", label: "3D", icon: "model" },
+  { href: "/pages", label: "Pages", icon: "browser" },
   { href: "/calendar", label: "Calendar", icon: "calendar" },
   { href: "/skills", label: "Skills", icon: "wand" },
   { href: "/canvas", label: "Canvas", icon: "canvas" },

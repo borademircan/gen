@@ -29,6 +29,7 @@ export const ICON_PATHS = {
   parameters: SLIDERS,
   generate: STAR,
   model: "M12 3.2 19.8 7.6v8.8L12 20.8l-7.8-4.4V7.6z M4.2 7.6 12 12l7.8-4.4 M12 12v8.8",
+  browser: `${rr(3, 4, 18, 16)} M3 9h18 M6.5 6.5h.01 M9.5 6.5h.01`,
   export: "M20 13.5V17.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-11A2.5 2.5 0 0 1 6.5 4h4 M14.5 4H20v5.5 M20 4l-8.5 8.5",
   // UI and utilities (the brand's utility kit)
   run: PLAY,

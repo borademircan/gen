@@ -474,6 +474,25 @@ export const threePages = pgTable("three_pages", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Pages: webpages Claude writes from a prompt (lib/webpages). A page runs in a sandbox when viewed; a
+// revision makes a new page (parentId = the one it was made from), so earlier versions stay.
+export const webPages = pgTable("web_pages", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  parentId: uuid("parent_id"),
+  prompt: text("prompt").notNull(),
+  title: text("title").notNull().default(""),
+  html: text("html"),
+  /** A small still for the Pages list: the top of the page. */
+  thumbKey: text("thumb_key"),
+  status: text("status", { enum: ["pending", "ready", "failed"] }).notNull().default("pending"),
+  error: text("error"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // Calendar: a series (a run of episodes, e.g. a YouTube playlist) and its episodes. Each episode
 // has a number in its series, a status from idea to published, and a publish day (lib/calendar.ts).
 export const series = pgTable("series", {
