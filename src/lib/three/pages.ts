@@ -43,6 +43,8 @@ export type ThreePage = {
   modelUrl: string | null;
   /** While it's being made: the step it's on, when that last moved, and how much Claude has written in it. */
   progress: (ThreeProgress & { secondsIn: number; secondsSinceMoved: number }) | null;
+  /** Its share link: off, open to anyone with it, or with a password; path is /s/3d/<token> while it's shared. */
+  share: { mode: "off" | "public" | "password"; path: string | null };
 };
 
 export type ThreeProgress = { step: string; startedAt: Date; updatedAt: Date; chars: number };
@@ -89,6 +91,7 @@ function view(row: typeof threePages.$inferSelect): ThreePage {
     thumbComing: thumbs.queued.has(row.id),
     modelUrl: row.engine === "blender" && row.status === "ready" ? publicUrl(modelKey(row.id)) : null,
     progress: row.status === "pending" && !stale ? withAges(progress.get(row.id)) : null,
+    share: { mode: row.shareMode, path: row.shareMode !== "off" && row.shareToken ? `/s/3d/${row.shareToken}` : null },
   };
 }
 
@@ -115,7 +118,12 @@ export async function getThreePage(user: User, id: string): Promise<ThreePage | 
 /** The page's HTML as Claude wrote it (without the import map), when it's finished. */
 export async function threePageHtml(user: User, id: string): Promise<string | null> {
   const row = await own(user, id);
-  if (row?.status !== "ready") return null;
+  return row ? rowHtml(row) : null;
+}
+
+/** A page row's HTML when it's finished (for its owner, or for its share link). */
+export async function rowHtml(row: typeof threePages.$inferSelect): Promise<string | null> {
+  if (row.status !== "ready") return null;
   if (row.engine === "blender") {
     // Rebuilt from the stored model on every view, so viewer fixes reach models made before them.
     try {

@@ -465,6 +465,11 @@ export const threePages = pgTable("three_pages", {
   thumbKey: text("thumb_key"),
   status: text("status", { enum: ["pending", "ready", "failed"] }).notNull().default("pending"),
   error: text("error"),
+  /** Who can open its share link (/s/3d/<share_token>): nobody, anyone with the link, or anyone with the link and the password. */
+  shareMode: text("share_mode", { enum: ["off", "public", "password"] }).notNull().default("off"),
+  shareToken: text("share_token").unique(),
+  /** The share password, scrypt-hashed ("salt:hash" in hex). */
+  sharePassword: text("share_password"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

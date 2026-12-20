@@ -12,7 +12,8 @@ const clock = (ms: number) => {
 // The 3D page's frame, with a player bar (play or pause, start again, how long it's been running)
 // and a fullscreen button. The page itself is sandboxed: Gen only sends it "pause" and "play", and
 // it reports its time back (lib/three/page's framedPage).
-export function ThreeFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
+/** `fill`: the frame takes the whole window (a shared page's own view). */
+export function ThreeFrame({ srcDoc, title, fill }: { srcDoc: string; title: string; fill?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const [full, setFull] = useState(false);
@@ -52,7 +53,7 @@ export function ThreeFrame({ srcDoc, title }: { srcDoc: string; title: string })
 
   const hide = idle ? "pointer-events-none opacity-0" : "";
   return (
-    <div ref={box} onPointerMove={wake} className={cn("group relative overflow-hidden", full ? "bg-black" : "rounded-card shadow-card", idle && full && "cursor-none")}>
+    <div ref={box} onPointerMove={wake} className={cn("group relative overflow-hidden", full || fill ? "bg-black" : "rounded-card shadow-card", idle && (full || fill) && "cursor-none")}>
       <iframe
         key={run}
         ref={frame}
@@ -60,7 +61,7 @@ export function ThreeFrame({ srcDoc, title }: { srcDoc: string; title: string })
         title={title}
         sandbox="allow-scripts allow-pointer-lock"
         referrerPolicy="no-referrer"
-        className={cn("block w-full bg-black", full ? "h-screen" : "h-[70vh]")}
+        className={cn("block w-full bg-black", full ? "h-screen" : fill ? "h-dvh" : "h-[70vh]")}
       />
       <IconButton
         icon={full ? "shrink" : "expand"}

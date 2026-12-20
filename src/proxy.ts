@@ -4,8 +4,9 @@ import { NextResponse, type NextRequest } from "next/server";
 const SESSION_COOKIE = "mf_session"; // keep in sync with src/lib/session.ts
 // /api/mcp signs in with a connector key instead of the cookie, and checks it itself. The OAuth
 // pages are for apps connecting to it (/oauth/authorize sends signed-out people to sign in itself).
-// /vendor/three/ is the public three.js that sandboxed 3D pages load without cookies.
-const PUBLIC_PREFIXES = ["/vendor/three/", "/login", "/setup", "/auth/", "/api/webhooks/", "/landing", "/api/mcp", "/api/oauth/", "/oauth/", "/.well-known/"];
+// /vendor/three/ is the public three.js that sandboxed 3D pages load without cookies. /s/ is share
+// links (a 3D page someone shared, checked by its own page: lib/three/share.ts).
+const PUBLIC_PREFIXES = ["/vendor/three/", "/s/", "/login", "/setup", "/auth/", "/api/webhooks/", "/landing", "/api/mcp", "/api/oauth/", "/oauth/", "/.well-known/"];
 
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;

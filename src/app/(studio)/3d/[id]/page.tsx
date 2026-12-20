@@ -105,7 +105,7 @@ export default async function ThreeDPageView({ params }: PageProps<"/3d/[id]">) 
         <>
           <ThreeFrame srcDoc={framedPage(html, await publicOrigin())} title={page.title} />
           {page.engine === "blender" && <BlenderFiles renderUrl={page.renderUrl} modelUrl={page.modelUrl} title={page.title} />}
-          <PageActions id={page.id} title={page.title} />
+          <PageActions id={page.id} title={page.title} share={page.share} origin={await publicOrigin()} />
         </>
       )}
     </div>

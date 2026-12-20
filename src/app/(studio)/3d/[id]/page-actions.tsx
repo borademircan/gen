@@ -2,14 +2,16 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { IconButton, iconButtonClass, Icon, Textarea } from "@/components/ui";
+import { IconButton, iconButtonClass, Icon, Input, SubTabs, Textarea } from "@/components/ui";
 import { RoundsSelect, VideoSettings, type VideoChoice } from "../three-create";
 
-type Panel = "change" | "video" | null;
-type Reply = { page?: { id: string }; generation?: { id: string }; error?: string };
+type Panel = "change" | "video" | "share" | null;
+type ShareMode = "off" | "public" | "password";
+type Share = { mode: ShareMode; path: string | null };
+type Reply = { page?: { id: string }; generation?: { id: string }; share?: Share; error?: string };
 
-/** Under a finished 3D page: change it, record it to a video, open it on its own, or delete it. */
-export function PageActions({ id, title }: { id: string; title: string }) {
+/** Under a finished 3D page: change it, record it to a video, share it, open it on its own, or delete it. */
+export function PageActions({ id, title, share: initialShare, origin }: { id: string; title: string; share: Share; origin: string }) {
   const router = useRouter();
   const [panel, setPanel] = useState<Panel>(null);
   const [instruction, setInstruction] = useState("");
@@ -17,6 +19,10 @@ export function PageActions({ id, title }: { id: string; title: string }) {
   const [video, setVideo] = useState<VideoChoice>({ duration: 10, ratio: "16:9", resolution: "720p" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [share, setShare] = useState<Share>(initialShare);
+  const [shareMode, setShareMode] = useState<ShareMode>(initialShare.mode);
+  const [password, setPassword] = useState("");
+  const [copied, setCopied] = useState(false);
 
   async function send(url: string, init: RequestInit, go: (data: Reply) => string | null) {
     setBusy(true);
@@ -36,6 +42,24 @@ export function PageActions({ id, title }: { id: string; title: string }) {
     if (!window.confirm(`Delete “${title}”? Videos made from it stay in the library.`)) return;
     void send(`/api/three/${id}`, { method: "DELETE" }, () => "/3d");
   };
+  async function saveShare() {
+    setBusy(true);
+    setError(null);
+    const res = await fetch(`/api/three/${id}/share`, json({ mode: shareMode, ...(password ? { password } : {}) })).catch(() => null);
+    const data = ((await res?.json().catch(() => ({}))) ?? {}) as Reply;
+    setBusy(false);
+    if (!res?.ok || !data.share) return setError(data.error ?? "Couldn't change sharing. Try again.");
+    setShare(data.share);
+    setPassword("");
+  }
+  const shareUrl = share.path ? `${origin}${share.path}` : null;
+  function copyLink() {
+    if (!shareUrl) return;
+    void navigator.clipboard.writeText(shareUrl).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  }
   const toggle = (p: Panel) => setPanel((cur) => (cur === p ? null : p));
 
   return (
@@ -43,6 +67,7 @@ export function PageActions({ id, title }: { id: string; title: string }) {
       <div className="flex items-center gap-2">
         <IconButton icon="edit" label="Change it" variant={panel === "change" ? "primary" : undefined} onClick={() => toggle("change")} />
         <IconButton icon="render" label="Record a video" variant={panel === "video" ? "primary" : undefined} onClick={() => toggle("video")} />
+        <IconButton icon="share" label={share.mode === "off" ? "Share" : share.mode === "public" ? "Shared: anyone with the link" : "Shared with a password"} variant={panel === "share" ? "primary" : undefined} onClick={() => toggle("share")} />
         <a href={`/api/three/${id}/html`} target="_blank" rel="noopener" aria-label="Open on its own" title="Open on its own" className={iconButtonClass({})}>
           <Icon name="export" />
         </a>
@@ -68,6 +93,53 @@ export function PageActions({ id, title }: { id: string; title: string }) {
             <VideoSettings value={video} onChange={setVideo} />
           </div>
           <IconButton icon="render" label="Record it to the library (free)" variant="primary" busy={busy} disabled={busy} onClick={record} />
+        </div>
+      )}
+      {panel === "share" && (
+        <div className="glass-2 space-y-3 rounded-card p-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <SubTabs
+              label="Who can open the link"
+              value={shareMode}
+              onChange={setShareMode}
+              items={[
+                { value: "off", label: "Not shared", icon: "eyeOff" },
+                { value: "public", label: "Anyone with the link", icon: "link" },
+                { value: "password", label: "With a password", icon: "lock" },
+              ]}
+            />
+            {shareMode === "password" && (
+              <Input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={share.mode === "password" ? "New password (blank keeps it)" : "Password"}
+                aria-label="Password"
+                maxLength={200}
+                autoComplete="new-password"
+                className="w-56"
+              />
+            )}
+            <IconButton
+              icon="check"
+              label="Save sharing"
+              variant="primary"
+              busy={busy}
+              disabled={busy || (shareMode === share.mode && !password) || (shareMode === "password" && share.mode !== "password" && password.length < 4)}
+              onClick={saveShare}
+            />
+          </div>
+          {shareUrl ? (
+            <div className="flex items-center gap-2">
+              <Input readOnly value={shareUrl} aria-label="Share link" onFocus={(e) => e.currentTarget.select()} className="flex-1 font-mono" />
+              <IconButton icon={copied ? "check" : "copy"} label={copied ? "Copied" : "Copy the link"} onClick={copyLink} />
+              <a href={shareUrl} target="_blank" rel="noopener" aria-label="Open the shared page" data-tip="Open the shared page" className={iconButtonClass({})}>
+                <Icon name="expand" />
+              </a>
+            </div>
+          ) : (
+            <p className="text-caption text-ink-faint">Not shared. A shared page opens full-window for anyone with the link; no Gen account needed.</p>
+          )}
         </div>
       )}
       {error && <p className="text-caption text-danger">{error}</p>}
