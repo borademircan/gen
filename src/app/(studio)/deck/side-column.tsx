@@ -12,14 +12,14 @@ export type Note = { id: number; text: string; icon: IconName };
 // The side column's width, dragged by its left edge and remembered (shared by home and the other pages).
 const WIDTH_KEY = "gen-side-width";
 const MIN_W = 196;
-const MAX_W = 640;
+const MAX_W = 1400;
 const widthListeners = new Set<() => void>();
 const subscribeWidth = (l: () => void) => {
   widthListeners.add(l);
   return () => void widthListeners.delete(l);
 };
 const readWidth = () => Number(window.localStorage.getItem(WIDTH_KEY)) || 0;
-const clamp = (w: number) => Math.round(Math.max(MIN_W, Math.min(MAX_W, window.innerWidth - 360, w)));
+const clamp = (w: number) => Math.round(Math.max(MIN_W, Math.min(MAX_W, window.innerWidth - 600, w)));
 
 function saveWidth(w: number | null) {
   if (w === null) window.localStorage.removeItem(WIDTH_KEY);

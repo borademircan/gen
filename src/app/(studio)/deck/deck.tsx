@@ -2,7 +2,7 @@
 
 import Link, { useLinkStatus } from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useContext, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import { ChatPanelContext, ChatToggle } from "@/components/chat-toggle";
 import { Button, Icon, IconButton, IconLink, Spinner, cn, type IconName } from "@/components/ui";
 import type { FiledKind } from "@/lib/folders";
@@ -332,21 +332,27 @@ export function Deck({ data }: { data: DeckData }) {
   );
 }
 
-const THREE = "(min-width: 768px)";
-const subscribeThree = (l: () => void) => {
-  const m = window.matchMedia(THREE);
-  m.addEventListener("change", l);
-  return () => m.removeEventListener("change", l);
-};
+// Columns follow the grid's own width, so a wider chat column means fewer, larger tiles:
+// 3 when each can be at least COL_MIN wide, then 2, then 1. Phones keep 2.
+const COL_MIN = 280;
+const GAP = 8;
+const columnsFor = (w: number) =>
+  window.innerWidth < 768 ? 2 : Math.max(1, Math.min(3, Math.floor((w + GAP) / (COL_MIN + GAP))));
 
 /**
- * Tiles of any height in columns (2 on phones, 3 wider), reading left to right: 1 2 3, then 4 5 6
- * under them. CSS columns would fill the first column top to bottom before starting the next.
+ * Tiles of any height in columns, reading left to right: 1 2 3, then 4 5 6 under them.
+ * CSS columns would fill the first column top to bottom before starting the next.
  */
 function Masonry({ children }: { children: ReactNode[] }) {
-  const n = useSyncExternalStore(subscribeThree, () => (window.matchMedia(THREE).matches ? 3 : 2), () => 3);
+  const [n, setN] = useState(3);
+  const measure = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const ro = new ResizeObserver(() => setN(columnsFor(el.clientWidth)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   return (
-    <div className="flex items-start gap-2">
+    <div ref={measure} className="flex items-start gap-2">
       {Array.from({ length: n }, (_, c) => (
         <div key={c} className="flex min-w-0 flex-1 flex-col gap-2">
           {children.filter((_, i) => i % n === c)}
