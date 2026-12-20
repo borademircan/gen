@@ -715,7 +715,11 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
           if (pendingWrite && payload.message.role === "user") {
             pendingWrite = false;
             if (refreshTimer) clearTimeout(refreshTimer);
-            refreshTimer = setTimeout(() => router.refresh(), 300);
+            refreshTimer = setTimeout(() => {
+              router.refresh();
+              // Lists kept in the browser (the compare list) fetch again too.
+              window.dispatchEvent(new Event("gen:changed"));
+            }, 300);
           }
           const pageAsk = pageRequest(payload.message);
           if (pageAsk?.open && !isHome(pageAsk.open) && !isHome(window.location.pathname)) {

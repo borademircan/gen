@@ -14,6 +14,7 @@ import { createEpisode, createSeries, episodeContent, getEpisode, listSeries, se
 import { CAPTION_PLATFORMS, EPISODE_STATUSES, PLATFORM_KEYS, captionsDone } from "@/lib/calendar-shared";
 import { createDesign, designForAgent, editDesign, exportDesign, getDesign, listDesigns } from "@/lib/design";
 import { addLayers, changeLayer, DESIGN_SIZES, emptyDesign } from "@/lib/design-doc";
+import { addToCompare, listCompare, MAX_COMPARE, removeFromCompare } from "@/lib/compare";
 import { createSong } from "@/lib/music";
 import { createBoxMask } from "@/lib/uploads";
 import { getCharacter, listCharacters } from "@/lib/characters";
@@ -133,6 +134,7 @@ Other pages you can act on:
 - Pages (webpages): make_web_page has Claude write a complete webpage (HTML, CSS and JavaScript in one file, no network) from a description (free; link it as [title](/pages/<id>) and open it with open_page so the person watches it appear); get_web_page tells whether it is still being written, ready or failed, with its progress; change_web_page revises a finished one with an instruction, as a new version (the old one stays); list_web_pages lists them. Page ids aren't jobs (get_generation doesn't know them); to report back when one is ready, call wait_for_jobs with its id.
 - Jobs: cancel_generation stops one when asked; quote_rerun runs one again with the same settings.
 - Characters and avatars: quote_train_character makes a new character from 10+ library photos of one person (only with their stated permission); create_avatar / update_avatar make or change an avatar (several faces, a voice).
+- Compare: the person's compare list shows images and videos side by side on /compare (up to ${MAX_COMPARE}). add_to_compare adds results (every image and video of them) or single assets, with an optional name each (names pick what shows on the page, e.g. "Red", "Brunette"); remove_from_compare takes some out or empties it (they stay in the library); list_compare shows what's on it. Then open_page "/compare" so the person sees it.
 - Library: list_folders, create_folder, add_to_folder, remove_from_folder, set_private; delete_generation, delete_studio_project and delete_folder don't delete: they make a delete card the person confirms with its button, then run_quote deletes. get_spending answers what's been spent.
 - Paid tools here follow the same quote-then-approve rule as every other quote.
 
@@ -596,6 +598,19 @@ const TOOLS = {
     description:
       "Revises a finished webpage with an instruction: Claude changes only what's asked, as a new version (the original stays, linked as changed_from). rounds (0-5, default 0) as in make_web_page. Free. Returns the new page's id and link.",
     shape: { pageId: id, instruction: z.string().max(2000), rounds: z.number().int().min(0).max(5).optional() },
+  },
+  list_compare: { description: "The person's compare list (images and videos shown side by side on /compare), in order: asset id, name, type, the result it came from.", shape: {} },
+  add_to_compare: {
+    description: `Adds images and videos to the person's compare list (/compare), at the end, up to ${MAX_COMPARE} in all. generationIds adds every image and video of those results; assetIds adds single ones (from get_generation or search_library). names: a short name per asset id shown on the page (otherwise the prompt). Free.`,
+    shape: {
+      generationIds: z.array(id).max(MAX_COMPARE).optional(),
+      assetIds: z.array(id).max(MAX_COMPARE).optional(),
+      names: z.record(z.string(), z.string().max(80)).optional().describe("asset id → name"),
+    },
+  },
+  remove_from_compare: {
+    description: "Takes images and videos off the person's compare list (they stay in the library): by asset id, every one of some results, or all: true to empty it. Free.",
+    shape: { assetIds: z.array(id).max(200).optional(), generationIds: z.array(id).max(200).optional(), all: z.boolean().optional() },
   },
   list_web_pages: {
     description: "Lists the person's webpages (Pages), newest first: id, title, status, prompt, the version it was made from and its link.",
@@ -1662,6 +1677,12 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         const p = await changeWebPage(ctx.user, String(input.pageId ?? ""), { instruction: input.instruction, rounds: input.rounds });
         return json({ page_id: p.id, changed_from: p.parentId, link: `/pages/${p.id}`, note: "Free. Claude is making the change as a new version; check it with get_web_page, or call wait_for_jobs with page_id." });
       }
+      case "list_compare":
+        return json((await listCompare(ctx.user)).map(({ assetId, label, type, generationId }) => ({ asset_id: assetId, name: label, type, generation_id: generationId })));
+      case "add_to_compare":
+        return json(await addToCompare(ctx.user, { assetIds: input.assetIds ?? [], generationIds: input.generationIds ?? [], labels: input.names ?? {} }));
+      case "remove_from_compare":
+        return json({ removed: await removeFromCompare(ctx.user, { assetIds: input.assetIds ?? [], generationIds: input.generationIds ?? [], all: input.all === true }) });
       case "list_web_pages": {
         const limit = Math.min(Math.max(Number(input.limit) || 20, 1), 50);
         return json((await listWebPages(ctx.user)).slice(0, limit).map(({ id: pageId, title, status, prompt, parentId }) => ({ page_id: pageId, title, status, prompt, changed_from: parentId, link: `/pages/${pageId}` })));

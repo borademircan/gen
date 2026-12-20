@@ -1,74 +1,97 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import type { CompareEntry } from "@/lib/compare";
 
-// The compare list: images and videos picked with "Add to compare", kept in this browser
-// (localStorage, so each device has its own) and shown on /compare. Up to 24.
+export type { CompareEntry };
 
-export type CompareEntry = {
-  assetId: string;
-  url: string;
-  type: "image" | "video";
-  width: number;
-  height: number;
-  label: string;
-  generationId: string | null;
-};
+// The compare list in the browser: a copy of the person's list on the server (/api/compare), so the
+// Add to compare buttons, the sidebar count and /compare stay in step. It's fetched again when the
+// window comes back into focus and when the assistant changes something ("gen:changed").
 
-const KEY = "gen-compare";
 export const MAX_COMPARE = 24;
 const EMPTY: CompareEntry[] = [];
-let cache: CompareEntry[] | null = null;
+const OLD_KEY = "gen-compare";
+let cache: CompareEntry[] = EMPTY;
+let loaded = false;
+let started = false;
 const listeners = new Set<() => void>();
 
-function read(): CompareEntry[] {
-  if (cache) return cache;
-  try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-    cache = Array.isArray(v) ? (v as CompareEntry[]).filter((e) => e && typeof e.assetId === "string" && typeof e.url === "string") : [];
-  } catch {
-    cache = [];
-  }
-  return cache;
-}
-
-function write(next: CompareEntry[]) {
-  cache = next.slice(0, MAX_COMPARE);
-  localStorage.setItem(KEY, JSON.stringify(cache));
+function set(next: CompareEntry[]) {
+  cache = next;
+  loaded = true;
   for (const l of listeners) l();
 }
 
-function subscribe(cb: () => void) {
-  listeners.add(cb);
-  // Another tab changed it.
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === KEY) {
-      cache = null;
-      cb();
+async function send(method: "GET" | "POST" | "DELETE", body?: unknown) {
+  try {
+    const res = await fetch("/api/compare", { method, headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
+    const data = (await res.json().catch(() => null)) as { items?: CompareEntry[]; error?: string } | null;
+    if (data?.items) set(data.items);
+    else if (method !== "GET") {
+      await send("GET");
+      if (data?.error) window.alert(data.error);
     }
-  };
-  window.addEventListener("storage", onStorage);
-  return () => {
-    listeners.delete(cb);
-    window.removeEventListener("storage", onStorage);
-  };
+  } catch {
+    // Offline: keep what's shown.
+  }
+}
+
+export function refreshCompare() {
+  return send("GET");
+}
+
+/** Lists kept in this browser before the list moved to the server go up once. */
+async function moveOldList() {
+  let old: CompareEntry[] = [];
+  try {
+    old = JSON.parse(localStorage.getItem(OLD_KEY) ?? "[]");
+  } catch {}
+  localStorage.removeItem(OLD_KEY);
+  if (Array.isArray(old) && old.length) {
+    const ok = old.filter((e) => e && typeof e.assetId === "string");
+    await send("POST", { assetIds: ok.map((e) => e.assetId), labels: Object.fromEntries(ok.map((e) => [e.assetId, String(e.label ?? "").slice(0, 80)])) });
+  }
+}
+
+function start() {
+  if (started) return;
+  started = true;
+  void moveOldList().then(refreshCompare);
+  window.addEventListener("focus", () => void refreshCompare());
+  window.addEventListener("gen:changed", () => void refreshCompare());
+}
+
+function subscribe(cb: () => void) {
+  start();
+  listeners.add(cb);
+  return () => listeners.delete(cb);
 }
 
 export function useCompare(): CompareEntry[] {
-  return useSyncExternalStore(subscribe, read, () => EMPTY);
+  return useSyncExternalStore(subscribe, () => cache, () => EMPTY);
+}
+
+/** False until the list has come from the server once. */
+export function useCompareLoaded(): boolean {
+  return useSyncExternalStore(subscribe, () => loaded, () => false);
 }
 
 export function addToCompare(entries: CompareEntry[]) {
-  const now = read();
-  write([...now, ...entries.filter((e) => !now.some((n) => n.assetId === e.assetId))]);
+  const fresh = entries.filter((e) => !cache.some((c) => c.assetId === e.assetId));
+  if (fresh.length === 0) return;
+  set([...cache, ...fresh]);
+  void send("POST", { assetIds: fresh.map((e) => e.assetId), labels: Object.fromEntries(fresh.map((e) => [e.assetId, e.label])) });
 }
 
 export function removeFromCompare(assetIds: string[]) {
-  write(read().filter((e) => !assetIds.includes(e.assetId)));
+  set(cache.filter((e) => !assetIds.includes(e.assetId)));
+  void send("DELETE", { assetIds });
 }
 
 export function clearCompare() {
-  write([]);
+  set([]);
+  void send("DELETE", { all: true });
 }
 
 type Media = { id: string; url: string; type: string; width: number | null; height: number | null };

@@ -1,16 +1,18 @@
 "use client";
 
-import { EmptyState } from "@/components/ui";
-import { clearCompare, removeFromCompare, useCompare } from "./compare-store";
+import { EmptyState, Spinner } from "@/components/ui";
+import { clearCompare, removeFromCompare, useCompare, useCompareLoaded } from "./compare-store";
 import { CompareView, type CompareItem } from "./compare-view";
 
 /** /compare without a link: the images and videos added with "Add to compare" in this browser. */
 export function CompareCart() {
   const list = useCompare();
+  const loaded = useCompareLoaded();
+  if (!loaded) return <Spinner className="size-5" />;
   if (list.length === 0) {
     return (
       <EmptyState icon="layers" title="Nothing to compare yet.">
-        Use the Add to compare button on any image or video, then come back here.
+        Use the Add to compare button on any image or video, or ask the assistant to add some.
       </EmptyState>
     );
   }

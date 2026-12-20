@@ -260,6 +260,13 @@
       "when": 1797788531330,
       "tag": "0036_three_share",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797792560676,
+      "tag": "0037_compare_items",
+      "breakpoints": true
     }
   ]
 }
