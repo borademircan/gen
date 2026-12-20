@@ -1,16 +1,16 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { errorResponse } from "@/lib/api-errors";
-import { deleteCharacter, getCharacter, setSeedanceAssets, setSubject } from "@/lib/characters";
+import { getCharacter, setSeedanceAssets, setSubject, trashCharacter } from "@/lib/characters";
 
-// Deletes a character and its reference photos.
+// Moves a character to the trash (Characters → Trash restores it or deletes it for good).
 export async function DELETE(_req: Request, ctx: RouteContext<"/api/characters/[id]">) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const { id } = await ctx.params;
   const c = await getCharacter(id);
   if (!c) return NextResponse.json({ error: "Character not found" }, { status: 404 });
-  await deleteCharacter(id);
+  await trashCharacter(id);
   return new NextResponse(null, { status: 204 });
 }
 

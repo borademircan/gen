@@ -1,9 +1,10 @@
 import { listCharacters } from "@/lib/characters";
 import { EmptyState, MediaCard, PageHeader, coverFor } from "@/components/ui";
 import { NewCharacterForm } from "./new-character-form";
+import { CharacterTrash } from "./trash";
 
 export default async function CharactersPage() {
-  const list = await listCharacters();
+  const [list, trashed] = await Promise.all([listCharacters(), listCharacters({ trashed: true })]);
   return (
     <div>
       <PageHeader icon="user" title="Characters" />
@@ -28,6 +29,7 @@ export default async function CharactersPage() {
               </li>
             ))}
           </ul>
+          {trashed.length > 0 && <CharacterTrash items={trashed} />}
         </section>
         <NewCharacterForm />
       </div>

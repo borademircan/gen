@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { Character, User } from "@/db/schema";
@@ -139,13 +139,14 @@ export type CharacterSummary = {
   seedanceAssets: number;
 };
 
-export async function listCharacters(): Promise<CharacterSummary[]> {
+/** Characters in use, or (trashed) the ones in the trash, newest deleted first. */
+export async function listCharacters(opts: { trashed?: boolean } = {}): Promise<CharacterSummary[]> {
   const rows = await db()
     .select({ c: characters, email: users.email })
     .from(characters)
     .innerJoin(users, eq(users.id, characters.createdBy))
-    .where(isNull(characters.archivedAt))
-    .orderBy(asc(characters.name));
+    .where(opts.trashed ? isNotNull(characters.archivedAt) : isNull(characters.archivedAt))
+    .orderBy(opts.trashed ? desc(characters.archivedAt) : asc(characters.name));
   if (rows.length === 0) return [];
   const imgs = await db()
     .select({ characterId: characterImages.characterId, sortOrder: characterImages.sortOrder, asset: assets })
@@ -197,7 +198,39 @@ export async function generationIdsForCharacter(id: string, limit = 24): Promise
 }
 
 /**
- * Deletes the character and its reference photos (rows and files). Images and videos already
+ * Moves a character to the trash: hidden from every list and picker, and can't be used, until it's
+ * restored. Nothing is deleted. (archivedAt marks it.)
+ */
+export async function trashCharacter(id: string): Promise<boolean> {
+  const rows = await db()
+    .update(characters)
+    .set({ archivedAt: new Date() })
+    .where(and(eq(characters.id, id), isNull(characters.archivedAt)))
+    .returning({ id: characters.id });
+  return rows.length > 0;
+}
+
+export async function restoreCharacter(id: string): Promise<boolean> {
+  if (!z.string().uuid().safeParse(id).success) return false;
+  const rows = await db()
+    .update(characters)
+    .set({ archivedAt: null })
+    .where(and(eq(characters.id, id), isNotNull(characters.archivedAt)))
+    .returning({ id: characters.id });
+  return rows.length > 0;
+}
+
+/** Deletes a character from the trash for good (only one that's in the trash). */
+export async function deleteTrashedCharacter(id: string): Promise<boolean> {
+  if (!z.string().uuid().safeParse(id).success) return false;
+  const [c] = await db().select({ id: characters.id }).from(characters).where(and(eq(characters.id, id), isNotNull(characters.archivedAt)));
+  if (!c) return false;
+  await deleteCharacter(id);
+  return true;
+}
+
+/**
+ * Deletes the character and its reference photos (rows and files), for good. Images and videos already
  * made with it stay in the library.
  */
 export async function deleteCharacter(id: string) {
