@@ -12,6 +12,7 @@ import { postGeneration, useGenerationStreams } from "../use-generation-streams"
 import { CanvasPanel, LayerPanel, type Change } from "./design-panel";
 import { DesignView } from "./design-view";
 import { DESIGN_CHANGED } from "./design-events";
+import { PrivateToggle } from "../private-toggle";
 
 // The design editor: the canvas in the middle (drag to move, corner handles to resize, line ends
 // to drag), the layers on the left, the selected layer's settings on the right. Saves as you edit;
@@ -412,6 +413,7 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
           <span aria-hidden="true" className={cn("size-1.5 rounded-full", save.state === "error" ? "bg-danger" : save.state === "saving" ? "animate-pulse bg-warning" : "bg-success")} />
           {save.state === "saving" ? "Saving…" : save.state === "error" ? save.error : "Saved"}
         </span>
+        <PrivateToggle kind="design" id={design.id} isPrivate={design.isPrivate} variant="ghost" />
         <IconButton icon="trash" label="Delete this design" tip="bottom" variant="danger" onClick={deleteThis} />
         <IconButton icon="undo" label="Undo (⌘Z)" tip="bottom" variant="ghost" onClick={undo} disabled={!hist.past.length} />
         <IconButton icon="redo" label="Redo (⇧⌘Z)" tip="bottom" variant="ghost" onClick={redo} disabled={!hist.future.length} />

@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const body = (await req.json().catch(() => null)) as { script?: string; voiceModelId?: string; avatarId?: string } | null;
   try {
-    const avatar = body?.avatarId ? await getAvatar(body.avatarId) : null;
+    const avatar = body?.avatarId ? await getAvatar(user, body.avatarId) : null;
     const voiceModelId = avatar?.voiceModelId ?? body?.voiceModelId;
     const [model] = voiceModelId ? await db().select().from(models).where(eq(models.id, voiceModelId)) : [];
     const tags = voiceTakesTags(model);

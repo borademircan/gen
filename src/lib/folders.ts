@@ -115,8 +115,8 @@ export async function deleteFolder(folderId: string) {
 export type FiledKind = "generation" | "design" | "studio";
 
 const LINKS = {
-  design: { table: folderDesigns, item: folderDesigns.designId, owner: designs, ownerId: designs.id, ownerUser: designs.userId, notFound: "Design not found" },
-  studio: { table: folderStudioProjects, item: folderStudioProjects.studioProjectId, owner: studioProjects, ownerId: studioProjects.id, ownerUser: studioProjects.userId, notFound: "Studio video not found" },
+  design: { table: folderDesigns, item: folderDesigns.designId, owner: designs, ownerId: designs.id, ownerUser: designs.userId, ownerPrivate: designs.privateTo, notFound: "Design not found" },
+  studio: { table: folderStudioProjects, item: folderStudioProjects.studioProjectId, owner: studioProjects, ownerId: studioProjects.id, ownerUser: studioProjects.userId, ownerPrivate: studioProjects.privateTo, notFound: "Studio video not found" },
 } as const;
 
 /** How many of the user's own designs and Studio videos each folder holds. */
@@ -128,7 +128,7 @@ async function ownFiledCounts(user: User): Promise<Map<string, number>> {
       .select({ folderId: l.table.folderId, n: count() })
       .from(l.table)
       .innerJoin(l.owner, eq(l.ownerId, l.item))
-      .where(eq(l.ownerUser, user.id))
+      .where(and(eq(l.ownerUser, user.id), isNull(l.ownerPrivate)))
       .groupBy(l.table.folderId);
     for (const r of rows) counts.set(r.folderId, (counts.get(r.folderId) ?? 0) + r.n);
   }
@@ -184,5 +184,6 @@ export async function filedIn(user: User, folderIds: string[]): Promise<{ design
     designsByIds(user, d.map((r) => r.id)),
     studioProjectsByIds(user, st.map((r) => r.id)),
   ]);
-  return { designs: ds, studio: ss };
+  // Private ones show only in Private, like private results.
+  return { designs: ds.filter((x) => !x.isPrivate), studio: ss.filter((x) => !x.isPrivate) };
 }

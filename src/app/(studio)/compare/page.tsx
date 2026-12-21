@@ -1,8 +1,9 @@
-import { inArray } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { assets } from "@/db/schema";
+import { assets, generations } from "@/db/schema";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
+import { visible } from "@/lib/compare";
 import { publicUrl } from "@/lib/storage";
 import { CompareCart } from "./compare-cart";
 import { CompareView, type CompareItem } from "./compare-view";
@@ -15,7 +16,7 @@ import { CompareView, type CompareItem } from "./compare-view";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function ComparePage({ searchParams }: PageProps<"/compare">) {
-  await requireUser();
+  const user = await requireUser();
   const sp = await searchParams;
   const raw = (Array.isArray(sp.i) ? sp.i : sp.i ? [sp.i] : []).slice(0, 24);
   const wanted = raw.flatMap((s) => {
@@ -32,7 +33,13 @@ export default async function ComparePage({ searchParams }: PageProps<"/compare"
       </div>
     );
   }
-  const rows = wanted.length ? await db().select().from(assets).where(inArray(assets.id, wanted.map((w) => w.id))) : [];
+  const rows = wanted.length
+    ? await db()
+        .select(getTableColumns(assets))
+        .from(assets)
+        .leftJoin(generations, eq(generations.id, assets.generationId))
+        .where(and(inArray(assets.id, wanted.map((w) => w.id)), visible(user)))
+    : [];
   const items: CompareItem[] = wanted.flatMap((w, n) => {
     const a = rows.find((r) => r.id === w.id && (r.type === "image" || r.type === "video"));
     if (!a) return [];

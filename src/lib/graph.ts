@@ -3,7 +3,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
-import { isDryRun, quoteDryRun, type QuotePart } from "@/lib/budget";
+import { isDryRun, isPrivateRun, quoteDryRun, type QuotePart } from "@/lib/budget";
 import {
   createImageGeneration,
   createReadGeneration,
@@ -26,6 +26,7 @@ import { makeTriggerWord, trainingCostMicros, trainingModel } from "@/lib/traini
 import { RATIOS, RESOLUTIONS } from "@/lib/studio-timeline";
 import type { ExtraLora } from "@/lib/providers/types";
 import { addWaits, enqueueReady, type Wait } from "@/lib/waits";
+import { seenBy } from "@/lib/visible";
 
 // Node graphs (the canvas, Phase 6): a board is a JSON graph of nodes and edges. Running it
 // turns each generating node into a job, wired with generation_waits so a node starts once the
@@ -368,7 +369,7 @@ export async function runGraph(
           .select({ id: schema.avatarImages.assetId })
           .from(schema.avatarImages)
           .where(and(eq(schema.avatarImages.avatarId, node.data.avatarId), eq(schema.avatarImages.assetId, node.data.assetId)));
-        const [a] = await db().select({ portrait: schema.avatars.portraitAssetId }).from(schema.avatars).where(eq(schema.avatars.id, node.data.avatarId));
+        const [a] = await db().select({ portrait: schema.avatars.portraitAssetId }).from(schema.avatars).where(and(eq(schema.avatars.id, node.data.avatarId), seenBy(schema.avatars.privateTo, user)));
         if (!a) throw new InputError(`Node "${node.id}": that avatar no longer exists`);
         if (!img && a.portrait !== node.data.assetId) throw new InputError(`Node "${node.id}": that image is no longer one of the avatar's. Pick another`);
         out.set(node.id, [{ kind: "asset", assetId: node.data.assetId }]);
@@ -429,7 +430,7 @@ export async function runGraph(
       const [earlier] = opts.reuse === false ? [] : await db()
         .select({ id: generations.id, status: generations.status, inputs: generations.inputs })
         .from(generations)
-        .where(and(sql`${generations.inputs}->>'graphHash' = ${hash}`, inArray(generations.status, [...ACTIVE_OR_DONE])))
+        .where(and(sql`${generations.inputs}->>'graphHash' = ${hash}`, inArray(generations.status, [...ACTIVE_OR_DONE]), seenBy(generations.privateTo, user)))
         .orderBy(desc(generations.createdAt))
         .limit(1);
       if (earlier) {
@@ -663,7 +664,7 @@ export async function runGraph(
               ? await db()
                   .select({ id: schema.avatars.id, voiceModelId: schema.avatars.voiceModelId, voice: schema.avatars.voice })
                   .from(schema.avatars)
-                  .where(eq(schema.avatars.id, avatarNode.data.avatarId))
+                  .where(and(eq(schema.avatars.id, avatarNode.data.avatarId), seenBy(schema.avatars.privateTo, user)))
               : [];
           // A connected voice track is spoken instead of the script.
           const lengthOf = async (source: string, generationId: string) => {
@@ -865,7 +866,9 @@ async function createTraining(user: User, node: Extract<GraphNode, { type: "trai
     const gen = await reserveAndCreateGeneration({ userId: user.id, model, kind: "train", inputs: { ...inputs, characterId: null }, estCostMicros });
     return { characterId: "", generationId: gen.id };
   }
-  const [character] = await db().insert(schema.characters).values({ name, createdBy: user.id, consentConfirmedAt: new Date() }).returning();
+  // Trained on a private board: the character and its photo copies start private too.
+  const privateTo = isPrivateRun() ? user.id : null;
+  const [character] = await db().insert(schema.characters).values({ name, createdBy: user.id, consentConfirmedAt: new Date(), privateTo }).returning();
   try {
     // Copies, as the Characters page makes: deleting the character deletes its photos, not the library images they came from.
     for (const [i, id] of ids.entries()) {
@@ -874,7 +877,7 @@ async function createTraining(user: User, node: Extract<GraphNode, { type: "trai
       await putObject(key, await readObject(a.storageKey), a.contentType);
       const [copy] = await db()
         .insert(assets)
-        .values({ uploadedBy: user.id, type: "image", storageKey: key, contentType: a.contentType, width: a.width, height: a.height })
+        .values({ uploadedBy: user.id, type: "image", storageKey: key, contentType: a.contentType, width: a.width, height: a.height, privateTo })
         .returning();
       await db().insert(schema.characterImages).values({ characterId: character.id, assetId: copy.id, sortOrder: i });
     }

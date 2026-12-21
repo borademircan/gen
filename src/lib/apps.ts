@@ -305,7 +305,7 @@ export async function runApp(user: User, slug: string, rawValues: unknown) {
       if (!val && !input.optional) throw new InputError(`Fill in "${input.label}"`);
       if (val.length > input.maxLength) throw new InputError(`"${input.label}" is too long`);
     } else if (input.type === "character") {
-      if (!(await getCharacter(val))) throw new InputError(`Pick a character for "${input.label}"`);
+      if (!(await getCharacter(user, val))) throw new InputError(`Pick a character for "${input.label}"`);
     } else if (!val && !input.optional) {
       throw new InputError(`Add an image for "${input.label}"`);
     }

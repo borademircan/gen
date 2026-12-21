@@ -20,13 +20,13 @@ export default async function CanvasPage({ params }: PageProps<"/canvas/[id]">) 
     listModels("video"),
     listModels("lipsync"),
     listModels("tts"),
-    listCharacters(),
+    listCharacters(user),
     listRecentImages(60),
     resultViews(canvas.results),
     inpaintModels(),
     listRecentMedia("audio"),
     listRecentMedia("video"),
-    listAvatars(),
+    listAvatars(user),
     listModels("train"),
   ]);
   const opt = (m: Awaited<ReturnType<typeof listModels>>[number]): ModelOption => ({
@@ -41,6 +41,7 @@ export default async function CanvasPage({ params }: PageProps<"/canvas/[id]">) 
     <CanvasEditor
       id={canvas.id}
       name={canvas.name}
+      isPrivate={Boolean(canvas.privateTo)}
       graph={canvas.graph as { nodes: Node<NodeData>[]; edges: Edge[]; viewport?: { x: number; y: number; zoom: number } }}
       results={results}
       models={{ image: image.map(opt), video: video.map(opt), lipsync: lipsync.map(opt), tts: tts.map(opt), suno: Boolean(secret("SUNO_API_KEY")), inpaint: inpaint.map(opt), train: train.map(opt) }}

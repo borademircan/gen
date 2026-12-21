@@ -4,6 +4,7 @@ import type { AssetView, GenerationView } from "@/lib/generations";
 import type { DesignDoc } from "@/lib/design-doc";
 import type { ProjectNode } from "@/lib/folders";
 import type { StudioCover } from "@/lib/studio";
+import type { UploadView } from "@/lib/uploads";
 
 /** A model as the chat box needs it. */
 export type DeckModel = {
@@ -29,14 +30,22 @@ export type DeckFilters = { type: string | null; model: string | null; status: s
 /** What the chat box needs, on every page. */
 export type ChatData = Pick<DeckData, "recentImages" | "models" | "characters" | "avatars" | "apps" | "keyframe" | "sunoReady">;
 
-/** A design or Studio video shown as a gallery tile (yours: all of them in All work, the filed ones in a project). */
+/**
+ * Your own work shown as a gallery tile. Designs, Studio videos and 3D pages are in All work, or in
+ * Private once made private; the first two also in the projects they are filed in. The other kinds
+ * have their own lists, and show here only in Private.
+ */
 export type DeckWork =
   | { kind: "design"; id: string; name: string; updatedAt: string; doc: DesignDoc }
   | { kind: "studio"; id: string; name: string; updatedAt: string; scenes: number; length: string; ratio: string; cover: StudioCover | null }
-  | { kind: "three"; id: string; name: string; updatedAt: string; status: "pending" | "ready" | "failed" };
+  | { kind: "three"; id: string; name: string; updatedAt: string; status: "pending" | "ready" | "failed" }
+  | { kind: "page"; id: string; name: string; updatedAt: string; status: "pending" | "ready" | "failed" }
+  | { kind: "board"; id: string; name: string; updatedAt: string; nodes: number }
+  | { kind: "character" | "avatar"; id: string; name: string; updatedAt: string; picture: AssetView | null }
+  | { kind: "upload"; id: string; name: string; updatedAt: string; picture: AssetView };
 
 export type DeckData = {
-  /** Designs and Studio videos for this view and filters, newest edit first. */
+  /** Your own work for this view and filters, newest edit first. */
   works: DeckWork[];
   /** Where the designs' pictures load from. */
   designImages: Record<string, string>;
@@ -49,7 +58,7 @@ export type DeckData = {
   view: DeckView;
   filters: DeckFilters;
   items: GenerationView[];
-  uploads: AssetView[];
+  uploads: UploadView[];
   /** Recent pictures (generated and uploaded), for "Pick from library" in a slot. */
   recentImages: AssetView[];
   more: boolean;

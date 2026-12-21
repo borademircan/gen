@@ -6,6 +6,7 @@ import { designImageUrls, listDesigns } from "@/lib/design";
 import { filedFolders, listProjects } from "@/lib/folders";
 import { DeleteTileButton } from "../delete-tile-button";
 import { FileButtons } from "../file-buttons";
+import { PrivateMark, PrivateToggle } from "../private-toggle";
 import { DesignThumb } from "./design-thumb";
 import { NewDesignButton } from "./new-design-button";
 
@@ -44,6 +45,7 @@ export default async function DesignsPage() {
                   </div>
                   <div className="min-w-0 px-1">
                     <p className="truncate text-body font-medium text-ink" title={d.name}>
+                      {d.isPrivate && <PrivateMark />}
                       {d.name}
                     </p>
                     <p className="truncate text-caption text-ink-faint" title={meta}>
@@ -53,6 +55,7 @@ export default async function DesignsPage() {
                 </Link>
                 <div className="absolute top-2 right-2 flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                   <FileButtons kind="design" id={d.id} projects={projects} filed={filed[d.id] ?? []} episodes={{ choices, in: inEpisodes[d.id] ?? [] }} />
+                  <PrivateToggle kind="design" id={d.id} isPrivate={d.isPrivate} size="sm" />
                   <DeleteTileButton url={`/api/designs/${d.id}`} label="Delete this design" question={`Delete “${d.name.trim() || "Untitled design"}”? Its exported PNGs stay in the library.`} />
                 </div>
               </li>

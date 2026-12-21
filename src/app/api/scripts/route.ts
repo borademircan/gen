@@ -11,7 +11,7 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as { idea?: string; seconds?: number; avatarId?: string } | null;
   const seconds = [15, 20, 30].includes(Number(body?.seconds)) ? Number(body?.seconds) : 20;
   try {
-    const avatar = body?.avatarId ? await getAvatar(body.avatarId) : null;
+    const avatar = body?.avatarId ? await getAvatar(user, body.avatarId) : null;
     const persona = avatar ? { name: avatar.name, bio: avatar.bio, tone: avatar.tone, style: avatar.style } : { name: "the presenter" };
     return NextResponse.json({ script: await writeScript(String(body?.idea ?? ""), persona, seconds) });
   } catch (e) {

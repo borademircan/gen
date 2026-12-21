@@ -14,6 +14,7 @@ import { EXTRA_LORA_SCALE, LORA_SCALE } from "@/lib/providers/types";
 import { withLiveVoices } from "@/lib/providers/elevenlabs";
 import { enqueueSubmit } from "@/lib/queue";
 import { imageDimensions } from "@/lib/image-size";
+import { seenBy, type Viewer } from "@/lib/visible";
 import { OUTPAINT_SHAPES, type OutpaintShape } from "@/lib/outpaint-shape";
 import { deleteObject, publicUrl, readObject } from "@/lib/storage";
 import { addWaits, waitersOf, type Wait } from "@/lib/waits";
@@ -184,9 +185,9 @@ export async function createImageGeneration(
   if (characterId && !caps.supportsReferences && !caps.supportsLora) {
     throw new InputError(`${model.name} can't use a character. Pick a model that takes reference photos (Nano Banana).`);
   }
-  let character: Record<string, unknown> = characterId ? await characterSnapshot(characterId) : {};
+  let character: Record<string, unknown> = characterId ? await characterSnapshot(user, characterId) : {};
   if (characterId && caps.supportsLora) {
-    const c = await getCharacter(characterId);
+    const c = await getCharacter(user, characterId);
     if (!c?.loraUrl || !c.triggerWord) {
       throw new InputError(`${c?.name ?? "This character"} has no trained LoRA yet. Train one on the character page, or use Nano Banana.`);
     }
@@ -353,11 +354,11 @@ async function createImageEdit(user: User, src: Generation, raw: unknown) {
 
 /**
  * An uploaded image that can be edited: a PNG, JPEG or WebP someone uploaded, not part of a result,
- * and not a painted mask or a character's reference photo.
+ * and not a painted mask, a character's reference photo or someone else's private upload.
  */
-export async function getEditableUpload(assetId: string) {
+export async function getEditableUpload(viewer: Viewer, assetId: string) {
   if (!z.string().uuid().safeParse(assetId).success) return null;
-  const [a] = await db().select().from(assets).where(eq(assets.id, assetId));
+  const [a] = await db().select().from(assets).where(and(eq(assets.id, assetId), seenBy(assets.privateTo, viewer)));
   if (!a || a.generationId || a.type !== "image" || !START_IMAGE_TYPES.includes(a.contentType) || !a.storageKey.startsWith("uploads/")) return null;
   return a;
 }
@@ -366,7 +367,7 @@ export async function getEditableUpload(assetId: string) {
 export async function createUploadEdit(user: User, assetId: string, raw: unknown) {
   const parsed = imageEditInput.safeParse({ ...(raw && typeof raw === "object" ? raw : {}), assetId });
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
-  const asset = await getEditableUpload(assetId);
+  const asset = await getEditableUpload(user, assetId);
   if (!asset) throw new InputError("That uploaded image can't be edited");
   return startImageEdit(user, asset.id, parsed.data);
 }
@@ -552,7 +553,7 @@ export async function createVideoGeneration(
   if (characterId) {
     if (startAssetId) throw new InputError("Use either a character or a start frame, not both");
     if (caps.rejectsFaces) {
-      const ch = await getCharacter(characterId);
+      const ch = await getCharacter(user, characterId);
       if (!ch) throw new InputError("Character not found");
       if (!ch.seedanceAssetIds.length) {
         throw new InputError(
@@ -644,7 +645,7 @@ export async function createVideoGeneration(
         generateAudio,
         startAssetId: null,
         referenceAssetIds: seedanceAssets,
-        ...(await characterSnapshot(characterId!)),
+        ...(await characterSnapshot(user, characterId!)),
         ...opts.meta,
       },
       estCostMicros,
@@ -691,7 +692,7 @@ export async function createVideoGeneration(
 
   // Character video: first a keyframe image of the character, then image-to-video from it.
   // Both are reserved against the caps now; the video waits (queued) until the keyframe is done.
-  const ch = await getCharacter(characterId);
+  const ch = await getCharacter(user, characterId);
   const kfModel = await keyframeModel({ hasLora: Boolean(ch?.loraUrl) });
   if (!kfModel) throw new InputError("No image model that takes reference photos is set up, so character videos aren't available");
   const shape = kfModel.capabilities.aspectRatios
@@ -716,7 +717,7 @@ export async function createVideoGeneration(
         generateAudio,
         startAssetId: null,
         keyframeGenerationId: keyframe.id,
-        ...(await characterSnapshot(characterId)),
+        ...(await characterSnapshot(user, characterId)),
         ...opts.meta,
       },
       estCostMicros,
@@ -853,7 +854,7 @@ export async function createTalkGeneration(
 
   let avatar: { avatarId: string; avatarName: string } | Record<string, never> = {};
   if (p.avatarId) {
-    const [a] = await db().select().from(schema.avatars).where(eq(schema.avatars.id, p.avatarId));
+    const [a] = await db().select().from(schema.avatars).where(and(eq(schema.avatars.id, p.avatarId), seenBy(schema.avatars.privateTo, user)));
     if (!a) throw new InputError("Avatar not found");
     avatar = { avatarId: a.id, avatarName: a.name };
   }
@@ -1190,6 +1191,8 @@ export type LibraryFilters = {
   studioRenders?: boolean;
   /** This person's private library. Without it, private items are left out (unless asked for by id). */
   privateTo?: string;
+  /** Shared items plus this person's own private ones (an avatar's own page). */
+  visibleTo?: string;
   /** Voice page: speech only, without the voice pickers' samples or music made by hidden models (Studio's music lane). */
   speechOnly?: boolean;
   /** Words in the prompt or the model's name (Library search). */
@@ -1242,6 +1245,7 @@ export async function listGenerations(f: LibraryFilters = {}): Promise<Generatio
     where.push(sql`coalesce(${models.capabilities}->>'hidden', 'false') <> 'true'`);
   }
   if (f.privateTo) where.push(eq(generations.privateTo, f.privateTo));
+  else if (f.visibleTo) where.push(seenBy(generations.privateTo, { id: f.visibleTo })!);
   else if (!f.ids) where.push(isNull(generations.privateTo));
   if (f.folderId) {
     const inFolder = db()
@@ -1370,10 +1374,10 @@ export async function getGenerationView(id: string): Promise<GenerationView | nu
   return view ?? null;
 }
 
-/** An image the user can pick as a start frame: any generated or uploaded image. */
-export async function getImageAsset(id: string): Promise<AssetView | null> {
+/** An image the user can pick as a start frame: any generated or uploaded image, but not someone else's private upload. */
+export async function getImageAsset(viewer: Viewer, id: string): Promise<AssetView | null> {
   if (!z.string().uuid().safeParse(id).success) return null;
-  const [a] = await db().select().from(assets).where(and(eq(assets.id, id), eq(assets.type, "image")));
+  const [a] = await db().select().from(assets).where(and(eq(assets.id, id), eq(assets.type, "image"), seenBy(assets.privateTo, viewer)));
   return a ? assetView(a) : null;
 }
 

@@ -11,10 +11,11 @@ import { CancelJobButton } from "../../cancel-job-button";
 import { PendingState, StatusText } from "../../generation-card";
 import { RefreshWhenDone } from "../../refresh-when-done";
 import { addToFolderAction, removeFromFolderAction } from "../actions";
-import { PrivateButton, RerunButton } from "./detail-actions";
+import { RerunButton } from "./detail-actions";
 import { CompareButton } from "../../compare/compare-button";
 import { compareEntries } from "../../compare/compare-entries";
 import { AssetStage, DetailModal } from "./viewer";
+import { PrivateToggle } from "../../private-toggle";
 
 const LABELS: Record<string, string> = {
   imageSize: "Size",
@@ -60,7 +61,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
   const [inFolders, allFolders, startAsset] = await Promise.all([
     foldersForGeneration(g.id),
     listFolders(),
-    startAssetId ? getImageAsset(startAssetId) : Promise.resolve(null),
+    startAssetId ? getImageAsset(user, startAssetId) : Promise.resolve(null),
   ]);
   const otherFolders = allFolders.filter((f) => !inFolders.some((x) => x.id === f.id));
   const HIDDEN = ["prompt", "startAssetId", "characterId", "characterName", "characterNote", "keyframeGenerationId", "outputText", "scenes", "sourceFiles", "editOf", "editScene", "maskAssetId", "revisionOf"];
@@ -93,7 +94,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
 
       <div className="flex flex-wrap items-start gap-2">
         <RerunButton id={g.id} estimate={formatUsd(g.estCostMicros)} />
-        <PrivateButton id={g.id} isPrivate={Boolean(g.privateTo)} />
+        <PrivateToggle kind="generation" id={g.id} isPrivate={Boolean(g.privateTo)} tip="top" />
         {g.status === "succeeded" && <CompareButton entries={compareEntries(g.assets, g.prompt || g.modelName, g.id)} size="md" tip="top" />}
         {g.kind === "image" && g.status === "succeeded" && g.assets.some((a) => a.type === "image") && (
           <IconLink href={`/library/${g.id}/edit`} icon="edit" label="Edit image" />

@@ -1,10 +1,11 @@
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { avatarImages, type User } from "@/db/schema";
 import { assetView, InputError, listModels, START_IMAGE_TYPES, type AssetView } from "@/lib/generations";
 import { elevenVoices } from "@/lib/providers/elevenlabs";
 import { refreshSecrets } from "@/lib/secrets";
+import { seenBy, type Viewer } from "@/lib/visible";
 
 const { avatars, assets, models, users } = schema;
 
@@ -97,16 +98,22 @@ export type AvatarView = {
   voiceLabel: string;
   createdBy: string;
   createdByEmail: string;
+  /** In its creator's Private view: only they see it. */
+  isPrivate: boolean;
+  /** This person made it, so they can make it private. */
+  mine: boolean;
+  createdAt: Date;
 };
 
-export async function listAvatars(id?: string): Promise<AvatarView[]> {
+/** The avatars this person may see (all, or one). */
+export async function listAvatars(viewer: Viewer, id?: string): Promise<AvatarView[]> {
   const q = db()
     .select({ a: avatars, portrait: assets, modelName: models.name, provider: models.provider, caps: models.capabilities, email: users.email })
     .from(avatars)
     .innerJoin(assets, eq(assets.id, avatars.portraitAssetId))
     .innerJoin(models, eq(models.id, avatars.voiceModelId))
     .innerJoin(users, eq(users.id, avatars.createdBy));
-  const rows = await (id ? q.where(eq(avatars.id, id)) : q).orderBy(asc(avatars.name));
+  const rows = await q.where(and(id ? eq(avatars.id, id) : undefined, seenBy(avatars.privateTo, viewer))).orderBy(asc(avatars.name));
   const imageRows = rows.length
     ? await db()
         .select({ avatarId: avatarImages.avatarId, asset: assets })
@@ -135,6 +142,9 @@ export async function listAvatars(id?: string): Promise<AvatarView[]> {
     voiceLabel: (provider === "elevenlabs" ? live : (caps.voices ?? [])).find((v) => v.id === a.voice)?.label ?? a.voice,
     createdBy: a.createdBy,
     createdByEmail: email,
+    isPrivate: Boolean(a.privateTo),
+    mine: a.createdBy === viewer.id,
+    createdAt: a.createdAt,
   }));
 }
 
@@ -143,9 +153,9 @@ function imagesOf(portrait: typeof assets.$inferSelect, list: (typeof assets.$in
   return [portrait, ...list.filter((x) => x.id !== portrait.id)].map(assetView);
 }
 
-export async function getAvatar(id: string): Promise<AvatarView | null> {
+export async function getAvatar(viewer: Viewer, id: string): Promise<AvatarView | null> {
   if (!z.string().uuid().safeParse(id).success) return null;
-  return (await listAvatars(id))[0] ?? null;
+  return (await listAvatars(viewer, id))[0] ?? null;
 }
 
 /** Removes the avatar; clips already made with it stay in the library. */

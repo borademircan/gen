@@ -11,7 +11,7 @@ import { ImageEditor } from "../../library/[id]/edit/image-editor";
 export default async function EditImagePage({ params }: PageProps<"/edit/[assetId]">) {
   const { assetId } = await params;
   const user = await requireUser();
-  const upload = await getEditableUpload(assetId);
+  const upload = await getEditableUpload(user, assetId);
   if (!upload) {
     const [a] = /^[0-9a-f-]{36}$/i.test(assetId) ? await db().select().from(schema.assets).where(eq(schema.assets.id, assetId)) : [];
     if (!a?.generationId || a.type !== "image") notFound();

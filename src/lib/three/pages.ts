@@ -28,6 +28,7 @@ const { threePages } = schema;
 export type ThreePage = {
   id: string;
   parentId: string | null;
+  isPrivate: boolean;
   prompt: string;
   title: string;
   status: "pending" | "ready" | "failed";
@@ -80,6 +81,7 @@ function view(row: typeof threePages.$inferSelect): ThreePage {
   return {
     id: row.id,
     parentId: row.parentId,
+    isPrivate: Boolean(row.privateTo),
     prompt: row.prompt,
     title: row.title || row.prompt.slice(0, 60),
     status: stale ? "failed" : row.status,
@@ -452,7 +454,7 @@ export async function changeThreePage(user: User, id: string, raw: unknown): Pro
     if (!src.source) throw new InputError("This model has no Blender script to change.");
     const [row] = await db()
       .insert(threePages)
-      .values({ userId: user.id, parentId: src.id, prompt: instruction, title: src.title, engine: "blender" })
+      .values({ userId: user.id, parentId: src.id, privateTo: src.privateTo, prompt: instruction, title: src.title, engine: "blender" })
       .returning();
     const goal = `${src.prompt} — changed: ${instruction}`;
     write(row.id, () => blenderJob(row.id, goal, `Change this Blender model: ${instruction}\n\nIt was made for: ${src.prompt}\n\nReply with the whole new script.\n\nCurrent script:\n${src.source}`, parsed.data.rounds ?? 0, undefined));
@@ -460,7 +462,7 @@ export async function changeThreePage(user: User, id: string, raw: unknown): Pro
   }
   const [row] = await db()
     .insert(threePages)
-    .values({ userId: user.id, parentId: src.id, prompt: instruction, title: src.title, engine: src.engine })
+    .values({ userId: user.id, parentId: src.id, privateTo: src.privateTo, prompt: instruction, title: src.title, engine: src.engine })
     .returning();
   write(row.id, async () => {
     setStep(row.id, "Claude is making the change");
@@ -534,12 +536,13 @@ const shotInput = z.object({
 export async function screenshotThreePage(user: User, id: string, raw: unknown) {
   const parsed = shotInput.safeParse(raw ?? {});
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
-  const html = await threePageHtml(user, id);
-  if (!html) throw new InputError("That 3D page isn't ready yet (or doesn't exist)");
+  const row = await own(user, id);
+  const html = row ? await rowHtml(row) : null;
+  if (!row || !html) throw new InputError("That 3D page isn't ready yet (or doesn't exist)");
   const [width, height] = SHOT_SIZES[parsed.data.ratio];
   const check = await inspectThreePage(withThreeImports(html), { width, height, at: [Math.round(parsed.data.seconds * 1000)], png: true });
   const png = check.shots[0];
   if (!png) throw new Error("Gen couldn't take the screenshot");
-  const asset = await createUpload(user, new File([new Uint8Array(png)], "3d-page.png", { type: "image/png" }));
+  const asset = await createUpload(user, new File([new Uint8Array(png)], "3d-page.png", { type: "image/png" }), { private: Boolean(row.privateTo) });
   return { asset, png, width, height, errors: check.errors };
 }

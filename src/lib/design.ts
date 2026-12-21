@@ -15,11 +15,11 @@ import { studioMedia } from "@/lib/studio";
 
 const { designs, assets, models } = schema;
 
-export type Design = { id: string; name: string; doc: DesignDoc; updatedAt: string };
+export type Design = { id: string; name: string; doc: DesignDoc; updatedAt: string; isPrivate: boolean };
 
 function view(d: typeof designs.$inferSelect): Design {
   const parsed = designDocSchema.safeParse(d.doc);
-  return { id: d.id, name: d.name, doc: parsed.success ? parsed.data : emptyDesign(), updatedAt: d.updatedAt.toISOString() };
+  return { id: d.id, name: d.name, doc: parsed.success ? parsed.data : emptyDesign(), updatedAt: d.updatedAt.toISOString(), isPrivate: Boolean(d.privateTo) };
 }
 
 /** Checks a layer list; a bad one becomes one readable sentence naming the layer. */
@@ -100,7 +100,7 @@ export async function createDesign(user: User, raw: { name?: unknown; doc?: unkn
   const doc = raw.doc === undefined ? emptyDesign() : parseDesignDoc(raw.doc);
   await checkImages(doc);
   // Inside a quote (a dry run) nothing is written: it only shows what would happen.
-  if (isDryRun()) return { id: randomUUID(), name, doc, updatedAt: new Date().toISOString() };
+  if (isDryRun()) return { id: randomUUID(), name, doc, updatedAt: new Date().toISOString(), isPrivate: false };
   const [d] = await db().insert(designs).values({ userId: user.id, name, doc }).returning();
   return view(d);
 }

@@ -3,12 +3,13 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
 import { saveBoardAsApp, templateBoard } from "@/lib/apps";
+import { runPrivately } from "@/lib/budget";
 import { InputError, listGenerations, listModels, type GenerationView } from "@/lib/generations";
 import { quoteGraph, runGraph, validateGraph } from "@/lib/graph";
 import { INPUTS, OUTPUT, type NodeType } from "@/lib/graph-ports";
 
 // Canvas boards (Phase 6): saved editor state, plus quoting and running all or part of a board
-// through the graph engine (graph.ts). Boards are private to the person who made them.
+// through the graph engine (graph.ts). Only the person who made a board can open it.
 
 const { canvases } = schema;
 
@@ -27,7 +28,7 @@ const MAX_GRAPH_BYTES = 500_000;
 
 export async function listCanvases(user: User) {
   return db()
-    .select({ id: canvases.id, name: canvases.name, updatedAt: canvases.updatedAt, graph: canvases.graph })
+    .select({ id: canvases.id, name: canvases.name, updatedAt: canvases.updatedAt, graph: canvases.graph, privateTo: canvases.privateTo })
     .from(canvases)
     .where(eq(canvases.userId, user.id))
     .orderBy(desc(canvases.updatedAt));
@@ -155,7 +156,7 @@ export async function quoteCanvas(user: User, id: string, scope: unknown) {
 
 export async function runCanvas(user: User, id: string, scope: unknown) {
   const c = await ownCanvas(user, id);
-  const { runId, nodes } = await runGraph(user, scopeGraph(c.graph as SavedGraph, scope));
+  const { runId, nodes } = await runPrivately(Boolean(c.privateTo), () => runGraph(user, scopeGraph(c.graph as SavedGraph, scope)));
   // Remember each node's latest result (reused ones point at the earlier job).
   const results = { ...c.results };
   for (const n of nodes) if (n.generationId) results[n.nodeId] = n.generationId;

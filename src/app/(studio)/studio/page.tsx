@@ -6,6 +6,7 @@ import { listStudioProjects, studioCovers } from "@/lib/studio";
 import { timecode, totalLength } from "@/lib/studio-timeline";
 import { DeleteTileButton } from "../delete-tile-button";
 import { FileButtons } from "../file-buttons";
+import { PrivateMark, PrivateToggle } from "../private-toggle";
 import { NewProjectButton } from "./new-project-button";
 import { StudioCover } from "./studio-cover";
 
@@ -43,7 +44,7 @@ export default async function StudioListPage() {
                 aspect="video"
                 corner="studio"
                 overlayText={false}
-                title={p.name}
+                title={<>{p.isPrivate && <PrivateMark />}{p.name}</>}
                 subtitle={
                   <>
                     {p.timeline.scenes.length} scene{p.timeline.scenes.length === 1 ? "" : "s"} · <span className="font-mono tabular-nums">{timecode(totalLength(p.timeline))}</span> · {p.timeline.ratio} · edited{" "}
@@ -66,6 +67,7 @@ export default async function StudioListPage() {
               </MediaCard>
               <div className="absolute top-2 right-2 flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                 <FileButtons kind="studio" id={p.id} projects={folderTree} filed={filed[p.id] ?? []} episodes={{ choices, in: inEpisodes[p.id] ?? [] }} />
+                <PrivateToggle kind="studio" id={p.id} isPrivate={p.isPrivate} size="sm" />
                 <DeleteTileButton url={`/api/studio/${p.id}`} label="Delete this video" question={`Delete “${p.name.trim() || "Untitled video"}”? Its renders stay in the library.`} />
               </div>
             </li>

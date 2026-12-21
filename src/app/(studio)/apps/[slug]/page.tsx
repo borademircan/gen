@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getApp, planApp } from "@/lib/apps";
+import { requireUser } from "@/lib/auth";
 import { listCharacters } from "@/lib/characters";
 import { listGenerations } from "@/lib/generations";
 import { listRecentImages } from "@/lib/uploads";
@@ -10,6 +11,7 @@ import { ConfirmDeleteButton } from "../../confirm-delete-button";
 import { AppRunner } from "./app-runner";
 
 export default async function AppPage({ params }: PageProps<"/apps/[slug]">) {
+  const user = await requireUser();
   const { slug } = await params;
   const recipe = await getApp(slug);
   if (!recipe) notFound();
@@ -17,7 +19,7 @@ export default async function AppPage({ params }: PageProps<"/apps/[slug]">) {
     planApp(recipe),
     listRecentImages(24),
     listGenerations({ appSlug: recipe.slug, limit: 24 }),
-    recipe.inputs.some((i) => i.type === "character") ? listCharacters() : Promise.resolve([]),
+    recipe.inputs.some((i) => i.type === "character") ? listCharacters(user) : Promise.resolve([]),
   ]);
   return (
     <div>

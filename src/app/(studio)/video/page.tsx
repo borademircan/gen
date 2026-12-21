@@ -1,4 +1,5 @@
 import { PageHeader } from "@/components/ui";
+import { requireUser } from "@/lib/auth";
 import { listCharacters } from "@/lib/characters";
 import { getImageAsset, keyframeModel, listGenerations, listModels } from "@/lib/generations";
 import { listRecentImages } from "@/lib/uploads";
@@ -7,13 +8,14 @@ import { CreateVideo } from "./create-video";
 
 // ?start=<assetId> preselects a start frame; ?character=<id> preselects a character.
 export default async function VideoPage({ searchParams }: PageProps<"/video">) {
+  const user = await requireUser();
   const { start, character } = await searchParams;
   const [models, recent, images, startAsset, chars, kf, tts] = await Promise.all([
     listModels("video"),
     listGenerations({ kind: "video", limit: 24 }),
     listRecentImages(24),
-    typeof start === "string" ? getImageAsset(start) : Promise.resolve(null),
-    listCharacters(),
+    typeof start === "string" ? getImageAsset(user, start) : Promise.resolve(null),
+    listCharacters(user),
     keyframeModel(),
     listModels("tts"),
   ]);

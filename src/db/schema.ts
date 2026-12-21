@@ -170,6 +170,8 @@ export const assets = pgTable("assets", {
   width: integer("width"),
   height: integer("height"),
   durationS: integer("duration_s"),
+  /** Uploads only: set when its uploader moves it to Private (lib/private.ts), and on a private character's photos. A result's files follow generations.private_to. */
+  privateTo: uuid("private_to").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -228,6 +230,8 @@ export const characters = pgTable("characters", {
    */
   seedanceAssetIds: jsonb("seedance_asset_ids").$type<string[]>().notNull().default([]),
   archivedAt: timestamp("archived_at", { withTimezone: true }),
+  /** Set when its owner moves it to Private: only they see it (lib/private.ts). Null = not private. */
+  privateTo: uuid("private_to").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -306,6 +310,8 @@ export const avatars = pgTable("avatars", {
   createdBy: uuid("created_by")
     .notNull()
     .references(() => users.id),
+  /** Set when its owner moves it to Private: only they see it (lib/private.ts). Null = not private. */
+  privateTo: uuid("private_to").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -413,6 +419,8 @@ export const canvases = pgTable("canvases", {
   name: text("name").notNull().default("Untitled board"),
   graph: jsonb("graph").$type<{ nodes: unknown[]; edges: unknown[]; viewport?: unknown }>().notNull().default({ nodes: [], edges: [] }),
   results: jsonb("results").$type<Record<string, string>>().notNull().default({}),
+  /** Set when its owner moves it to Private: only they see it (lib/private.ts). Null = not private. */
+  privateTo: uuid("private_to").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -426,6 +434,8 @@ export const studioProjects = pgTable("studio_projects", {
     .references(() => users.id, { onDelete: "cascade" }),
   name: text("name").notNull().default("Untitled video"),
   timeline: jsonb("timeline").$type<Record<string, unknown>>().notNull(),
+  /** Set when its owner moves it to Private: only they see it (lib/private.ts). Null = not private. */
+  privateTo: uuid("private_to").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -439,6 +449,8 @@ export const designs = pgTable("designs", {
     .references(() => users.id, { onDelete: "cascade" }),
   name: text("name").notNull().default("Untitled design"),
   doc: jsonb("doc").$type<Record<string, unknown>>().notNull(),
+  /** Set when its owner moves it to Private: only they see it (lib/private.ts). Null = not private. */
+  privateTo: uuid("private_to").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -470,6 +482,8 @@ export const threePages = pgTable("three_pages", {
   shareToken: text("share_token").unique(),
   /** The share password, scrypt-hashed ("salt:hash" in hex). */
   sharePassword: text("share_password"),
+  /** Set when its owner moves it to Private: only they see it (lib/private.ts). Null = not private. */
+  privateTo: uuid("private_to").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -489,6 +503,8 @@ export const webPages = pgTable("web_pages", {
   thumbKey: text("thumb_key"),
   status: text("status", { enum: ["pending", "ready", "failed"] }).notNull().default("pending"),
   error: text("error"),
+  /** Set when its owner moves it to Private: only they see it (lib/private.ts). Null = not private. */
+  privateTo: uuid("private_to").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

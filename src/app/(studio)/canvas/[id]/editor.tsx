@@ -30,6 +30,7 @@ import { DeleteBoardButton } from "../delete-board-button";
 import { EDGE_TYPES } from "./edges";
 import { CanvasContext, NODE_TYPES, PORT_COLORS, type RunMode } from "./nodes";
 import { defaultData, NODE_LABELS, type AvatarOpt, type CanvasModels, type CharacterOpt, type NodeData } from "./types";
+import { PrivateToggle } from "../../private-toggle";
 
 type Saved = { nodes: Node<NodeData>[]; edges: Edge[]; viewport?: { x: number; y: number; zoom: number } };
 type Scope = { mode: "all" } | { mode: RunMode; nodeId: string };
@@ -41,6 +42,7 @@ const DRAG_TYPE = "application/gen-node";
 export function CanvasEditor(props: {
   id: string;
   name: string;
+  isPrivate: boolean;
   graph: Saved;
   results: Record<string, GenerationView>;
   models: CanvasModels;
@@ -57,7 +59,7 @@ export function CanvasEditor(props: {
   );
 }
 
-function Editor({ id, name: initialName, graph, results: initialResults, models, characters, images: initialImages, audios: initialAudios, videos, avatars }: Parameters<typeof CanvasEditor>[0]) {
+function Editor({ id, name: initialName, isPrivate, graph, results: initialResults, models, characters, images: initialImages, audios: initialAudios, videos, avatars }: Parameters<typeof CanvasEditor>[0]) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<NodeData>>(graph.nodes);
   // Colours aren't saved; they follow the port type.
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(graph.edges.map((e) => ({ ...e, type: "removable", style: edgeStyle(e.sourceHandle) })));
@@ -273,6 +275,7 @@ function Editor({ id, name: initialName, graph, results: initialResults, models,
             {saveState === "saving" ? "Saving…" : saveState === "error" ? "Not saved" : "Saved"}
             {running ? ` · ${running} running` : ""}
           </span>
+          <PrivateToggle kind="board" id={id} isPrivate={isPrivate} />
           <DeleteBoardButton id={id} name={name} leave />
           <IconButton
             icon="apps"

@@ -28,7 +28,7 @@ export function makeTriggerWord(name: string): string {
 
 /** Starts LoRA training for a character (~$2–6). Its cost is recorded in the spend ledger like everything else. */
 export async function startTraining(user: User, characterId: string, steps: number) {
-  const c = await getCharacter(characterId);
+  const c = await getCharacter(user, characterId);
   if (!c) throw new InputError("Character not found");
   if (c.photos.length < MIN_TRAINING_PHOTOS) {
     throw new InputError(`Training needs at least ${MIN_TRAINING_PHOTOS} photos; ${c.name} has ${c.photos.length}. Add more first.`);

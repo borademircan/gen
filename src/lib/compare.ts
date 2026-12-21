@@ -4,6 +4,7 @@ import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
 import { InputError } from "@/lib/generations";
 import { publicUrl } from "@/lib/storage";
+import { seenBy } from "@/lib/visible";
 
 // The compare list: images and videos to look at side by side on /compare. One list per person,
 // changed from the Add to compare buttons or by the assistant.
@@ -23,7 +24,7 @@ export type CompareEntry = {
 const { compareItems, assets, generations } = schema;
 
 /** Assets the person may see: uploads, shared results and their own private ones. */
-const visible = (user: User) => or(isNull(assets.generationId), isNull(generations.privateTo), eq(generations.privateTo, user.id));
+export const visible = (user: User) => and(or(isNull(assets.generationId), seenBy(generations.privateTo, user)), seenBy(assets.privateTo, user));
 
 export async function listCompare(user: User): Promise<CompareEntry[]> {
   const rows = await db()

@@ -15,7 +15,7 @@ export default async function StudioLayout({ children }: LayoutProps<"/">) {
   const user = await requireUser();
   // An install whose setup wizard isn't finished goes back to it (installs from before it count as done).
   if (await setupPending()) redirect("/setup");
-  const [spend, projects, chatData] = await Promise.all([spendSummary(), listProjects(user), loadChatData()]);
+  const [spend, projects, chatData] = await Promise.all([spendSummary(), listProjects(user), loadChatData(user.id)]);
   // Set by the menu's collapse button (deck-sidebar.tsx).
   const navCollapsed = (await cookies()).get("gen-nav")?.value === "collapsed";
 

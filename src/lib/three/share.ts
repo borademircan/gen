@@ -1,7 +1,7 @@
 import "server-only";
 import { createHmac, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
@@ -41,6 +41,7 @@ export async function setThreeShare(user: User, id: string, raw: unknown): Promi
   if (!z.string().uuid().safeParse(id).success) throw new InputError("3D page not found");
   const [row] = await db().select().from(threePages).where(and(eq(threePages.id, id), eq(threePages.userId, user.id)));
   if (!row) throw new InputError("3D page not found");
+  if (mode !== "off" && row.privateTo) throw new InputError("This page is private. Move it out of private to share it.");
   if (mode !== "off" && row.status !== "ready") throw new InputError("Only a finished page can be shared");
   if (mode === "password" && !password && !row.sharePassword) throw new InputError("Give the page a password");
   const token = mode === "off" ? null : (row.shareToken ?? randomBytes(16).toString("base64url"));
@@ -49,13 +50,13 @@ export async function setThreeShare(user: User, id: string, raw: unknown): Promi
   return { mode, path: token ? `/s/3d/${token}` : null };
 }
 
-/** The shared page behind a link, if the link is still shared. */
+/** The shared page behind a link, if the link is still shared and the page isn't private. */
 export async function sharedThreePage(token: string) {
   if (!/^[\w-]{10,64}$/.test(token)) return null;
   const [row] = await db()
     .select()
     .from(threePages)
-    .where(and(eq(threePages.shareToken, token), ne(threePages.shareMode, "off"), eq(threePages.status, "ready")));
+    .where(and(eq(threePages.shareToken, token), ne(threePages.shareMode, "off"), isNull(threePages.privateTo), eq(threePages.status, "ready")));
   return row ?? null;
 }
 

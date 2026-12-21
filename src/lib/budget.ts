@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { gte, inArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { Generation, Model } from "@/db/schema";
 
@@ -8,7 +8,7 @@ import type { Generation, Model } from "@/db/schema";
 // (at the provider's list price, or BytePlus's billed tokens) and totals are shown, but nothing
 // is ever blocked. Claude itself runs on your Claude plan, so it isn't in the ledger.
 
-const { generations, spendLedger } = schema;
+const { avatars, characters, designs, generations, spendLedger, studioProjects, threePages } = schema;
 const IN_FLIGHT = ["queued", "running", "finalizing"] as const;
 
 // "Today" and "this month" are in UTC.
@@ -84,6 +84,41 @@ export async function quoteDryRun(fn: () => Promise<unknown>): Promise<QuotePart
   return parts;
 }
 
+// ---------- Private work ----------
+
+const privateRun = new AsyncLocalStorage<boolean>();
+
+/** Runs `fn` so that every job it creates starts private when `on` (a private board's runs). */
+export function runPrivately<T>(on: boolean, fn: () => Promise<T>): Promise<T> {
+  return on ? privateRun.run(true, fn) : fn();
+}
+
+/** True inside runPrivately. */
+export const isPrivateRun = () => privateRun.getStore() === true;
+
+// The inputs that name the item a job is made from.
+const MADE_FROM = [
+  ["designId", designs],
+  ["studioProjectId", studioProjects],
+  ["studioBridgeOf", studioProjects],
+  ["studioVoiceOf", studioProjects],
+  ["threePageId", threePages],
+  ["characterId", characters],
+  ["avatarId", avatars],
+] as const;
+
+/** Whether a job is made from something private, so its result starts private too instead of landing in the shared library. */
+async function madeFromPrivate(inputs: Record<string, unknown>): Promise<boolean> {
+  if (isPrivateRun()) return true;
+  for (const [key, table] of MADE_FROM) {
+    const id = inputs[key];
+    if (typeof id !== "string" || !id) continue;
+    const [row] = await db().select({ id: table.id }).from(table).where(and(eq(table.id, id), isNotNull(table.privateTo)));
+    if (row) return true;
+  }
+  return false;
+}
+
 /**
  * Creates a generation row with its estimated cost. There is no spending limit: costs are
  * tracked (estimate now, actual in the ledger when it finishes) but never blocked.
@@ -127,6 +162,7 @@ export async function reserveAndCreateGeneration(args: {
       inputs: args.inputs,
       estCostMicros: args.estCostMicros,
       parentId: args.parentId,
+      privateTo: (await madeFromPrivate(args.inputs)) ? args.userId : null,
     })
     .returning();
   return gen;

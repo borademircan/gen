@@ -21,6 +21,7 @@ const { webPages } = schema;
 export type WebPage = {
   id: string;
   parentId: string | null;
+  isPrivate: boolean;
   prompt: string;
   title: string;
   status: "pending" | "ready" | "failed";
@@ -63,6 +64,7 @@ function view(row: typeof webPages.$inferSelect): WebPage {
   return {
     id: row.id,
     parentId: row.parentId,
+    isPrivate: Boolean(row.privateTo),
     prompt: row.prompt,
     title: row.title || row.prompt.slice(0, 60),
     status: stale ? "failed" : row.status,
@@ -207,7 +209,7 @@ export async function changeWebPage(user: User, id: string, raw: unknown): Promi
   if (src.status !== "ready" || !src.html) throw new InputError("Wait until the page is finished before changing it.");
   const { instruction, quality: q } = parsed.data;
   const before = src.html;
-  const [row] = await db().insert(webPages).values({ userId: user.id, parentId: src.id, prompt: instruction, title: src.title }).returning();
+  const [row] = await db().insert(webPages).values({ userId: user.id, parentId: src.id, privateTo: src.privateTo, prompt: instruction, title: src.title }).returning();
   write(row.id, async () => {
     setStep(row.id, "Claude is making the change");
     const { text } = await runClaude({

@@ -10,15 +10,16 @@ import { TalkForm } from "../../talk/talk-form";
 import { thumb } from "../thumb";
 import { DeleteAvatar } from "./delete-avatar";
 import { EditAvatar } from "./edit-avatar";
+import { PrivateToggle } from "../../private-toggle";
 
 export default async function AvatarPage({ params }: PageProps<"/avatars/[id]">) {
-  await requireUser();
+  const user = await requireUser();
   const { id } = await params;
-  const a = await getAvatar(id);
+  const a = await getAvatar(user, id);
   if (!a) notFound();
   const [talkModels, clips, voiceModels, portraits] = await Promise.all([
     listModels("lipsync"),
-    listGenerations({ kind: "lipsync", avatarId: a.id, limit: 48 }),
+    listGenerations({ kind: "lipsync", avatarId: a.id, visibleTo: user.id, limit: 48 }),
     listModels("tts"),
     listRecentImages(24),
   ]);
@@ -61,6 +62,7 @@ export default async function AvatarPage({ params }: PageProps<"/avatars/[id]">)
                 portraits={portraits}
                 voiceModels={voiceModels.map((m) => ({ id: m.id, name: m.name, voices: m.capabilities.voices ?? [] }))}
               />
+              {a.mine && <PrivateToggle kind="avatar" id={a.id} isPrivate={a.isPrivate} tip="top" />}
               <DeleteAvatar id={a.id} name={a.name} />
             </>
           }

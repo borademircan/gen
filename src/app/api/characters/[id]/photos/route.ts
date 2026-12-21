@@ -8,7 +8,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/characters/[id]
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const { id } = await ctx.params;
-  const c = await getCharacter(id);
+  const c = await getCharacter(user, id);
   if (!c) return NextResponse.json({ error: "Character not found" }, { status: 404 });
   const form = await req.formData().catch(() => null);
   const files = (form?.getAll("photos") ?? []).filter((f): f is File => f instanceof File);

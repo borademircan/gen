@@ -3,6 +3,7 @@ import { requireUser } from "@/lib/auth";
 import { listThreePages } from "@/lib/three/pages";
 import { EmptyState, Icon, PageHeader, Spinner } from "@/components/ui";
 import { DeleteTileButton } from "../delete-tile-button";
+import { PrivateMark, PrivateToggle } from "../private-toggle";
 import { KindBadge } from "./kind-badge";
 import { RefreshWhileWriting } from "./refresh-while-writing";
 import { ThreeCreate } from "./three-create";
@@ -45,6 +46,7 @@ export default async function ThreeDPage() {
                 <p className="flex items-center gap-2 pr-8 text-body font-medium text-ink">
                   {p.status === "pending" ? <Spinner className="size-4" /> : <Icon name={p.status === "failed" ? "warning" : "model"} className="size-4 shrink-0" />}
                   <span className="truncate" title={p.title}>
+                    {p.isPrivate && <PrivateMark />}
                     {p.title}
                   </span>
                 </p>
@@ -57,7 +59,8 @@ export default async function ThreeDPage() {
                 </p>
                 </div>
               </Link>
-              <div className="absolute top-2 right-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+              <div className="absolute top-2 right-2 flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                <PrivateToggle kind="three" id={p.id} isPrivate={p.isPrivate} size="sm" />
                 <DeleteTileButton url={`/api/three/${p.id}`} label="Delete this page" question={`Delete “${p.title}”? Videos made from it stay in the library.`} />
               </div>
             </li>

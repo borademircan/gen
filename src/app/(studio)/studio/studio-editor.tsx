@@ -47,6 +47,7 @@ import { STUDIO_CHANGED } from "./studio-events";
 import { Icon, IconButton, TransitionIcon, tipAt, type IconName } from "./studio-icons";
 import { ChatToggle } from "@/components/chat-toggle";
 import { IconLink, Select, Slider, Spinner, IconButton as UiButton, cn } from "@/components/ui";
+import { PrivateToggle } from "../private-toggle";
 
 type Sel = { k: "s" | "t" | "a" | "o"; i: number } | null;
 type Modal = null | { step: "menu" } | { step: "pick"; type: "video" | "image"; replace?: number } | { step: "sound" } | { step: "overlay" };
@@ -947,6 +948,7 @@ export function StudioEditor({
             <option key={r}>{r}</option>
           ))}
         </Select>
+        <PrivateToggle kind="studio" id={project.id} isPrivate={project.isPrivate} variant="ghost" />
         <UiButton icon="trash" label="Delete this project" tip="bottom" variant="danger" onClick={deleteProject} />
         <UiButton icon="render" label={renderBusy ? "Starting the render…" : "Render video"} tip="bottom" variant="flare" busy={renderBusy} onClick={render} disabled={renderBusy || !tl.scenes.length} />
         <ChatToggle />

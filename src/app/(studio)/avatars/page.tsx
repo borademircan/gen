@@ -1,11 +1,14 @@
+import { requireUser } from "@/lib/auth";
 import { listAvatars } from "@/lib/avatars";
 import { listModels } from "@/lib/generations";
 import { listRecentImages } from "@/lib/uploads";
 import { EmptyState, MediaCard, PageHeader } from "@/components/ui";
+import { PrivateMark, PrivateToggle } from "../private-toggle";
 import { NewAvatarForm } from "./new-avatar-form";
 
 export default async function AvatarsPage() {
-  const [avatars, voiceModels, portraits] = await Promise.all([listAvatars(), listModels("tts"), listRecentImages(24)]);
+  const user = await requireUser();
+  const [avatars, voiceModels, portraits] = await Promise.all([listAvatars(user), listModels("tts"), listRecentImages(24)]);
   return (
     <div>
       <PageHeader icon="avatar" title="Avatars" />
@@ -19,7 +22,7 @@ export default async function AvatarsPage() {
           <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {avatars.map((a) => (
               <li key={a.id} className="space-y-2">
-                <MediaCard href={`/avatars/${a.id}`} src={a.portrait.url} title={a.name} subtitle={`Voice: ${a.voiceLabel}`} />
+                <MediaCard href={`/avatars/${a.id}`} src={a.portrait.url} title={<>{a.isPrivate && <PrivateMark />}{a.name}</>} subtitle={`Voice: ${a.voiceLabel}`} action={a.mine && <PrivateToggle kind="avatar" id={a.id} isPrivate={a.isPrivate} size="sm" />} />
                 {a.bio && <p className="line-clamp-2 px-0.5 text-caption text-ink-muted">{a.bio}</p>}
               </li>
             ))}

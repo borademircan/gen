@@ -5,6 +5,7 @@ import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
 import { listApps } from "@/lib/apps";
 import { listAvatars } from "@/lib/avatars";
+import { listCanvases } from "@/lib/canvases";
 import { listCharacters } from "@/lib/characters";
 import { episodeChoices, episodesOf } from "@/lib/calendar";
 import { designImageUrls, listDesigns, type Design } from "@/lib/design";
@@ -16,6 +17,7 @@ import { listStudioProjects, studioCovers, type StudioProject } from "@/lib/stud
 import { timecode, totalLength } from "@/lib/studio-timeline";
 import { listThreePages, type ThreePage } from "@/lib/three/pages";
 import { listRecentImages, listUploadedImages } from "@/lib/uploads";
+import { listWebPages } from "@/lib/webpages/pages";
 import type { ChatData, DeckData, DeckFilters, DeckWork, DeckModel, DeckView } from "./types";
 
 const PAGE = 90;
@@ -80,10 +82,10 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
   const worksOnly = filters.type === "design" || filters.type === "studio" || filters.type === "three";
   const [page, uploads, projects, names, chat, works] = await Promise.all([
     view.kind === "uploads" || worksOnly ? Promise.resolve({ items: [], more: false }) : loadPages(f, pages),
-    view.kind === "uploads" ? listUploadedImages(120) : Promise.resolve([]),
+    view.kind === "uploads" ? listUploadedImages(user) : Promise.resolve([]),
     listProjects(user),
     usedModels(user),
-    loadChatData(),
+    loadChatData(user.id),
     loadWorks(user, view, filters),
   ]);
 
@@ -108,21 +110,26 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
 }
 
 /**
- * Designs and Studio videos for a view: all of yours in All work, the ones filed in a project or
- * folder, none in Private or Uploads. Model, status and date filters are about library items, so
+ * Your own work for a view: designs, Studio videos and 3D pages in All work, the ones filed in a
+ * project or folder, everything you made private in Private, none in Uploads. Model, status and date filters are about library items, so
  * they hide these; search matches their names.
  */
 async function loadWorks(user: User, view: DeckView, filters: DeckFilters): Promise<{ works: DeckWork[]; designImages: Record<string, string> }> {
   const none = { works: [], designImages: {} };
-  if (view.kind !== "all" && view.kind !== "project") return none;
+  if (view.kind === "uploads") return none;
   if (filters.model || filters.status || filters.range) return none;
   if (filters.type && filters.type !== "design" && filters.type !== "studio" && filters.type !== "three") return none;
   let designs: Design[];
   let studio: StudioProject[];
-  // 3D pages aren't filed in projects, so they're only in All work.
+  // 3D pages aren't filed in projects.
   let three: ThreePage[] = [];
   if (view.kind === "project") ({ designs, studio } = await filedIn(user, await folderAndChildren(view.folderId ?? view.projectId)));
-  else [designs, studio, three] = await Promise.all([listDesigns(user), listStudioProjects(user), listThreePages(user)]);
+  else {
+    const here = <T extends { isPrivate: boolean }>(all: T[]) => all.filter((x) => x.isPrivate === (view.kind === "private"));
+    [designs, studio, three] = await Promise.all([listDesigns(user).then(here), listStudioProjects(user).then(here), listThreePages(user).then(here)]);
+  }
+  // Kinds the type filter doesn't have.
+  let others = view.kind === "private" && !filters.type ? await otherPrivateWorks(user) : [];
   if (filters.type && filters.type !== "design") designs = [];
   if (filters.type && filters.type !== "studio") studio = [];
   if (filters.type && filters.type !== "three") three = [];
@@ -131,6 +138,7 @@ async function loadWorks(user: User, view: DeckView, filters: DeckFilters): Prom
     designs = designs.filter((d) => d.name.toLowerCase().includes(q));
     studio = studio.filter((p) => p.name.toLowerCase().includes(q));
     three = three.filter((t) => `${t.title} ${t.prompt}`.toLowerCase().includes(q));
+    others = others.filter((w) => w.name.toLowerCase().includes(q));
   }
   const covers = await studioCovers(user, studio);
   const works: DeckWork[] = [
@@ -146,20 +154,39 @@ async function loadWorks(user: User, view: DeckView, filters: DeckFilters): Prom
       cover: covers[p.id] ?? null,
     })),
     ...three.map((t) => ({ kind: "three" as const, id: t.id, name: t.title || t.prompt.slice(0, 60), updatedAt: t.createdAt.toISOString(), status: t.status })),
+    ...others,
   ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return { works, designImages: await designImageUrls(designs.map((d) => d.doc), true) };
 }
 
+/** What this person made private and has its own list elsewhere: webpages, boards, characters, avatars and uploaded pictures. */
+async function otherPrivateWorks(user: User): Promise<DeckWork[]> {
+  const [pages, boards, characters, avatars, uploads] = await Promise.all([
+    listWebPages(user),
+    listCanvases(user),
+    listCharacters(user),
+    listAvatars(user),
+    listUploadedImages(user, { privateOnly: true }),
+  ]);
+  return [
+    ...pages.filter((p) => p.isPrivate).map((p) => ({ kind: "page" as const, id: p.id, name: p.title || p.prompt.slice(0, 60), updatedAt: p.createdAt.toISOString(), status: p.status })),
+    ...boards.filter((b) => b.privateTo).map((b) => ({ kind: "board" as const, id: b.id, name: b.name, updatedAt: b.updatedAt.toISOString(), nodes: b.graph.nodes.length })),
+    ...characters.filter((c) => c.isPrivate).map((c) => ({ kind: "character" as const, id: c.id, name: c.name, updatedAt: c.createdAt.toISOString(), picture: c.cover })),
+    ...avatars.filter((a) => a.isPrivate).map((a) => ({ kind: "avatar" as const, id: a.id, name: a.name, updatedAt: a.createdAt.toISOString(), picture: a.portrait })),
+    ...uploads.map((u) => ({ kind: "upload" as const, id: u.id, name: "Uploaded picture", updatedAt: u.createdAt, picture: u })),
+  ];
+}
+
 /** Everything the chat box needs: models, characters, avatars, apps and recent pictures. Cached per request, so the layout and the home page share one load. */
-export const loadChatData = cache(async (): Promise<ChatData> => {
+export const loadChatData = cache(async (userId: string): Promise<ChatData> => {
   const [recentImages, image, video, talk, tts, chars, avatars, apps, kf] = await Promise.all([
     listRecentImages(16),
     listModels("image"),
     listModels("video"),
     listModels("lipsync"),
     listModels("tts"),
-    listCharacters(),
-    listAvatars(),
+    listCharacters({ id: userId }),
+    listAvatars({ id: userId }),
     listApps(),
     keyframeModel(),
   ]);

@@ -7,6 +7,7 @@ import { Icon, IconLink, Notice, PageHeader, Spinner, cn } from "@/components/ui
 import { RefreshWhileWriting } from "../../3d/refresh-while-writing";
 import { PageActions } from "./page-actions";
 import { WebFrame } from "./web-frame";
+import { PrivateToggle } from "../../private-toggle";
 
 const span = (seconds: number) => {
   const s = Math.max(0, seconds);
@@ -69,6 +70,7 @@ export default async function WebPageView({ params }: PageProps<"/pages/[id]">) 
             ))}
           </nav>
         )}
+        <PrivateToggle kind="page" id={page.id} isPrivate={page.isPrivate} size="sm" />
       </div>
       <PageHeader title={page.title} description={<span className="line-clamp-2">{page.parentId ? `Revision: ${page.prompt}` : page.prompt}</span>} />
       <RefreshWhileWriting active={page.status === "pending"} />

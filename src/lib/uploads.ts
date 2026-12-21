@@ -26,8 +26,8 @@ export function sniffImage(buf: Buffer): { ext: string; contentType: string } | 
   return null;
 }
 
-/** Stores an uploaded image (e.g. a start frame) and records it as an asset. */
-export async function createUpload(user: User, file: File): Promise<AssetView> {
+/** Stores an uploaded image (e.g. a start frame) and records it as an asset, in the person's Private view with `private`. */
+export async function createUpload(user: User, file: File, opts: { private?: boolean } = {}): Promise<AssetView> {
   if (file.size === 0) throw new InputError("The file is empty");
   if (file.size > MAX_UPLOAD_BYTES) throw new InputError("Images can be at most 20 MB");
   const data = Buffer.from(await file.arrayBuffer());
@@ -46,6 +46,7 @@ export async function createUpload(user: User, file: File): Promise<AssetView> {
       contentType: kind.contentType,
       width: dims?.width,
       height: dims?.height,
+      privateTo: opts.private ? user.id : null,
     })
     .returning();
   return assetView(asset);
@@ -102,6 +103,7 @@ export async function listRecentImages(limit = 24): Promise<AssetView[]> {
         // Nor the masks painted on the Edit image page.
         notLike(schema.assets.storageKey, "masks/%"),
         // Nor images someone moved to their private library.
+        isNull(schema.assets.privateTo),
         sql`not exists (select 1 from ${schema.generations} g where g.id = ${schema.assets.generationId} and g.private_to is not null)`,
       ),
     )
@@ -118,6 +120,7 @@ export async function listRecentMedia(type: "audio" | "video", limit = 40): Prom
     .where(
       and(
         eq(schema.assets.type, type),
+        isNull(schema.assets.privateTo),
         sql`not exists (select 1 from ${schema.generations} g where g.id = ${schema.assets.generationId} and g.private_to is not null)`,
       ),
     )
@@ -126,8 +129,14 @@ export async function listRecentMedia(type: "audio" | "video", limit = 40): Prom
   return rows.map(assetView);
 }
 
-/** Images people uploaded (not results, masks or character photos), newest first: the Library's Uploads view. */
-export async function listUploadedImages(limit = 120): Promise<AssetView[]> {
+/** An uploaded picture, and whether this person uploaded it (so they can make it private). */
+export type UploadView = AssetView & { mine: boolean; createdAt: string };
+
+/**
+ * Images people uploaded (not results, masks or character photos), newest first: the Library's Uploads
+ * view. With `privateOnly`, the ones in this person's Private view instead.
+ */
+export async function listUploadedImages(user: User, opts: { privateOnly?: boolean; limit?: number } = {}): Promise<UploadView[]> {
   const rows = await db()
     .select()
     .from(schema.assets)
@@ -137,11 +146,12 @@ export async function listUploadedImages(limit = 120): Promise<AssetView[]> {
         isNull(schema.assets.generationId),
         inArray(schema.assets.contentType, START_IMAGE_TYPES),
         like(schema.assets.storageKey, "uploads/%"),
+        opts.privateOnly ? eq(schema.assets.privateTo, user.id) : isNull(schema.assets.privateTo),
       ),
     )
     .orderBy(desc(schema.assets.createdAt))
-    .limit(limit);
-  return rows.map(assetView);
+    .limit(opts.limit ?? 120);
+  return rows.map((a) => ({ ...assetView(a), mine: a.uploadedBy === user.id, createdAt: a.createdAt.toISOString() }));
 }
 
 export type MaskBox = { x: number; y: number; w: number; h: number };

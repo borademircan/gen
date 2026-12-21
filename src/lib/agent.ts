@@ -37,12 +37,13 @@ import {
   getEditableUpload,
   getGenerationView,
   rerunGeneration,
-  setPrivate,
   InputError,
   listGenerations,
   listModels,
 } from "@/lib/generations";
 import { formatUsd, IMAGE_SIZES, type ImageSize } from "@/lib/pricing";
+import { setPrivateItems } from "@/lib/private";
+import { PRIVATE_KINDS } from "@/lib/private-shared";
 import { createBlenderModel, createThreePage, getThreePage, makeThreePageVideo, screenshotThreePage } from "@/lib/three/pages";
 import { changeWebPage, createWebPage, getWebPage, listWebPages, type WebPage } from "@/lib/webpages/pages";
 import { importStock, searchStock } from "@/lib/stock";
@@ -135,7 +136,7 @@ Other pages you can act on:
 - Jobs: cancel_generation stops one when asked; quote_rerun runs one again with the same settings.
 - Characters and avatars: quote_train_character makes a new character from 10+ library photos of one person (only with their stated permission); create_avatar / update_avatar make or change an avatar (several faces, a voice).
 - Compare: the person's compare list shows images and videos side by side on /compare (up to ${MAX_COMPARE}). add_to_compare adds results (every image and video of them) or single assets, with an optional name each (names pick what shows on the page, e.g. "Red", "Brunette"); remove_from_compare takes some out or empties it (they stay in the library); list_compare shows what's on it. Then open_page "/compare" so the person sees it.
-- Library: list_folders, create_folder, add_to_folder, remove_from_folder, set_private; delete_generation, delete_studio_project and delete_folder don't delete: they make a delete card the person confirms with its button, then run_quote deletes. get_spending answers what's been spent.
+- Library: list_folders, create_folder, add_to_folder, remove_from_folder; set_private makes anything private to the person (results, uploads, designs, Studio projects, 3D pages, webpages, boards, characters, avatars) or not; delete_generation, delete_studio_project and delete_folder don't delete: they make a delete card the person confirms with its button, then run_quote deletes. get_spending answers what's been spent.
 - Paid tools here follow the same quote-then-approve rule as every other quote.
 
 Boards (the Canvas): a board is a pipeline of connected nodes. Look at them with list_boards and get_board; link a board as [name](/canvas/<id>).
@@ -817,8 +818,13 @@ const TOOLS = {
     shape: { folderId: id },
   },
   set_private: {
-    description: "Moves library items (generation ids) to the person's private library (private: true; only they see them) or back to the shared one (false).",
-    shape: { generationIds: z.array(id).min(1).max(200), private: z.boolean() },
+    description:
+      "Moves things to the person's Private view (private: true; only they see them, and they leave All work) or back out (false). items takes any kind: generation (a library result), upload (an uploaded picture, by asset id), design, studio (Studio project), three (3D page), page (webpage), board, character, avatar. generationIds is a shorthand for library results. Only the person's own things can be moved (any shared result can be). What is made from something private (exports, renders, recordings, runs) starts private too; a private 3D page's share link stops working. Free.",
+    shape: {
+      items: z.array(z.object({ kind: z.enum(PRIVATE_KINDS), id })).max(200).optional(),
+      generationIds: z.array(id).max(200).optional(),
+      private: z.boolean(),
+    },
   },
   delete_generation: {
     description: "Asks to delete a library item and its files for good: shows a delete card naming it. Nothing is deleted until the person presses the card's button and you call run_quote with its quote_id.",
@@ -957,7 +963,7 @@ function describe(tool: QuoteTool, a: Record<string, unknown>, parts: QuotePart[
 async function quote(ctx: Ctx, tool: QuoteTool, input: Record<string, unknown>): Promise<ToolResult> {
   let args = { ...input };
   if (tool === "quote_talking_clip" && typeof args.avatarId === "string") {
-    const avatar = await getAvatar(args.avatarId);
+    const avatar = await getAvatar(ctx.user, args.avatarId);
     if (!avatar) return fail("Avatar not found");
     const picked = typeof args.imageAssetId === "string" ? args.imageAssetId : avatar.portrait.id;
     if (!avatar.images.some((i) => i.id === picked)) return fail(`That image isn't one of ${avatar.name}'s images; use one of the imageAssetIds from list_avatars`);
@@ -970,7 +976,7 @@ async function quote(ctx: Ctx, tool: QuoteTool, input: Record<string, unknown>):
       const g = await getGenerationView(asset.generationId);
       if (!g || (g.privateTo && g.privateTo !== ctx.user.id)) return fail("Image not found");
       args = { ...args, sourceGenerationId: asset.generationId };
-    } else if (!(await getEditableUpload(asset.id))) return fail("That image can't be edited");
+    } else if (!(await getEditableUpload(ctx.user, asset.id))) return fail("That image can't be edited");
     if (args.mode === "inpaint") {
       const areas = (args.areas as { x: number; y: number; w: number; h: number }[] | undefined) ?? [];
       if (!areas.length) return fail("Inpaint needs areas: boxes around what to change");
@@ -1263,19 +1269,20 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       }
       case "list_characters":
         return json(
-          (await listCharacters()).map((c) => ({
+          (await listCharacters(ctx.user)).map((c) => ({
             id: c.id,
             name: c.name,
             description: c.description,
             photos: c.photoCount,
             hasLora: c.hasLora,
+            private: c.isPrivate,
             // Seedance (rejectsFaces) can use a character only when it has authorized BytePlus assets.
             usableWithSeedance: c.seedanceAssets > 0,
           })),
         );
       case "list_avatars":
         return json(
-          (await listAvatars()).map((a) => ({
+          (await listAvatars(ctx.user)).map((a) => ({
             id: a.id,
             name: a.name,
             bio: a.bio,
@@ -1283,6 +1290,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
             voice: `${a.voiceLabel} (${a.voiceModelName})`,
             portraitAssetId: a.portrait.id,
             imageAssetIds: a.images.map((i) => i.id),
+            private: a.isPrivate,
           })),
         );
       case "list_apps": {
@@ -1310,7 +1318,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       }
       case "list_studio_projects":
         return json(
-          (await listStudioProjects(ctx.user)).map((p) => ({ id: p.id, name: p.name, scenes: p.timeline.scenes.length, updatedAt: p.updatedAt })),
+          (await listStudioProjects(ctx.user)).map((p) => ({ id: p.id, name: p.name, scenes: p.timeline.scenes.length, updatedAt: p.updatedAt, private: p.isPrivate })),
         );
       case "get_studio_project":
         return json(await studioProjectSummary(ctx.user, String(input.projectId ?? "")));
@@ -1372,7 +1380,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       }
       case "list_designs":
         return json(
-          (await listDesigns(ctx.user)).map((d) => ({ id: d.id, name: d.name, width: d.doc.width, height: d.doc.height, layers: d.doc.layers.length, updatedAt: d.updatedAt, link: `/designs/${d.id}` })),
+          (await listDesigns(ctx.user)).map((d) => ({ id: d.id, name: d.name, width: d.doc.width, height: d.doc.height, layers: d.doc.layers.length, updatedAt: d.updatedAt, private: d.isPrivate, link: `/designs/${d.id}` })),
         );
       case "get_design": {
         const d = await getDesign(ctx.user, String(input.designId ?? ""));
@@ -1596,7 +1604,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       }
       case "list_boards":
         return json(
-          (await listCanvases(ctx.user)).map((b) => ({ id: b.id, name: b.name, nodes: b.graph.nodes.length, edited: b.updatedAt.toISOString(), link: `/canvas/${b.id}` })),
+          (await listCanvases(ctx.user)).map((b) => ({ id: b.id, name: b.name, nodes: b.graph.nodes.length, edited: b.updatedAt.toISOString(), private: Boolean(b.privateTo), link: `/canvas/${b.id}` })),
         );
       case "get_board": {
         const b = await getCanvas(ctx.user, String(input.boardId ?? ""));
@@ -1645,6 +1653,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
           error: p.error,
           changed_from: p.parentId,
           engine: p.engine,
+          private: p.isPrivate,
           render_url: p.renderUrl,
           model_url: p.modelUrl,
           created_at: p.createdAt.toISOString(),
@@ -1685,7 +1694,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         return json({ removed: await removeFromCompare(ctx.user, { assetIds: input.assetIds ?? [], generationIds: input.generationIds ?? [], all: input.all === true }) });
       case "list_web_pages": {
         const limit = Math.min(Math.max(Number(input.limit) || 20, 1), 50);
-        return json((await listWebPages(ctx.user)).slice(0, limit).map(({ id: pageId, title, status, prompt, parentId }) => ({ page_id: pageId, title, status, prompt, changed_from: parentId, link: `/pages/${pageId}` })));
+        return json((await listWebPages(ctx.user)).slice(0, limit).map(({ id: pageId, title, status, prompt, parentId, isPrivate }) => ({ page_id: pageId, title, status, prompt, changed_from: parentId, private: isPrivate, link: `/pages/${pageId}` })));
       }
       case "cancel_generation": {
         const g = await getGenerationView(String(input.generationId ?? ""));
@@ -1698,7 +1707,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         return json({ avatar_id: a.id, link: "/avatars" });
       }
       case "update_avatar": {
-        const cur = await getAvatar(String(input.avatarId ?? ""));
+        const cur = await getAvatar(ctx.user, String(input.avatarId ?? ""));
         if (!cur) return fail("Avatar not found");
         const pick = <T,>(v: unknown, d: T) => (v === undefined ? d : v);
         await updateAvatar(cur.id, {
@@ -1710,7 +1719,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
           tone: pick(input.tone, cur.tone),
           style: pick(input.style, cur.style),
         });
-        return json({ updated: true, avatar: (await listAvatars(cur.id))[0] ?? null });
+        return json({ updated: true, avatar: (await listAvatars(ctx.user, cur.id))[0] ?? null });
       }
       case "list_folders":
         return json(await listFolders());
@@ -1725,7 +1734,12 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         await removeFromFolder(String(input.folderId ?? ""), String(input.generationId ?? ""));
         return json({ removed: true });
       case "set_private":
-        return json({ changed: await setPrivate(ctx.user, { ids: input.generationIds, private: input.private }) });
+        return json({
+          changed: await setPrivateItems(ctx.user, {
+            items: [...((input.items as unknown[] | undefined) ?? []), ...((input.generationIds as string[] | undefined) ?? []).map((genId) => ({ kind: "generation", id: genId }))],
+            private: input.private,
+          }),
+        });
       case "delete_generation":
         return await askToDelete(ctx, "delete_generation", input);
       case "get_spending": {
@@ -1854,8 +1868,8 @@ async function pageSubject(user: User, page: string): Promise<string | null> {
   const [, section, id] = page.split("/");
   if (!id) return null;
   const named = (what: string, x: { name: string } | null) => x && `the ${what} "${x.name}"`;
-  if (section === "characters") return named("character", await getCharacter(id));
-  if (section === "avatars") return named("avatar", await getAvatar(id));
+  if (section === "characters") return named("character", await getCharacter(user, id));
+  if (section === "avatars") return named("avatar", await getAvatar(user, id));
   if (section === "studio") return named("Studio project", await getStudioProject(user, id));
   if (section === "canvas") return named("board", await getCanvas(user, id));
   if (section === "apps") return named("app", await getApp(id));
@@ -2171,6 +2185,7 @@ function webPageJson(p: WebPage) {
     prompt: p.prompt,
     error: p.error,
     changed_from: p.parentId,
+    private: p.isPrivate,
     created_at: p.createdAt.toISOString(),
     progress: p.progress ? { step: p.progress.step, started: p.progress.startedAt.toISOString(), last_moved: p.progress.updatedAt.toISOString(), characters_written: p.progress.chars } : null,
     link: `/pages/${p.id}`,

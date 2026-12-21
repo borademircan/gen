@@ -1,15 +1,17 @@
 import { PageHeader } from "@/components/ui";
+import { requireUser } from "@/lib/auth";
 import { listCharacters } from "@/lib/characters";
 import { listGenerations, listModels } from "@/lib/generations";
 import { CreateImage, type CharacterOption, type ModelOption } from "../create-image";
 
 // ?character=<id> preselects a character (from the Characters page).
 export default async function ImagePage({ searchParams }: PageProps<"/image">) {
+  const user = await requireUser();
   const { character } = await searchParams;
   const [models, recent, chars] = await Promise.all([
     listModels("image"),
     listGenerations({ kind: "image", limit: 24 }),
-    listCharacters(),
+    listCharacters(user),
   ]);
   const options: ModelOption[] = models.map((m) => ({
     id: m.id,

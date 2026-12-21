@@ -7,6 +7,7 @@ import { assetView, InputError, type AssetView } from "@/lib/generations";
 import type { StartImage } from "@/lib/providers/types";
 import { deleteObject, putObject, readObject } from "@/lib/storage";
 import { imageDimensions, MAX_UPLOAD_BYTES, sniffImage } from "@/lib/uploads";
+import { seenBy, type Viewer } from "@/lib/visible";
 
 const { characters, characterImages, assets, users, generations } = schema;
 
@@ -97,7 +98,7 @@ export async function createCharacter(
 
 /** Adds photos to an existing character (up to 20 in total; no duplicates of ones it has). */
 export async function addPhotos(user: User, characterId: string, files: File[]) {
-  const c = await getCharacter(characterId);
+  const c = await getCharacter(user, characterId);
   if (!c) throw new InputError("Character not found");
   const room = MAX_PHOTOS - c.photos.length;
   if (room <= 0) throw new InputError(`${c.name} already has ${MAX_PHOTOS} photos`);
@@ -120,7 +121,7 @@ export async function addPhotos(user: User, characterId: string, files: File[]) 
     await putObject(key, p.data, p.contentType);
     const [asset] = await db()
       .insert(assets)
-      .values({ uploadedBy: user.id, type: "image", storageKey: key, contentType: p.contentType, width: p.width, height: p.height })
+      .values({ uploadedBy: user.id, type: "image", storageKey: key, contentType: p.contentType, width: p.width, height: p.height, privateTo: c.privateTo })
       .returning();
     await db().insert(characterImages).values({ characterId, assetId: asset.id, sortOrder: n });
   }
@@ -137,15 +138,20 @@ export type CharacterSummary = {
   hasLora: boolean;
   /** BytePlus real-human asset ids, so Seedance can use this character. */
   seedanceAssets: number;
+  /** In its creator's Private view: only they see it. */
+  isPrivate: boolean;
+  /** This person made it, so they can make it private. */
+  mine: boolean;
+  createdAt: Date;
 };
 
-/** Characters in use, or (trashed) the ones in the trash, newest deleted first. */
-export async function listCharacters(opts: { trashed?: boolean } = {}): Promise<CharacterSummary[]> {
+/** Characters this person may see that are in use, or (trashed) in the trash, newest deleted first. */
+export async function listCharacters(viewer: Viewer, opts: { trashed?: boolean } = {}): Promise<CharacterSummary[]> {
   const rows = await db()
     .select({ c: characters, email: users.email })
     .from(characters)
     .innerJoin(users, eq(users.id, characters.createdBy))
-    .where(opts.trashed ? isNotNull(characters.archivedAt) : isNull(characters.archivedAt))
+    .where(and(opts.trashed ? isNotNull(characters.archivedAt) : isNull(characters.archivedAt), seenBy(characters.privateTo, viewer)))
     .orderBy(opts.trashed ? desc(characters.archivedAt) : asc(characters.name));
   if (rows.length === 0) return [];
   const imgs = await db()
@@ -165,17 +171,21 @@ export async function listCharacters(opts: { trashed?: boolean } = {}): Promise<
       cover: mine[0] ? assetView(mine[0].asset) : null,
       hasLora: Boolean(c.loraUrl),
       seedanceAssets: c.seedanceAssetIds.length,
+      isPrivate: Boolean(c.privateTo),
+      mine: c.createdBy === viewer.id,
+      createdAt: c.createdAt,
     };
   });
 }
 
-export async function getCharacter(id: string) {
+/** One character, unless it's someone else's private one. */
+export async function getCharacter(viewer: Viewer, id: string) {
   if (!z.string().uuid().safeParse(id).success) return null;
   const [row] = await db()
     .select({ c: characters, email: users.email })
     .from(characters)
     .innerJoin(users, eq(users.id, characters.createdBy))
-    .where(and(eq(characters.id, id), isNull(characters.archivedAt)));
+    .where(and(eq(characters.id, id), isNull(characters.archivedAt), seenBy(characters.privateTo, viewer)));
   if (!row) return null;
   const imgs = await db()
     .select({ asset: assets })
@@ -186,12 +196,12 @@ export async function getCharacter(id: string) {
   return { ...row.c, createdByEmail: row.email, photos: imgs.map((i) => assetView(i.asset)) };
 }
 
-/** Ids of generations made with this character, newest first. */
-export async function generationIdsForCharacter(id: string, limit = 24): Promise<string[]> {
+/** Ids of generations made with this character that this person may see, newest first. */
+export async function generationIdsForCharacter(viewer: Viewer, id: string, limit = 24): Promise<string[]> {
   const rows = await db()
     .select({ id: generations.id })
     .from(generations)
-    .where(sql`${generations.inputs}->>'characterId' = ${id}`)
+    .where(and(sql`${generations.inputs}->>'characterId' = ${id}`, seenBy(generations.privateTo, viewer)))
     .orderBy(desc(generations.createdAt))
     .limit(limit);
   return rows.map((r) => r.id);
@@ -210,20 +220,20 @@ export async function trashCharacter(id: string): Promise<boolean> {
   return rows.length > 0;
 }
 
-export async function restoreCharacter(id: string): Promise<boolean> {
+export async function restoreCharacter(viewer: Viewer, id: string): Promise<boolean> {
   if (!z.string().uuid().safeParse(id).success) return false;
   const rows = await db()
     .update(characters)
     .set({ archivedAt: null })
-    .where(and(eq(characters.id, id), isNotNull(characters.archivedAt)))
+    .where(and(eq(characters.id, id), isNotNull(characters.archivedAt), seenBy(characters.privateTo, viewer)))
     .returning({ id: characters.id });
   return rows.length > 0;
 }
 
 /** Deletes a character from the trash for good (only one that's in the trash). */
-export async function deleteTrashedCharacter(id: string): Promise<boolean> {
+export async function deleteTrashedCharacter(viewer: Viewer, id: string): Promise<boolean> {
   if (!z.string().uuid().safeParse(id).success) return false;
-  const [c] = await db().select({ id: characters.id }).from(characters).where(and(eq(characters.id, id), isNotNull(characters.archivedAt)));
+  const [c] = await db().select({ id: characters.id }).from(characters).where(and(eq(characters.id, id), isNotNull(characters.archivedAt), seenBy(characters.privateTo, viewer)));
   if (!c) return false;
   await deleteCharacter(id);
   return true;
@@ -271,8 +281,8 @@ export async function loadAllPhotos(characterId: string): Promise<{ name: string
 }
 
 /** Snapshot stored on each generation, so the record shows who it was even if edited later. */
-export async function characterSnapshot(id: string) {
-  const c = await getCharacter(id);
+export async function characterSnapshot(viewer: Viewer, id: string) {
+  const c = await getCharacter(viewer, id);
   if (!c) throw new InputError("Character not found");
   return { characterId: c.id, characterName: c.name, characterNote: c.description ?? null };
 }
@@ -285,8 +295,8 @@ const ASSET_ID = /^asset-[A-Za-z0-9-]{4,80}$/;
  * Saves the BytePlus real-human asset ids for a character. They come from the ModelArk console
  * after the person's likeness is verified and authorized there; this app can't create them.
  */
-export async function setSeedanceAssets(id: string, raw: unknown): Promise<string[]> {
-  const c = await getCharacter(id);
+export async function setSeedanceAssets(viewer: Viewer, id: string, raw: unknown): Promise<string[]> {
+  const c = await getCharacter(viewer, id);
   if (!c) throw new InputError("Character not found");
   const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[\s,]+/) : null;
   if (!list) throw new InputError("Send a list of asset ids");
@@ -301,8 +311,8 @@ export async function setSeedanceAssets(id: string, raw: unknown): Promise<strin
 export const SUBJECTS = ["woman", "man", "person"] as const;
 
 /** Saves what the person is ("woman", "man", "person"); LoRA prompts name it after the trigger word. */
-export async function setSubject(id: string, raw: unknown) {
-  const c = await getCharacter(id);
+export async function setSubject(viewer: Viewer, id: string, raw: unknown) {
+  const c = await getCharacter(viewer, id);
   if (!c) throw new InputError("Character not found");
   const subject = raw === null || raw === "" ? null : SUBJECTS.find((s) => s === raw);
   if (subject === undefined) throw new InputError(`Pick one of: ${SUBJECTS.join(", ")}`);

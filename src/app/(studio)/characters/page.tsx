@@ -1,10 +1,13 @@
+import { requireUser } from "@/lib/auth";
 import { listCharacters } from "@/lib/characters";
 import { EmptyState, MediaCard, PageHeader, coverFor } from "@/components/ui";
+import { PrivateMark, PrivateToggle } from "../private-toggle";
 import { NewCharacterForm } from "./new-character-form";
 import { CharacterTrash } from "./trash";
 
 export default async function CharactersPage() {
-  const [list, trashed] = await Promise.all([listCharacters(), listCharacters({ trashed: true })]);
+  const user = await requireUser();
+  const [list, trashed] = await Promise.all([listCharacters(user), listCharacters(user, { trashed: true })]);
   return (
     <div>
       <PageHeader icon="user" title="Characters" />
@@ -22,8 +25,9 @@ export default async function CharactersPage() {
                   href={`/characters/${c.id}`}
                   src={c.cover?.url}
                   gradient={coverFor(c.id)}
-                  title={c.name}
+                  title={<>{c.isPrivate && <PrivateMark />}{c.name}</>}
                   subtitle={`${c.photoCount} photos`}
+                  action={c.mine && <PrivateToggle kind="character" id={c.id} isPrivate={c.isPrivate} size="sm" />}
                 />
                 {c.description && <p className="line-clamp-2 px-0.5 text-caption text-ink-muted">{c.description}</p>}
               </li>

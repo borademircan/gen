@@ -11,7 +11,7 @@ type Share = { mode: ShareMode; path: string | null };
 type Reply = { page?: { id: string }; generation?: { id: string }; share?: Share; error?: string };
 
 /** Under a finished 3D page: change it, record it to a video, share it, open it on its own, or delete it. */
-export function PageActions({ id, title, share: initialShare, origin }: { id: string; title: string; share: Share; origin: string }) {
+export function PageActions({ id, title, share: initialShare, isPrivate, origin }: { id: string; title: string; share: Share; isPrivate: boolean; origin: string }) {
   const router = useRouter();
   const [panel, setPanel] = useState<Panel>(null);
   const [instruction, setInstruction] = useState("");
@@ -67,7 +67,7 @@ export function PageActions({ id, title, share: initialShare, origin }: { id: st
       <div className="flex items-center gap-2">
         <IconButton icon="edit" label="Change it" variant={panel === "change" ? "primary" : undefined} onClick={() => toggle("change")} />
         <IconButton icon="render" label="Record a video" variant={panel === "video" ? "primary" : undefined} onClick={() => toggle("video")} />
-        <IconButton icon="share" label={share.mode === "off" ? "Share" : share.mode === "public" ? "Shared: anyone with the link" : "Shared with a password"} variant={panel === "share" ? "primary" : undefined} onClick={() => toggle("share")} />
+        <IconButton icon="share" label={isPrivate ? "Share (off while private)" : share.mode === "off" ? "Share" : share.mode === "public" ? "Shared: anyone with the link" : "Shared with a password"} variant={panel === "share" ? "primary" : undefined} onClick={() => toggle("share")} />
         <a href={`/api/three/${id}/html`} target="_blank" rel="noopener" aria-label="Open on its own" title="Open on its own" className={iconButtonClass({})}>
           <Icon name="export" />
         </a>
@@ -95,7 +95,12 @@ export function PageActions({ id, title, share: initialShare, origin }: { id: st
           <IconButton icon="render" label="Record it to the library (free)" variant="primary" busy={busy} disabled={busy} onClick={record} />
         </div>
       )}
-      {panel === "share" && (
+      {panel === "share" && isPrivate && (
+        <p className="glass-2 rounded-card p-3 text-caption text-ink-muted">
+          This page is private, so {share.mode === "off" ? "it can't be shared" : "its share link is off"}. Move it out of private to {share.mode === "off" ? "share it" : "turn the link back on"}.
+        </p>
+      )}
+      {panel === "share" && !isPrivate && (
         <div className="glass-2 space-y-3 rounded-card p-3">
           <div className="flex flex-wrap items-center gap-3">
             <SubTabs

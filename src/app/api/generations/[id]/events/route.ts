@@ -6,7 +6,8 @@ const POLL_MS = 1000;
 const MAX_STREAM_MS = 15 * 60_000;
 
 export async function GET(req: Request, ctx: RouteContext<"/api/generations/[id]/events">) {
-  if (!(await getCurrentUser())) return new Response("Not signed in", { status: 401 });
+  const user = await getCurrentUser();
+  if (!user) return new Response("Not signed in", { status: 401 });
   const { id } = await ctx.params;
 
   const encoder = new TextEncoder();
@@ -19,7 +20,7 @@ export async function GET(req: Request, ctx: RouteContext<"/api/generations/[id]
       try {
         while (!req.signal.aborted && Date.now() < deadline) {
           const view = await getGenerationView(id);
-          if (!view) {
+          if (!view || (view.privateTo && view.privateTo !== user.id)) {
             send("error", { error: "Not found" });
             break;
           }

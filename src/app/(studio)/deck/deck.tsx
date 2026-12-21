@@ -13,6 +13,7 @@ import { CompareButton } from "../compare/compare-button";
 import { compareEntries, type CompareEntry } from "../compare/compare-store";
 import { DesignThumb } from "../designs/design-thumb";
 import { FileButtons, type EpisodeFiling } from "../file-buttons";
+import { PrivateToggle } from "../private-toggle";
 import { StudioCover } from "../studio/studio-cover";
 import { AssetPreview, PendingState } from "../generation-card";
 import { useGenerationStreams } from "../use-generation-streams";
@@ -62,6 +63,8 @@ export function Deck({ data }: { data: DeckData }) {
   const noteId = useRef(0);
   // Tiles deleted on this page: hidden at once (items made this session would otherwise linger).
   const [gone, setGone] = useState<Set<string>>(() => new Set());
+  // Tiles made private or not on this page, by their new state: hidden at once where they no longer belong.
+  const [moved, setMoved] = useState<Map<string, boolean>>(() => new Map());
   // The make box opens from the Generate button; closed, it keeps what was typed.
   const [composing, setComposing] = useState(false);
   const composer = useRef<HTMLDivElement>(null);
@@ -71,6 +74,9 @@ export function Deck({ data }: { data: DeckData }) {
   }
 
   const { view, filters } = data;
+  const inPrivate = view.kind === "private";
+  const here = (key: string) => !gone.has(key) && (moved.get(key) ?? inPrivate) === inPrivate;
+  const onMoved = (key: string) => (isPrivate: boolean) => setMoved((m) => new Map(m).set(key, isPrivate));
   const project = view.kind === "project" ? data.projects.find((p) => p.id === view.projectId) : undefined;
   const folder = view.kind === "project" && view.folderId ? project?.folders.find((f) => f.id === view.folderId) : undefined;
   const viewName =
@@ -243,11 +249,16 @@ export function Deck({ data }: { data: DeckData }) {
             </div>
           ) : view.kind === "uploads" ? (
             <Masonry>
-              {data.uploads.map((u) => (
-                <div key={u.id} className="overflow-hidden rounded-card border border-line bg-surface-2">
+              {data.uploads.filter((u) => here(`upload:${u.id}`)).map((u) => (
+                <div key={u.id} className="group relative overflow-hidden rounded-card border border-line bg-surface-2">
                   <Link href={`/edit/${u.id}`} title="Open in the editor" className="block">
                     <AssetPreview asset={u} alt="Upload" />
                   </Link>
+                  {u.mine && (
+                    <TileCorner>
+                      <PrivateToggle kind="upload" id={u.id} isPrivate={false} variant="glass" size="sm" onMoved={onMoved(`upload:${u.id}`)} />
+                    </TileCorner>
+                  )}
                 </div>
               ))}
             </Masonry>
@@ -255,11 +266,13 @@ export function Deck({ data }: { data: DeckData }) {
             <>
               <Masonry>
                 {mixByDate(streams.items, data.works)
-                  .filter((it) => !gone.has(tileKey(it)))
+                  .filter((it) => here(tileKey(it)))
                   .map((it) => {
                     const key = tileKey(it);
-                    // 3D pages can't be filed, so their tiles have no actions.
-                    if (!("assets" in it) && it.kind === "three") return <WorkTile key={key} w={it} images={data.designImages} actions={null} />;
+                    const toggle = <PrivateToggle kind={"assets" in it ? "generation" : it.kind} id={it.id} isPrivate={inPrivate} variant="glass" size="sm" onMoved={onMoved(key)} />;
+                    // Only library items, designs and Studio videos can be filed or deleted from here.
+                    if (!("assets" in it) && it.kind !== "design" && it.kind !== "studio")
+                      return <WorkTile key={key} w={it} images={data.designImages} actions={<TileCorner>{toggle}</TileCorner>} />;
                     const actions = (
                       <TileActions
                         kind={"assets" in it ? "generation" : it.kind}
@@ -271,6 +284,7 @@ export function Deck({ data }: { data: DeckData }) {
                         projects={data.projects}
                         filed={data.filed[key] ?? []}
                         episodes={{ choices: data.episodeChoices, in: data.inEpisodes[key] ?? [] }}
+                        toggle={toggle}
                         onDeleted={() => setGone((g) => new Set(g).add(key))}
                       />
                     );
@@ -412,19 +426,33 @@ function mixByDate(items: GenerationView[], works: DeckWork[]): (GenerationView 
 
 const RATIO: Record<string, string> = { "16:9": "16 / 9", "9:16": "9 / 16", "1:1": "1 / 1", "4:5": "4 / 5" };
 
-/** A design or Studio video as a gallery tile, shaped like what it makes. */
+const WORK: Record<DeckWork["kind"], { path: string; label: string; icon: IconName }> = {
+  design: { path: "/designs", label: "Design", icon: "palette" },
+  studio: { path: "/studio", label: "Studio video", icon: "studio" },
+  three: { path: "/3d", label: "3D page", icon: "model" },
+  page: { path: "/pages", label: "Webpage", icon: "browser" },
+  board: { path: "/canvas", label: "Board", icon: "canvas" },
+  character: { path: "/characters", label: "Character", icon: "character" },
+  avatar: { path: "/avatars", label: "Avatar", icon: "avatar" },
+  upload: { path: "/edit", label: "Upload", icon: "image" },
+};
+
+/** Your own work as a gallery tile; designs and Studio videos are shaped like what they make. */
 function WorkTile({ w, images, actions }: { w: DeckWork; images: Record<string, string>; actions: ReactNode }) {
+  const { path, label, icon } = WORK[w.kind];
   return (
     <div className="group relative overflow-hidden rounded-card border border-line bg-surface-2/80 transition-colors hover:border-line-strong">
-      <Link href={w.kind === "design" ? `/designs/${w.id}` : w.kind === "three" ? `/3d/${w.id}` : `/studio/${w.id}`} title={w.name} className="block">
+      <Link href={`${path}/${w.id}`} title={w.name} className="block">
         {w.kind === "design" ? (
           <div className="bg-dots p-2" style={{ aspectRatio: `${w.doc.width} / ${w.doc.height}` }}>
             <DesignThumb doc={w.doc} images={images} className="rounded-control" />
           </div>
-        ) : w.kind === "three" ? (
+        ) : w.kind === "upload" || ((w.kind === "character" || w.kind === "avatar") && w.picture) ? (
+          <AssetPreview asset={w.picture!} alt={w.name} />
+        ) : w.kind !== "studio" ? (
           <div className="flex aspect-video flex-col items-center justify-center gap-1.5 bg-surface-1 bg-dots text-micro text-ink-muted">
-            <Icon name="model" className="size-7 text-brand-mist" />
-            {w.status === "pending" ? "Claude is writing it…" : w.status === "failed" ? "Failed" : "Interactive 3D page"}
+            <Icon name={icon} className="size-7 text-brand-mist" />
+            {w.kind === "board" ? `${w.nodes} node${w.nodes === 1 ? "" : "s"}` : !("status" in w) ? label : w.status === "pending" ? "Claude is writing it…" : w.status === "failed" ? "Failed" : w.kind === "three" ? "Interactive 3D page" : label}
           </div>
         ) : (
           <div className="relative flex items-center justify-center bg-surface-1 bg-dots text-ink-muted" style={{ aspectRatio: RATIO[w.ratio] ?? "16 / 9" }}>
@@ -432,8 +460,8 @@ function WorkTile({ w, images, actions }: { w: DeckWork; images: Record<string, 
           </div>
         )}
       </Link>
-      <span className="pointer-events-none absolute top-1.5 left-1.5 flex size-6 items-center justify-center rounded-full bg-black/60 text-white" title={w.kind === "design" ? "Design" : w.kind === "three" ? "3D page" : "Studio video"}>
-        <Icon name={w.kind === "design" ? "palette" : w.kind === "three" ? "model" : "studio"} className="size-3.5" />
+      <span className="pointer-events-none absolute top-1.5 left-1.5 flex size-6 items-center justify-center rounded-full bg-black/60 text-white" title={label}>
+        <Icon name={icon} className="size-3.5" />
       </span>
       <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pt-6 pb-1.5 text-micro text-white">
         <p className="truncate">{w.name}</p>
@@ -456,7 +484,12 @@ const DELETE: Record<FiledKind, { url: string; label: string; question: (name: s
   studio: { url: "/api/studio/", label: "Delete this video", question: (n) => `Delete “${n?.trim() || "Untitled video"}”? Its renders stay in the library.` },
 };
 
-/** A tile's Add to compare, Download, Add to project, Add to folder and Delete, top right, shown on hover or keyboard focus. */
+/** A tile's buttons, top right, shown on hover or keyboard focus. */
+function TileCorner({ children }: { children: ReactNode }) {
+  return <div className="absolute top-1.5 right-1.5 flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">{children}</div>;
+}
+
+/** A tile's Add to compare, Download, Add to project, Add to folder, Move to private and Delete. */
 function TileActions({
   kind,
   id,
@@ -467,6 +500,7 @@ function TileActions({
   projects,
   filed,
   episodes,
+  toggle,
   onDeleted,
 }: {
   kind: FiledKind;
@@ -479,18 +513,20 @@ function TileActions({
   projects: DeckData["projects"];
   filed: string[];
   episodes: EpisodeFiling;
+  toggle: ReactNode;
   onDeleted: () => void;
 }) {
   const d = DELETE[kind];
   return (
-    <div className="absolute top-1.5 right-1.5 flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+    <TileCorner>
       <CompareButton entries={compare} />
       {downloadable && (
         <IconLink href={`/api/generations/${id}/download`} download icon="download" label="Download" tip="bottom" variant="glass" size="sm" />
       )}
       <FileButtons kind={kind} id={id} projects={projects} filed={filed} episodes={episodes} />
+      {toggle}
       {deletable && <DeleteTileButton url={`${d.url}${id}`} label={d.label} question={d.question(name)} onDone={onDeleted} />}
-    </div>
+    </TileCorner>
   );
 }
 

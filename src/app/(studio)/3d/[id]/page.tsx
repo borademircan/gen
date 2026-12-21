@@ -9,6 +9,7 @@ import { KindBadge } from "../kind-badge";
 import { RefreshWhileWriting } from "../refresh-while-writing";
 import { PageActions } from "./page-actions";
 import { ThreeFrame } from "./three-frame";
+import { PrivateToggle } from "../../private-toggle";
 
 // One 3D page, running in a sandboxed frame: the iframe's sandbox (no origin, so no session, API or
 // navigating Gen) plus a CSP that allows no network but Gen's three.js. It's put in with srcdoc
@@ -78,6 +79,7 @@ export default async function ThreeDPageView({ params }: PageProps<"/3d/[id]">) 
             The page this was made from
           </Link>
         )}
+        <PrivateToggle kind="three" id={page.id} isPrivate={page.isPrivate} size="sm" />
       </div>
       <PageHeader
         title={page.title}
@@ -105,7 +107,7 @@ export default async function ThreeDPageView({ params }: PageProps<"/3d/[id]">) 
         <>
           <ThreeFrame srcDoc={framedPage(html, await publicOrigin())} title={page.title} />
           {page.engine === "blender" && <BlenderFiles renderUrl={page.renderUrl} modelUrl={page.modelUrl} title={page.title} />}
-          <PageActions id={page.id} title={page.title} share={page.share} origin={await publicOrigin()} />
+          <PageActions id={page.id} title={page.title} share={page.share} isPrivate={page.isPrivate} origin={await publicOrigin()} />
         </>
       )}
     </div>

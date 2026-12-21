@@ -7,6 +7,7 @@ import { isDryRun, reserveAndCreateGeneration } from "@/lib/budget";
 import { estimateSpeechSeconds } from "@/lib/audio";
 import { createSpeechGeneration, createVideoGeneration, enqueueOrRelease, InputError } from "@/lib/generations";
 import { publicUrl } from "@/lib/storage";
+import { seenBy } from "@/lib/visible";
 import { MICROS } from "@/lib/pricing";
 import { secret } from "@/lib/secrets";
 import { SUNO_SECONDS, type SunoMusic } from "@/lib/providers/suno";
@@ -15,11 +16,12 @@ import { changeOverlay, writeOverlay } from "@/lib/studio-overlay";
 
 // Studio projects: a timeline of library clips, images, color screens and title cards, saved as
 // you edit and rendered to a video job by the worker (providers/studio). Projects are private to
-// the person who made them; renders land in the shared library like any other video.
+// the person who made them; renders land in the shared library like any other video
+// (a private project's start private).
 
 const { studioProjects, assets, generations, models } = schema;
 
-export type StudioProject = { id: string; name: string; timeline: Timeline; updatedAt: string };
+export type StudioProject = { id: string; name: string; timeline: Timeline; updatedAt: string; isPrivate: boolean };
 
 /** A library video or image that can go in a scene. */
 export type MediaItem = {
@@ -51,7 +53,7 @@ function animationScenes(inputs: Record<string, unknown> | null | undefined): An
 
 function view(p: typeof studioProjects.$inferSelect): StudioProject {
   const parsed = timelineSchema.safeParse(p.timeline);
-  return { id: p.id, name: p.name, timeline: parsed.success ? parsed.data : emptyTimeline(), updatedAt: p.updatedAt.toISOString() };
+  return { id: p.id, name: p.name, timeline: parsed.success ? parsed.data : emptyTimeline(), updatedAt: p.updatedAt.toISOString(), isPrivate: Boolean(p.privateTo) };
 }
 
 async function ownProject(user: User, id: string) {
@@ -215,6 +217,7 @@ export async function studioMedia(limit = 120): Promise<MediaItem[]> {
         or(isNull(assets.generationId), eq(generations.status, "succeeded")),
         // Items in someone's private library stay out (uploads have no generation, so null here).
         isNull(generations.privateTo),
+        isNull(assets.privateTo),
       ),
     )
     .orderBy(desc(assets.createdAt))
@@ -254,7 +257,8 @@ export async function studioMediaByIds(user: User, ids: string[]): Promise<Media
         inArray(assets.id, ids),
         inArray(assets.type, ["video", "image"]),
         or(isNull(assets.generationId), eq(generations.status, "succeeded")),
-        or(isNull(generations.privateTo), eq(generations.privateTo, user.id)),
+        seenBy(generations.privateTo, user),
+        seenBy(assets.privateTo, user),
       ),
     );
   return rows.map(mediaItem);
@@ -266,7 +270,7 @@ export async function studioAudio(limit = 80): Promise<SoundItem[]> {
     .select({ a: assets, inputs: generations.inputs })
     .from(assets)
     .leftJoin(generations, eq(generations.id, assets.generationId))
-    .where(and(eq(assets.type, "audio"), or(isNull(assets.generationId), eq(generations.status, "succeeded")), isNull(generations.privateTo)))
+    .where(and(eq(assets.type, "audio"), or(isNull(assets.generationId), eq(generations.status, "succeeded")), isNull(generations.privateTo), isNull(assets.privateTo)))
     .orderBy(desc(assets.createdAt))
     .limit(limit * 2);
   return rows
@@ -292,7 +296,8 @@ export async function studioAudioByIds(user: User, ids: string[]): Promise<Sound
         inArray(assets.id, ids),
         eq(assets.type, "audio"),
         or(isNull(assets.generationId), eq(generations.status, "succeeded")),
-        or(isNull(generations.privateTo), eq(generations.privateTo, user.id)),
+        seenBy(generations.privateTo, user),
+        seenBy(assets.privateTo, user),
       ),
     );
   return rows.map(soundItem);

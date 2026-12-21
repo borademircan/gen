@@ -11,13 +11,14 @@ import { listGenerations } from "@/lib/generations";
 import { GenerationCard } from "../../generation-card";
 import { RefreshWhenDone } from "../../refresh-when-done";
 import { DeleteCharacterButton } from "./delete-button";
+import { PrivateToggle } from "../../private-toggle";
 
 export default async function CharacterPage({ params }: PageProps<"/characters/[id]">) {
-  await requireUser();
+  const user = await requireUser();
   const { id } = await params;
-  const c = await getCharacter(id);
+  const c = await getCharacter(user, id);
   if (!c) notFound();
-  const [ids, tModel, latest] = await Promise.all([generationIdsForCharacter(c.id), trainingModel(), latestTraining(c.id)]);
+  const [ids, tModel, latest] = await Promise.all([generationIdsForCharacter(user, c.id), trainingModel(), latestTraining(c.id)]);
   const made = ids.length ? (await listGenerations({ ids, limit: ids.length })).filter((g) => g.kind !== "train") : [];
   const trainingOptions = tModel
     ? (tModel.capabilities.trainingSteps ?? []).map((steps) => ({ steps, costMicros: trainingCostMicros(tModel, steps) }))
@@ -45,6 +46,7 @@ export default async function CharacterPage({ params }: PageProps<"/characters/[
           <div className="flex flex-wrap items-start gap-2">
             <IconLink href={`/image?character=${c.id}`} icon="image" label="Make an image" variant="primary" />
             <IconLink href={`/video?character=${c.id}`} icon="video" label="Make a video" />
+            {c.createdBy === user.id && <PrivateToggle kind="character" id={c.id} isPrivate={Boolean(c.privateTo)} tip="top" />}
             <DeleteCharacterButton id={c.id} name={c.name} />
           </div>
         }
