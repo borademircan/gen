@@ -13,7 +13,7 @@ import { RefreshWhenDone } from "../../refresh-when-done";
 import { addToFolderAction, removeFromFolderAction } from "../actions";
 import { PrivateButton, RerunButton } from "./detail-actions";
 import { CompareButton } from "../../compare/compare-button";
-import { compareEntries } from "../../compare/compare-store";
+import { compareEntries } from "../../compare/compare-entries";
 import { AssetStage, DetailModal } from "./viewer";
 
 const LABELS: Record<string, string> = {

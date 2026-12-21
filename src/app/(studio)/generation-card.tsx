@@ -4,7 +4,7 @@ import { Badge, Spinner as KitSpinner } from "@/components/ui";
 import { formatUsd } from "@/lib/pricing";
 import { CancelJobButton } from "./cancel-job-button";
 import { CompareButton } from "./compare/compare-button";
-import { compareEntries } from "./compare/compare-store";
+import { compareEntries } from "./compare/compare-entries";
 import { JobProgress } from "./job-progress";
 
 // Plain component (no hooks), used by both server pages and client screens.
