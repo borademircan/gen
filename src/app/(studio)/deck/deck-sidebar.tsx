@@ -10,6 +10,7 @@ import type { ProjectNode } from "@/lib/folders";
 import { CollapseButton } from "../collapse-button";
 import { firstFew } from "./menu";
 import { useCompare } from "../compare/compare-store";
+import { formatUsd } from "@/lib/pricing";
 
 const NAV_COOKIE = "gen-nav";
 
@@ -57,7 +58,7 @@ export const PLACES: { href: string; label: string; icon: IconName }[] = [
 export function DeckSidebar({
   initialCollapsed,
   projects,
-  spendToday,
+  spendToday: initialSpendToday,
   email,
   alerts,
 }: {
@@ -69,6 +70,7 @@ export function DeckSidebar({
 }) {
   const path = usePathname();
   const compareCount = useCompare().length;
+  const spendToday = useSpendToday(initialSpendToday, path);
   const sp = useSearchParams();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(initialCollapsed);
@@ -419,4 +421,37 @@ export function DeckSidebar({
       )}
     </>
   );
+}
+
+/**
+ * Today's spend. The layout works it out once, on the first load, and keeps it while you move between
+ * pages, so it's fetched again on each page change, when the window comes back into focus, after the
+ * assistant changes something, and every minute.
+ */
+function useSpendToday(initial: string, path: string): string {
+  const [value, setValue] = useState(initial);
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      fetch("/api/spend", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { todayMicros?: number } | null) => {
+          if (live && typeof d?.todayMicros === "number") setValue(formatUsd(d.todayMicros));
+        })
+        .catch(() => {});
+    void load();
+    const onVisible = () => document.visibilityState === "visible" && void load();
+    const timer = setInterval(() => document.visibilityState === "visible" && void load(), 60_000);
+    window.addEventListener("focus", load);
+    window.addEventListener("gen:changed", load);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", load);
+      window.removeEventListener("gen:changed", load);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [path]);
+  return value;
 }
