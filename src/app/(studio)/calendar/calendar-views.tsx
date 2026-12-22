@@ -86,16 +86,28 @@ function PlatformToggles({ e }: { e: EpisodeView }) {
   );
 }
 
-/** An episode's thumbnail at 16:9 (or filling a square tile), or nothing if it has none. */
+/** An episode's thumbnail across the full width at its own shape (or filling a square tile), or nothing if it has none. */
 function Thumb({ thumb, designImages, square, className }: { thumb?: EpisodeThumb; designImages: Record<string, string>; square?: boolean; className?: string }) {
   if (!thumb) return null;
+  if (square) {
+    return (
+      <span className={cn("flex size-full items-center justify-center overflow-hidden bg-black", className)}>
+        {"url" in thumb ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={thumb.url} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
+        ) : (
+          <DesignThumb doc={thumb.doc} images={designImages} className="max-h-full" />
+        )}
+      </span>
+    );
+  }
   return (
-    <span className={cn("flex items-center justify-center overflow-hidden bg-black", square ? "size-full" : "aspect-video rounded-[4px]", className)}>
+    <span className={cn("block w-full overflow-hidden rounded-[4px] bg-black", className)} style={"url" in thumb ? undefined : { aspectRatio: `${thumb.doc.width} / ${thumb.doc.height}` }}>
       {"url" in thumb ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={thumb.url} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
+        <img src={thumb.url} alt="" loading="lazy" draggable={false} className="block h-auto w-full" />
       ) : (
-        <DesignThumb doc={thumb.doc} images={designImages} className="max-h-full" />
+        <DesignThumb doc={thumb.doc} images={designImages} />
       )}
     </span>
   );
