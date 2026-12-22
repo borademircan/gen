@@ -3,13 +3,15 @@ import { EmptyState, PageHeader, cn } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { episodeThumbs, listSeries } from "@/lib/calendar";
 import { MONTH, missingParts, monthLabel, shiftMonth, today } from "@/lib/calendar-shared";
-import { MonthView, SeriesBoard, SeriesButton } from "./calendar-views";
+import { GridView, MonthView, SeriesBoard, SeriesButton } from "./calendar-views";
 
-// Calendar: your series and their episodes, on a month grid (by publish day) or as a board (by series).
+// Calendar: your series and their episodes, on a month grid (by publish day), as a board (by series),
+// or as a three-across grid of thumbnails like an Instagram profile.
+type View = "month" | "series" | "grid";
 export default async function CalendarPage({ searchParams }: PageProps<"/calendar">) {
   const user = await requireUser();
   const sp = await searchParams;
-  const view = sp.view === "series" ? "series" : "month";
+  const view: View = sp.view === "series" || sp.view === "grid" ? sp.view : "month";
   const month = typeof sp.month === "string" && MONTH.test(sp.month) ? sp.month : today().slice(0, 7);
   const missing = sp.missing === "1";
   const all = await listSeries(user);
@@ -20,10 +22,11 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
     ? all.map((s) => ({ ...s, episodes: s.episodes.filter((e) => missingParts(e).length) })).filter((s) => view === "month" || s.episodes.length)
     : all;
   const keep = (q: string) => `/calendar?${q}${missing ? "&missing=1" : ""}`;
+  const viewQuery = (v: View) => (v === "month" ? "" : `view=${v}&`);
 
-  const tab = (v: "month" | "series", label: string) => (
+  const tab = (v: View, label: string) => (
     <Link
-      href={keep(v === "month" ? `month=${month}` : `view=series&month=${month}`)}
+      href={keep(`${viewQuery(v)}month=${month}`)}
       aria-current={view === v ? "page" : undefined}
       className={cn("rounded-full px-3 py-1.5 text-caption font-medium", view === v ? "bg-white/10 text-ink" : "text-ink-muted hover:text-ink")}
     >
@@ -50,9 +53,10 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
             <nav className="flex gap-1 rounded-full bg-white/[0.04] p-1">
               {tab("month", "Month")}
               {tab("series", "Series")}
+              {tab("grid", "Grid")}
             </nav>
             <Link
-              href={`/calendar?${view === "series" ? "view=series&" : ""}month=${month}${missing ? "" : "&missing=1"}`}
+              href={`/calendar?${viewQuery(view)}month=${month}${missing ? "" : "&missing=1"}`}
               aria-pressed={missing}
               title="Episodes not yet published that still lack a video, a thumbnail or captions"
               className={cn(
@@ -79,10 +83,12 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
           </div>
           {view === "month" ? (
             <MonthView month={month} series={series} thumbs={thumbs} designImages={designImages} />
-          ) : series.length === 0 ? (
+          ) : series.length === 0 && missing ? (
             <EmptyState icon="check" title="Nothing missing.">
               Every episode not yet published has its video, thumbnail and captions.
             </EmptyState>
+          ) : view === "grid" ? (
+            <GridView series={series} thumbs={thumbs} designImages={designImages} />
           ) : (
             <SeriesBoard series={series} thumbs={thumbs} designImages={designImages} missingOnly={missing} />
           )}

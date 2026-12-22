@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
@@ -292,13 +292,35 @@ export async function setEpisodeItem(user: User, episodeId: unknown, body: unkno
   await db().insert(episodeItems).values({ episodeId: e.id, kind: f.kind, itemId: f.id, role }).onConflictDoNothing();
 }
 
+/** A design's latest PNG export or a Studio video's latest render: its library result and its file. */
+export type MadeFrom = { id: string; url: string | null; type: "image" | "video" | null };
+
 export type EpisodeContent = {
   items: { kind: EpisodeItemKind; id: string; role: ItemRole }[];
   generations: GenerationView[];
   designs: Design[];
   designImages: Record<string, string>;
   studio: { id: string; name: string; cover: StudioCover | null }[];
+  /** Design or Studio video id → what it was last exported or rendered to; absent if never. */
+  made: Record<string, MadeFrom>;
 };
+
+/**
+ * The newest finished library item made from each design (its PNG export) or Studio video (its
+ * render), by this person. `field` is the input that names the source: designId or studioProjectId.
+ */
+async function latestMadeFrom(user: User, field: "designId" | "studioProjectId", ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map();
+  const source = sql<string>`${generations.inputs}->>${field}`;
+  const rows = await db()
+    .select({ id: generations.id, source })
+    .from(generations)
+    .where(and(eq(generations.userId, user.id), eq(generations.status, "succeeded"), inArray(source, ids)))
+    .orderBy(desc(generations.createdAt));
+  const out = new Map<string, string>();
+  for (const r of rows) if (!out.has(r.source)) out.set(r.source, r.id);
+  return out;
+}
 
 /** What an episode is made of, with what each tile needs to show it. Items since deleted are left out. */
 export async function episodeContent(user: User, episodeId: string): Promise<EpisodeContent> {
@@ -310,7 +332,19 @@ export async function episodeContent(user: User, episodeId: string): Promise<Epi
     studioProjectsByIds(user, idsOf("studio")),
   ]);
   const visible = gens.filter((g) => !g.privateTo || g.privateTo === user.id);
-  const [designImages, covers] = await Promise.all([designImageUrls(designs.map((d) => d.doc), true), studioCovers(user, studio)]);
+  const [designImages, covers, exports, renders] = await Promise.all([
+    designImageUrls(designs.map((d) => d.doc), true),
+    studioCovers(user, studio),
+    latestMadeFrom(user, "designId", designs.map((d) => d.id)),
+    latestMadeFrom(user, "studioProjectId", studio.map((p) => p.id)),
+  ]);
+  const madeIds = [...exports.values(), ...renders.values()];
+  const madeGens = madeIds.length ? await listGenerations({ ids: madeIds, limit: 200 }) : [];
+  const made: Record<string, MadeFrom> = {};
+  for (const [source, genId] of [...exports, ...renders]) {
+    const a = madeGens.find((g) => g.id === genId)?.assets.find((x) => x.type === "image" || x.type === "video");
+    made[source] = { id: genId, url: a?.url ?? null, type: a ? (a.type as "image" | "video") : null };
+  }
   const present = new Set([...visible.map((g) => `generation:${g.id}`), ...designs.map((d) => `design:${d.id}`), ...studio.map((p) => `studio:${p.id}`)]);
   return {
     items: links.filter((l) => present.has(`${l.kind}:${l.itemId}`)).map((l) => ({ kind: l.kind as EpisodeItemKind, id: l.itemId, role: l.role as ItemRole })),
@@ -318,6 +352,7 @@ export async function episodeContent(user: User, episodeId: string): Promise<Epi
     designs,
     designImages,
     studio: studio.map((p) => ({ id: p.id, name: p.name, cover: covers[p.id] ?? null })),
+    made,
   };
 }
 
@@ -393,7 +428,7 @@ export async function episodeThumbs(user: User, episodeIds: string[]): Promise<{
     } else if (l.kind === "generation") {
       const g = gens.find((x) => x.id === l.itemId && (!x.privateTo || x.privateTo === user.id));
       const a = g?.assets.find((x) => x.type === "image");
-      if (a) thumbs[l.episodeId] = { url: a.url.startsWith("/media/") ? `${a.url}?w=400` : a.url };
+      if (a) thumbs[l.episodeId] = { url: a.url.startsWith("/media/") ? `${a.url}?w=800` : a.url };
     }
   }
   const used = designs.filter((d) => Object.values(thumbs).some((t) => "doc" in t && t.doc === d.doc));

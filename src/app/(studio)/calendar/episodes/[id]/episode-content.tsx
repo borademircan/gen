@@ -10,6 +10,9 @@ import { DesignThumb } from "../../../designs/design-thumb";
 import { StudioCover } from "../../../studio/studio-cover";
 
 const ROLE_LABEL: Record<ItemRole, string> = { video: "Video", thumbnail: "Thumbnail", voice: "Voice", other: "Other" };
+/** Where an item's finished file is: a library result's own, or a design's export or a Studio video's render. */
+type Out = { label: string; result?: string; file?: string | null; missing?: string };
+
 const preview = (url: string) => (url.startsWith("/media/") ? `${url}?w=800` : url);
 
 /**
@@ -32,13 +35,15 @@ export function EpisodeContent({ episodeId, content }: { episodeId: string; cont
     router.refresh();
   }
 
-  function tile(kind: EpisodeItemKind, id: string): { href: string; name: string; picture: ReactNode } | null {
+  function tile(kind: EpisodeItemKind, id: string): { href: string; name: string; picture: ReactNode; out: Out } | null {
     if (kind === "design") {
       const d = content.designs.find((x) => x.id === id);
       if (!d) return null;
+      const m = content.made[id];
       return {
         href: `/designs/${id}`,
         name: d.name,
+        out: m ? { label: "Exported image", result: `/library/${m.id}`, file: m.url } : { label: "Exported image", missing: "Not exported yet" },
         picture: (
           <div className="flex size-full items-center justify-center bg-dots p-2">
             <DesignThumb doc={d.doc} images={content.designImages} className="max-h-full rounded-control" />
@@ -49,7 +54,13 @@ export function EpisodeContent({ episodeId, content }: { episodeId: string; cont
     if (kind === "studio") {
       const p = content.studio.find((x) => x.id === id);
       if (!p) return null;
-      return { href: `/studio/${id}`, name: p.name, picture: p.cover ? <StudioCover cover={p.cover} /> : <Icon name="studio" className="m-auto size-8 text-ink-faint" /> };
+      const m = content.made[id];
+      return {
+        href: `/studio/${id}`,
+        name: p.name,
+        picture: p.cover ? <StudioCover cover={p.cover} /> : <Icon name="studio" className="m-auto size-8 text-ink-faint" />,
+        out: m ? { label: "Rendered video", result: `/library/${m.id}`, file: m.url } : { label: "Rendered video", missing: "Not rendered yet" },
+      };
     }
     const g = content.generations.find((x) => x.id === id);
     if (!g) return null;
@@ -61,7 +72,12 @@ export function EpisodeContent({ episodeId, content }: { episodeId: string; cont
       ) : (
         <Icon name={g.kind === "tts" ? "voice" : g.kind === "image" ? "image" : "video"} className="m-auto size-8 text-ink-faint" />
       );
-    return { href: `/library/${id}`, name: g.prompt || g.modelName, picture };
+    return {
+      href: `/library/${id}`,
+      name: g.prompt || g.modelName,
+      picture,
+      out: { label: g.kind === "tts" ? "Audio" : a?.type === "video" ? "Video" : "Image", file: a?.url ?? null, missing: a ? undefined : "Not finished yet" },
+    };
   }
 
   if (!content.items.length) {
@@ -80,7 +96,7 @@ export function EpisodeContent({ episodeId, content }: { episodeId: string; cont
         return (
           <div key={role} className="space-y-2">
             <h3 className="text-caption font-medium text-ink-muted">{ROLE_LABEL[role]}</h3>
-            <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {items.map((i) => {
                 const t = tile(i.kind, i.id);
                 if (!t) return null;
@@ -88,10 +104,11 @@ export function EpisodeContent({ episodeId, content }: { episodeId: string; cont
                   <li key={`${i.kind}:${i.id}`} className="group relative min-w-0">
                     <Link href={t.href} className="block space-y-1.5">
                       <div className="relative flex aspect-video overflow-hidden rounded-control border border-line bg-black">{t.picture}</div>
-                      <p className="truncate text-caption text-ink-soft" title={t.name}>
+                      <p className="truncate text-body text-ink-soft" title={t.name}>
                         {t.name}
                       </p>
                     </Link>
+                    <OutLinks out={t.out} />
                     <IconButton
                       icon="x"
                       label="Take off this episode"
@@ -110,5 +127,27 @@ export function EpisodeContent({ episodeId, content }: { episodeId: string; cont
         );
       })}
     </div>
+  );
+}
+
+/** Under a tile: the finished result in the library, and its file to open on its own. */
+function OutLinks({ out }: { out: Out }) {
+  if (out.missing) return <p className="mt-1 text-caption text-ink-faint">{out.missing}</p>;
+  const link = "inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-caption text-ink-muted hover:border-line-strong hover:text-ink";
+  return (
+    <p className="mt-1.5 flex flex-wrap gap-1.5">
+      {out.result && (
+        <Link href={out.result} className={link} title={`${out.label} in your library`}>
+          <Icon name="library" className="size-3.5" />
+          {out.label}
+        </Link>
+      )}
+      {out.file && (
+        <a href={out.file} target="_blank" rel="noreferrer" className={link} title={`Open the ${out.label.toLowerCase()} file in a new tab`}>
+          <Icon name="link" className="size-3.5" />
+          Open file
+        </a>
+      )}
+    </p>
   );
 }

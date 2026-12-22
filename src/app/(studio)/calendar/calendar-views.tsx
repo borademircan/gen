@@ -86,11 +86,11 @@ function PlatformToggles({ e }: { e: EpisodeView }) {
   );
 }
 
-/** An episode's thumbnail at 16:9, or nothing if it has none. */
-function Thumb({ thumb, designImages, className }: { thumb?: EpisodeThumb; designImages: Record<string, string>; className?: string }) {
+/** An episode's thumbnail at 16:9 (or filling a square tile), or nothing if it has none. */
+function Thumb({ thumb, designImages, square, className }: { thumb?: EpisodeThumb; designImages: Record<string, string>; square?: boolean; className?: string }) {
   if (!thumb) return null;
   return (
-    <span className={cn("flex aspect-video items-center justify-center overflow-hidden rounded-[4px] bg-black", className)}>
+    <span className={cn("flex items-center justify-center overflow-hidden bg-black", square ? "size-full" : "aspect-video rounded-[4px]", className)}>
       {"url" in thumb ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={thumb.url} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
@@ -119,12 +119,12 @@ function EpisodeChip({ e, s, onDragStart, thumbs, designImages }: { e: EpisodeVi
       title={`${s.name} · ${epLabel(e)} · ${status.label}`}
       style={{ borderLeftColor: s.color }}
       className={cn(
-        "block space-y-1 rounded-chip border-l-[3px] bg-white/[0.06] px-1.5 py-1 text-micro text-ink-soft hover:bg-white/[0.1] hover:text-ink",
+        "block space-y-1 rounded-chip border-l-[3px] bg-white/[0.06] p-1 text-micro text-ink-soft hover:bg-white/[0.1] hover:text-ink",
         e.status === "published" && "opacity-60",
       )}
     >
       <Thumb thumb={thumbs[e.id]} designImages={designImages} />
-      <span className="flex items-center gap-1">
+      <span className="flex items-center gap-1 px-0.5">
         <span className="min-w-0 flex-1 truncate">{epLabel(e)}</span>
         <MissingDot e={e} />
       </span>
@@ -197,7 +197,7 @@ export function MonthView({ month, series, thumbs, designImages }: { month: stri
                 key={day}
                 {...target(day, day)}
                 className={cn(
-                  "group/day relative flex min-h-28 min-w-0 flex-col gap-1 border-r border-line p-1.5 last:border-r-0",
+                  "group/day relative flex min-h-36 min-w-0 flex-col gap-1 border-r border-line p-1 last:border-r-0",
                   !inMonth && "bg-black/20",
                   over === day && "bg-accent-soft",
                 )}
@@ -237,7 +237,7 @@ export function MonthView({ month, series, thumbs, designImages }: { month: stri
         {unscheduled.length === 0 ? (
           <p className="text-micro text-ink-faint">Every episode has a day. Drag one here to take it off the calendar.</p>
         ) : (
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-6">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
             {unscheduled.map(({ e, s }) => (
               <EpisodeChip key={e.id} e={e} s={s} onDragStart={dragStart} thumbs={thumbs} designImages={designImages} />
             ))}
@@ -265,7 +265,7 @@ export function SeriesBoard({ series, thumbs, designImages, missingOnly }: { ser
   return (
     <div className="space-y-6">
       {series.map((s) => (
-        <section key={s.id} className="rounded-card border border-line bg-surface-2/60">
+        <section key={s.id} className="@container rounded-card border border-line bg-surface-2/60">
           <header className="flex items-start gap-3 border-b border-line px-4 py-3">
             <span className="mt-1.5 size-3 shrink-0 rounded-full" style={{ background: s.color }} />
             <div className="min-w-0 flex-1">
@@ -297,7 +297,7 @@ export function SeriesBoard({ series, thumbs, designImages, missingOnly }: { ser
                 const status = statusOf(e.status);
                 return (
                   <li key={e.id} className="flex items-center border-b border-line last:border-b-0 hover:bg-white/[0.04]">
-                    <Link href={`/calendar/episodes/${e.id}`} className="grid min-w-0 flex-1 grid-cols-[3.5rem_5.5rem_1fr_auto_auto_7rem] items-center gap-3 py-2.5 pl-4">
+                    <Link href={`/calendar/episodes/${e.id}`} className="grid min-w-0 flex-1 grid-cols-[3.5rem_6rem_1fr_auto_auto_7rem] @4xl:grid-cols-[3.5rem_10rem_1fr_auto_auto_7rem] items-center gap-3 py-2.5 pl-4">
                       <span className="flex items-center gap-1.5 font-mono text-caption text-ink-faint tabular-nums">
                         Ep {e.number}
                         <MissingDot e={e} />
@@ -336,6 +336,74 @@ export function SeriesBoard({ series, thumbs, designImages, missingOnly }: { ser
         </section>
       ))}
     </div>
+  );
+}
+
+/**
+ * Instagram-profile style: three square tiles a row, newest publish day first (how the feed will
+ * look), each the episode's thumbnail and a link to it. Episodes with no day follow on their own.
+ */
+export function GridView({ series, thumbs, designImages }: { series: SeriesView[] } & Thumbs) {
+  const all = series.flatMap((s) => s.episodes.map((e) => ({ e, s })));
+  const dated = all.filter((x) => x.e.publishOn).sort((a, b) => b.e.publishOn!.localeCompare(a.e.publishOn!) || b.e.number - a.e.number);
+  const undated = all.filter((x) => !x.e.publishOn);
+  if (!all.length) return <p className="text-caption text-ink-faint">No episodes yet. Add one from the Series view.</p>;
+  const grid = (list: typeof all) => (
+    <ul className="grid grid-cols-3 gap-0.5 sm:gap-1">
+      {list.map(({ e, s }) => (
+        <li key={e.id}>
+          <GridTile e={e} s={s} thumb={thumbs[e.id]} designImages={designImages} />
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <div className="mx-auto max-w-4xl space-y-6">
+      {dated.length > 0 && grid(dated)}
+      {undated.length > 0 && (
+        <section className="space-y-2">
+          <h3 className="text-caption font-medium text-ink-muted">Not scheduled · {undated.length}</h3>
+          {grid(undated)}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function GridTile({ e, s, thumb, designImages }: { e: EpisodeView; s: SeriesView; thumb?: EpisodeThumb; designImages: Record<string, string> }) {
+  const status = statusOf(e.status);
+  const when = e.publishOn ? dayLabel(e.publishOn) : "Not scheduled";
+  return (
+    <Link
+      href={`/calendar/episodes/${e.id}`}
+      aria-label={`${s.name} · ${epLabel(e)} · ${when} · ${status.label}`}
+      title={`${s.name} · ${epLabel(e)} · ${when} · ${status.label}`}
+      className="group relative block aspect-square overflow-hidden bg-surface-2"
+    >
+      {thumb ? (
+        <Thumb thumb={thumb} designImages={designImages} square />
+      ) : (
+        <span className="flex size-full flex-col items-center justify-center gap-1 p-2 text-center" style={{ background: `${s.color}26` }}>
+          <span className="font-mono text-caption text-ink-muted">Ep {e.number}</span>
+          {e.title && <span className="line-clamp-2 text-micro text-ink-faint sm:text-caption">{e.title}</span>}
+        </span>
+      )}
+      <span className="absolute top-1.5 left-1.5 size-2 rounded-full ring-1 ring-black/40" style={{ background: s.color }} />
+      {e.has.video && (
+        <span className="absolute top-1 right-1 rounded-full bg-black/50 p-1 text-white">
+          <Icon name="video" className="size-3 sm:size-3.5" />
+        </span>
+      )}
+      <span className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-1 bg-gradient-to-t from-black/75 to-transparent px-1.5 pt-6 pb-1 text-micro text-white">
+        <span className="truncate">{e.publishOn ? dayLabel(e.publishOn) : thumb ? `Ep ${e.number}` : ""}</span>
+        <MissingDot e={e} />
+      </span>
+      <span className="absolute inset-0 hidden flex-col justify-center gap-1 bg-black/60 p-3 text-white group-hover:flex group-focus-visible:flex">
+        <span className="line-clamp-3 text-caption font-medium">{epLabel(e)}</span>
+        <span className="text-micro text-white/75">{when}</span>
+        <span className="text-micro text-white/75">{status.label}</span>
+      </span>
+    </Link>
   );
 }
 
