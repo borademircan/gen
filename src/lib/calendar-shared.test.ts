@@ -62,11 +62,25 @@ describe("missing content", () => {
   });
 });
 
+describe("first comment", () => {
+  it("is offered where comments are used, within each limit, and is never required", async () => {
+    const { CAPTION_PLATFORMS, captionsDone, fieldProblem, platformOf } = await import("./calendar-shared");
+    const withIt = CAPTION_PLATFORMS.filter((p) => p.fields.some((f) => f.key === "firstComment")).map((p) => p.key);
+    expect(withIt).toEqual(["instagram", "facebook", "tiktok", "linkedin", "youtube", "youtube_shorts"]);
+    const tiktok = platformOf("tiktok")!;
+    const field = tiktok.fields.find((f) => f.key === "firstComment")!;
+    expect(fieldProblem(tiktok, field, "x".repeat(150))).toBeNull();
+    expect(fieldProblem(tiktok, field, "x".repeat(151))).toMatch(/first comment under 150/);
+    expect(captionsDone({ platforms: ["linkedin"], captions: { linkedin: { text: "Hi" } } })).toBe(true);
+    expect(captionsDone({ platforms: ["linkedin"], captions: { linkedin: { firstComment: "Hi" } } })).toBe(false);
+  });
+});
+
 describe("platform checks", () => {
   it("caps Instagram hashtags and checks Pinterest links", async () => {
     const { fieldProblem, hashtagCount, platformOf, tagList } = await import("./calendar-shared");
     const ig = platformOf("instagram")!;
-    expect(ig.fields.map((f) => f.key)).toEqual(["caption"]);
+    expect(ig.fields.map((f) => f.key)).toEqual(["caption", "firstComment"]);
     expect(tagList("#ai, agents,, #tools ")).toEqual(["ai", "agents", "tools"]);
     expect(hashtagCount("Hook line #1 not a tag? #ai\n\n#agents #KünstlicheIntelligenz a#b #2025recap")).toBe(4);
     expect(fieldProblem(ig, ig.fields[0], "Point.\n\n#a #b #c #d #e")).toBeNull();

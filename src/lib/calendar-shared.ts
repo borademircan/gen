@@ -93,6 +93,16 @@ export type CaptionPlatformSpec = {
   guide: string;
 };
 
+/** The comment you post yourself under the video right after it goes out. Never required. */
+const firstComment = (max: number, extra: Partial<CaptionField> = {}): CaptionField => ({
+  key: "firstComment",
+  label: "First comment",
+  max,
+  long: true,
+  hint: `Post it yourself right after publishing; up to ${max.toLocaleString("en")} characters`,
+  ...extra,
+});
+
 /**
  * Where an episode can be posted, and the text each place takes. Limits are each platform's own as
  * of December 2026; where published figures disagree, the lower one is used (noted in the hint).
@@ -103,14 +113,18 @@ export const CAPTION_PLATFORMS: CaptionPlatformSpec[] = [
     label: "Instagram",
     fields: [
       { key: "caption", label: "Caption", max: 2200, long: true, maxHashtags: 5, hint: "Up to 2,200 characters, hashtags included (at most 5, Instagram's current cap); about the first 125 show before “more”" },
+      firstComment(2200, { maxHashtags: 5 }),
     ],
-    guide: "Caption, ready to paste as one: a hook in the first 125 characters, then 2–4 short lines on the point, a call to save or share, line breaks between ideas, a few emojis at most, and on the last line 3–5 specific hashtags with # (never more than 5).",
+    guide: "Caption, ready to paste as one: a hook in the first 125 characters, then 2–4 short lines on the point, a call to save or share, line breaks between ideas, a few emojis at most, and on the last line 3–5 specific hashtags with # (never more than 5). First comment: one or two lines that start a conversation (a question or an extra tip), no hashtags.",
   },
   {
     key: "facebook",
     label: "Facebook",
-    fields: [{ key: "text", label: "Post", max: 5000, long: true, hint: "Up to 5,000 here (Facebook allows far more, but short posts read better)" }],
-    guide: "Post: conversational, 2–4 short paragraphs, a question at the end to start comments, at most 2 hashtags.",
+    fields: [
+      { key: "text", label: "Post", max: 5000, long: true, hint: "Up to 5,000 here (Facebook allows far more, but short posts read better)" },
+      firstComment(8000),
+    ],
+    guide: "Post: conversational, 2–4 short paragraphs, a question at the end to start comments, at most 2 hashtags. First comment: one or two lines with an extra tip or question, and the published link if there is one.",
   },
   {
     key: "threads",
@@ -135,14 +149,20 @@ export const CAPTION_PLATFORMS: CaptionPlatformSpec[] = [
   {
     key: "tiktok",
     label: "TikTok",
-    fields: [{ key: "caption", label: "Caption", max: 4000, long: true, hint: "Up to 4,000 characters in the app (2,200 through scheduling tools)" }],
-    guide: "Caption: short and punchy, one line that adds to the video (not a summary), then 3–5 hashtags mixing broad and niche, with #.",
+    fields: [
+      { key: "caption", label: "Caption", max: 4000, long: true, hint: "Up to 4,000 characters in the app (2,200 through scheduling tools)" },
+      firstComment(150),
+    ],
+    guide: "Caption: short and punchy, one line that adds to the video (not a summary), then 3–5 hashtags mixing broad and niche, with #. First comment: one short question or line under 150 characters, no hashtags.",
   },
   {
     key: "linkedin",
     label: "LinkedIn",
-    fields: [{ key: "text", label: "Post", max: 3000, long: true, hint: "Up to 3,000 characters; about the first 210 show before “more”" }],
-    guide: "Post: a hook in the first line, then 3 to 6 short lines or bullets on the key point, a question to invite comments, and 3 to 5 hashtags at the end. Plain, confident, no hype.",
+    fields: [
+      { key: "text", label: "Post", max: 3000, long: true, hint: "Up to 3,000 characters; about the first 210 show before “more”" },
+      firstComment(1250),
+    ],
+    guide: "Post: a hook in the first line, then 3 to 6 short lines or bullets on the key point, a question to invite comments, and 3 to 5 hashtags at the end. Plain, confident, no hype. First comment: one or two lines that add something the post leaves out, and the published link if there is one.",
   },
   {
     key: "youtube",
@@ -151,8 +171,9 @@ export const CAPTION_PLATFORMS: CaptionPlatformSpec[] = [
       { key: "title", label: "Title", max: 100, long: false, hint: "Up to 100 characters" },
       { key: "description", label: "Description", max: 5000, long: true, hint: "Up to 5,000 characters" },
       { key: "tags", label: "Tags", max: 500, long: false, kind: "tags", hint: "For YouTube Studio's Tags box: comma-separated, no #, up to 500 characters in all" },
+      firstComment(10_000, { hint: "Post it yourself right after publishing, then pin it; up to 10,000 characters" }),
     ],
-    guide: "Each field is pasted into its own box in YouTube Studio. Title: specific and curiosity-led, no clickbait, no emojis, no hashtags. Description: two or three short paragraphs on what the viewer learns, a one-line call to follow the series, then a last line of 2–3 hashtags with # (the first three show above the title). Tags: 8 to 15 search phrases, comma-separated, without #.",
+    guide: "Title, description and tags each go into their own box in YouTube Studio. Title: specific and curiosity-led, no clickbait, no emojis, no hashtags. Description: two or three short paragraphs on what the viewer learns, a one-line call to follow the series, then a last line of 2–3 hashtags with # (the first three show above the title). Tags: 8 to 15 search phrases, comma-separated, without #. First comment, to pin: one or two lines asking viewers a specific question about the topic.",
   },
   {
     key: "youtube_shorts",
@@ -161,9 +182,10 @@ export const CAPTION_PLATFORMS: CaptionPlatformSpec[] = [
       { key: "title", label: "Title", max: 100, long: false, hint: "Up to 100 characters; shorter reads better on the Shorts feed" },
       { key: "description", label: "Description", max: 5000, long: true, hint: "Up to 5,000 characters; few people open it on a Short" },
       { key: "tags", label: "Tags", max: 500, long: false, kind: "tags", hint: "For YouTube Studio's Tags box: comma-separated, no #, up to 500 characters in all" },
+      firstComment(10_000, { hint: "Post it yourself right after publishing, then pin it; up to 10,000 characters" }),
       { key: "relatedVideo", label: "Related video", max: 2000, long: false, kind: "url", hint: "Your long video this Short points viewers to (a Shorts-only link)" },
     ],
-    guide: "Each field is pasted into its own box in YouTube Studio. Title: under 60 characters, a hook or question that makes people stop scrolling, no clickbait, no hashtags. Description: one or two lines, then a last line of 2–3 hashtags with #, including #Shorts. Tags: 5 to 10 search phrases, comma-separated, without #. Related video: the episode's published long video if there is one, else empty.",
+    guide: "Title, description and tags each go into their own box in YouTube Studio. Title: under 60 characters, a hook or question that makes people stop scrolling, no clickbait, no hashtags. Description: one or two lines, then a last line of 2–3 hashtags with #, including #Shorts. Tags: 5 to 10 search phrases, comma-separated, without #. First comment, to pin: one short question about the topic. Related video: the episode's published long video if there is one, else empty.",
   },
   {
     key: "snapchat",
