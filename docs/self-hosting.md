@@ -61,6 +61,7 @@ What you need: Gen on a public `https` address (Meta downloads each file from it
 4. In Gen, on the Keys page, save *LinkedIn app* as `id:secret`, then press **Connect** next to LinkedIn.
 
 - LinkedIn ends the sign-in after 60 days and gives apps like this no way to renew it. The Keys page shows the date; connect again before it. A post can't be scheduled past it.
+- A video goes out with the episode's thumbnail when both are tall or both are wide. If LinkedIn doesn't take it, the video goes out without it.
 - LinkedIn drops each version of its API after about a year. Gen uses 202611, which ends on 16 November 2027 (`VERSION` in `src/lib/social/linkedin.ts`).
 
 **YouTube** needs your own Google Cloud project (Google's docs, December 2026):

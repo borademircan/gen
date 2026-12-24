@@ -80,8 +80,8 @@ export const escapeText = (text: string) => text.replace(/[\\|{}@[\]()<>*_~]|#(?
 
 type Part = { uploadUrl: string; firstByte: number; lastByte: number };
 
-/** Uploads the file and returns its id there. Nothing is public yet. */
-export async function uploadMedia(a: Auth, personId: string, asset: Asset): Promise<string> {
+/** Uploads the file, and a video's thumbnail, and returns its id there. Nothing is public yet. The note says why the thumbnail was left out. */
+export async function uploadMedia(a: Auth, personId: string, asset: Asset, cover: Asset | null = null): Promise<{ id: string; note: string | null }> {
   const ends = Date.now() + UPLOAD_MS;
   const owner = person(personId);
   if (asset.type === "image") {
@@ -91,12 +91,25 @@ export async function uploadMedia(a: Auth, personId: string, asset: Asset): Prom
     // The token goes along, so only to LinkedIn itself.
     if (!/^https:\/\/([\w-]+\.)*linkedin\.com\//.test(value.uploadUrl)) throw new LinkedInError("The upload address isn't on linkedin.com", 400);
     await send(value.uploadUrl, { method: "PUT", headers: { authorization: `Bearer ${a.token}`, "content-type": "image/jpeg" }, body: new Uint8Array(data) }, PART_TIMEOUT_MS);
-    return value.image;
+    return { id: value.image, note: null };
   }
   const data = await readObject(asset.storageKey);
-  const { value } = (await rest(a, "videos?action=initializeUpload", { initializeUploadRequest: { owner, fileSizeBytes: data.length, uploadCaptions: false, uploadThumbnail: false } })).body as {
-    value?: { video?: string; uploadToken?: string; uploadInstructions?: Part[] };
-  };
+  const start = async (uploadThumbnail: boolean) =>
+    (await rest(a, "videos?action=initializeUpload", { initializeUploadRequest: { owner, fileSizeBytes: data.length, uploadCaptions: false, uploadThumbnail } })).body as {
+      value?: { video?: string; uploadToken?: string; uploadInstructions?: Part[]; thumbnailUploadUrl?: string };
+    };
+  let { value } = await start(!!cover);
+  let note: string | null = null;
+  if (cover) {
+    try {
+      if (!value?.thumbnailUploadUrl) throw new NoAnswer("no upload address for it");
+      await send(value.thumbnailUploadUrl, { method: "PUT", headers: { "content-type": "application/octet-stream", "media-type-family": "STILLIMAGE" }, body: new Uint8Array(await jpegBytes(cover)) });
+    } catch (e) {
+      // LinkedIn doesn't say what a promised thumbnail that never comes does to the video, so start again without one.
+      note = `LinkedIn didn't take the thumbnail, so it picks a frame itself: ${e instanceof Error ? e.message : "no answer"}`;
+      ({ value } = await start(false));
+    }
+  }
   if (!value?.video || !value.uploadInstructions?.length) throw new NoAnswer("no upload address in the answer");
   const uploadedPartIds: string[] = [];
   for (const p of value.uploadInstructions) {
@@ -107,7 +120,7 @@ export async function uploadMedia(a: Auth, personId: string, asset: Asset): Prom
     uploadedPartIds.push(etag);
   }
   await rest(a, "videos?action=finalizeUpload", { finalizeUploadRequest: { video: value.video, uploadToken: value.uploadToken ?? "", uploadedPartIds } });
-  return value.video;
+  return { id: value.video, note };
 }
 
 /** "unknown": LinkedIn doesn't let this permission look. It never does for images. */

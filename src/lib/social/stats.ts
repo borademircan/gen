@@ -122,9 +122,9 @@ export async function fetchInstagram(a: SocialAccount, now = new Date()): Promis
   for (let i = back - 1; i >= 0; i--) {
     const from = new Date(today - i * DAY);
     const to = new Date(Math.min(from.getTime() + DAY, now.getTime()));
-    const t = await igTotals(auth, a.remoteId, ["views", "total_interactions", "profile_views", "profile_links_taps"], from, to);
+    const t = await igTotals(auth, a.remoteId, ["views", "total_interactions", "profile_views", "website_clicks"], from, to);
     const f = await igFollows(auth, a.remoteId, from, to);
-    days.push({ day: dayOf(from), metrics: { views: t.views, interactions: t.total_interactions, profileViews: t.profile_views, linkTaps: t.profile_links_taps, newFollowers: f.came, lostFollowers: f.left } });
+    days.push({ day: dayOf(from), metrics: { views: t.views, interactions: t.total_interactions, profileViews: t.profile_views, linkTaps: t.website_clicks, newFollowers: f.came, lostFollowers: f.left } });
   }
   const span = Array.from({ length: REACH_DAYS }, (_, i) => dayOf(new Date(today - (REACH_DAYS - 1 - i) * DAY)));
   const together = await igTotals(auth, a.remoteId, ["reach", "views"], new Date(`${span[0]}T00:00:00Z`), now);

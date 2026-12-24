@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import sharp from "sharp";
 import type { Asset } from "@/db/schema";
 import { analyticsUploadLink, canServeMeta, mediaLink, openAnalyticsLink, openMediaLink } from "./link";
 import { coveredDays } from "./stats";
@@ -162,9 +163,36 @@ describe("LinkedIn", () => {
       }
       return Response.json({ value: { video: "urn:li:video:1", uploadToken: "", uploadInstructions: [{ uploadUrl: "https://up/1", firstByte: 0, lastByte: 5 }, { uploadUrl: "https://up/2", firstByte: 6, lastByte: 9 }] } });
     }));
-    expect(await uploadMedia({ token: "t" }, "me1", { type: "video", storageKey: "v.mp4" } as Asset)).toBe("urn:li:video:1");
+    expect(await uploadMedia({ token: "t" }, "me1", { type: "video", storageKey: "v.mp4" } as Asset)).toEqual({ id: "urn:li:video:1", note: null });
     expect(parts).toEqual([{ size: 6, auth: null }, { size: 4, auth: null }]);
     expect(finalized).toEqual({ finalizeUploadRequest: { video: "urn:li:video:1", uploadToken: "", uploadedPartIds: ["e1", "e2"] } });
+  });
+  it("sends the thumbnail with a video, and the video without it when LinkedIn says no", async () => {
+    writeFileSync(path.join(files, "v.mp4"), Buffer.alloc(10));
+    writeFileSync(path.join(files, "c.png"), await sharp({ create: { width: 9, height: 16, channels: 3, background: "#fff" } }).png().toBuffer());
+    const go = async (thumbStatus: number) => {
+      const asked: boolean[] = [];
+      const thumbs: { family: string | null; auth: string | null; jpeg: boolean }[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+        const h = new Headers(init.headers);
+        if (url === "https://up/thumb") {
+          const b = init.body as Uint8Array;
+          thumbs.push({ family: h.get("media-type-family"), auth: h.get("authorization"), jpeg: b[0] === 0xff && b[1] === 0xd8 });
+          return new Response(null, { status: thumbStatus });
+        }
+        if (init.method === "PUT") return new Response(null, { status: 200, headers: { etag: "e" } });
+        if (url.includes("finalizeUpload")) return new Response(null, { status: 200 });
+        const { uploadThumbnail } = (JSON.parse(String(init.body)) as { initializeUploadRequest: { uploadThumbnail: boolean } }).initializeUploadRequest;
+        asked.push(uploadThumbnail);
+        return Response.json({ value: { video: `urn:li:video:${asked.length}`, uploadInstructions: [{ uploadUrl: "https://up/1", firstByte: 0, lastByte: 9 }], ...(uploadThumbnail ? { thumbnailUploadUrl: "https://up/thumb" } : {}) } });
+      }));
+      const out = await uploadMedia({ token: "t" }, "me1", { type: "video", storageKey: "v.mp4" } as Asset, { type: "image", storageKey: "c.png" } as Asset);
+      return { out, asked, thumbs };
+    };
+    expect(await go(201)).toEqual({ out: { id: "urn:li:video:1", note: null }, asked: [true], thumbs: [{ family: "STILLIMAGE", auth: null, jpeg: true }] });
+    const no = await go(400);
+    expect(no.asked).toEqual([true, false]);
+    expect(no.out).toEqual({ id: "urn:li:video:2", note: expect.stringContaining("didn't take the thumbnail") });
   });
 });
 

@@ -119,8 +119,11 @@ async function begin(p: Post, c: Context) {
   }
   if (p.platform === "linkedin") {
     if (!(await move(p, { status: "preparing", comment: comments }))) return;
-    const containerId = await uploadMedia(c.auth, c.account.remoteId, media.main);
-    await move(p, { containerId, attempts: 0, stepAt: new Date(), nextAt: later(10_000) });
+    const { main, cover } = media;
+    // The episode's thumbnail, when it's tall or wide like the video.
+    const fits = cover?.width && cover.height && main.width && main.height && cover.height > cover.width === main.height > main.width;
+    const { id: containerId, note } = await uploadMedia(c.auth, c.account.remoteId, main, fits ? cover : null);
+    await move(p, { containerId, error: note, attempts: 0, stepAt: new Date(), nextAt: later(10_000) });
     return;
   }
   if (accountPlatform(p.platform) === "youtube") {
@@ -191,7 +194,7 @@ async function publishLinkedIn(p: Post, c: Context) {
   } catch (e) {
     return publishFailed(p, c, e);
   }
-  await published(p, urn, postUrl(urn));
+  await published(p, urn, postUrl(urn), p.error);
 }
 
 async function publishYouTube(p: Post, c: Context) {

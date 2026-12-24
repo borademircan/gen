@@ -110,6 +110,7 @@ export type DayMetrics = {
   lateViews?: number;
   /** Minutes watched (YouTube). */
   watchMin?: number;
+  /** Taps on the website link in the profile (Instagram). */
   linkTaps?: number;
   newFollowers?: number;
   /** Followers who left that day. */
