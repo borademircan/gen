@@ -26,6 +26,7 @@ type AnyBlock = { jobs?: JobBlock[]; type: string; text?: string; name?: string;
 
 const TOOL_LABELS: Record<string, string> = {
   list_models: "Checked the models",
+  get_analytics: "Read the analytics",
   list_characters: "Looked up characters",
   list_avatars: "Looked up avatars",
   list_apps: "Looked up apps",

@@ -203,14 +203,14 @@ async function report(a: Auth, params: Record<string, string>): Promise<Record<s
 
 /** Each day's numbers. YouTube leaves out the most recent days until they're counted. */
 export async function channelDays(a: Auth, from: string, to: string): Promise<{ day: string; metrics: DayMetrics }[]> {
-  const rows = await report(a, { startDate: from, endDate: to, dimensions: "day", sort: "day", metrics: "views,likes,comments,shares,subscribersGained,estimatedMinutesWatched" });
+  const rows = await report(a, { startDate: from, endDate: to, dimensions: "day", sort: "day", metrics: "views,likes,comments,shares,subscribersGained,subscribersLost,estimatedMinutesWatched" });
   return rows.map((r) => ({
     day: str(r.day),
-    metrics: { views: num(r.views), interactions: (num(r.likes) ?? 0) + (num(r.comments) ?? 0) + (num(r.shares) ?? 0), newFollowers: num(r.subscribersGained), watchMin: num(r.estimatedMinutesWatched) },
+    metrics: { views: num(r.views), interactions: (num(r.likes) ?? 0) + (num(r.comments) ?? 0) + (num(r.shares) ?? 0), newFollowers: num(r.subscribersGained), lostFollowers: num(r.subscribersLost), watchMin: num(r.estimatedMinutesWatched) },
   }));
 }
 
-export type ChannelVideo = { id: string; title: string; at: Date; views?: number; likes?: number; comments?: number; shares?: number; avgWatchS?: number };
+export type ChannelVideo = { id: string; title: string; at: Date; views?: number; likes?: number; comments?: number; shares?: number; avgWatchS?: number; /** Views the report by day doesn't have yet. */ late: number };
 
 /** The channel's subscribers and its latest public videos (up to 50), newest first. */
 export async function channelVideos(a: Auth, channelId: string, today: string): Promise<{ subscribers?: number; videos: ChannelVideo[] }> {
@@ -242,7 +242,7 @@ export async function channelVideos(a: Auth, channelId: string, today: string): 
       .map((v) => {
         const s = obj(v.statistics);
         const r = more.get(str(v.id));
-        return { id: str(v.id), title: str(obj(v.snippet).title), at: new Date(str(obj(v.snippet).publishedAt)), views: num(s.viewCount), likes: num(s.likeCount), comments: num(s.commentCount), shares: num(r?.shares), avgWatchS: num(r?.averageViewDuration) };
+        return { id: str(v.id), title: str(obj(v.snippet).title), at: new Date(str(obj(v.snippet).publishedAt)), views: num(s.viewCount), likes: num(s.likeCount), comments: num(s.commentCount), shares: num(r?.shares), avgWatchS: num(r?.averageViewDuration), late: Math.max(0, (num(s.viewCount) ?? 0) - (num(r?.views) ?? 0)) };
       }),
   };
 }

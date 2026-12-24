@@ -2,7 +2,8 @@ import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { authOf, type SocialAccount } from "./accounts";
 import { linkedinPostId, readLinkedInExport } from "./linkedin-export";
-import { igFollowers, igPosts, igPostStats, igTotals, MetaError, NoAnswer, type Auth, type IgPost } from "./meta";
+import { igFollowers, igFollows, igPosts, igPostStats, igTotals, MetaError, NoAnswer, type Auth, type IgPost } from "./meta";
+import { addDays, followerLine, latest, total } from "./numbers";
 import { accountPlatform, SOCIAL, type AccountPlatform, type DayMetrics, type PostMetrics, type SocialPlatform } from "./shared";
 import { channelDays, channelVideos, videoUrl } from "./youtube";
 
@@ -91,22 +92,49 @@ async function postRow(auth: Auth, p: IgPost): Promise<PostRow> {
 
 export const noPermission = (e: MetaError) => e.code === 10 || (e.code !== null && e.code >= 200 && e.code < 300);
 
+/**
+ * How many of these days, ending with the last, Instagram's answer for all of them together covers. Over several days it
+ * leaves out the ones from before the account became professional, without saying so, though it gives each one on its own.
+ * So this finds the latest days whose views add up to `together`.
+ */
+export function coveredDays(views: (number | undefined)[], together: number | undefined): number {
+  const all = sum(...views) ?? 0;
+  // The newest numbers still move between two questions, so nearly all counts as all.
+  if (together === undefined || together >= all * 0.98) return views.length;
+  let best = { days: views.length, off: all - together };
+  for (let days = 1, n = 0; days < views.length; days++) {
+    n += views[views.length - days] ?? 0;
+    const off = Math.abs(n - together);
+    if (off < best.off) best = { days, off };
+  }
+  return best.days;
+}
+
 export async function fetchInstagram(a: SocialAccount, now = new Date()): Promise<void> {
   const auth = await authOf(a);
   const owner: Owner = { userId: a.userId, platform: "instagram", account: a.remoteId };
   const today = new Date(`${dayOf(now)}T00:00:00Z`).getTime();
-  const missed = a.statsAt ? Math.floor((today - a.statsAt.getTime()) / DAY) + 1 : FIRST_DAYS;
+  const [known] = await db().select({ day: socialDays.day }).from(socialDays).where(and(eq(socialDays.userId, a.userId), eq(socialDays.platform, "instagram"), eq(socialDays.account, a.remoteId), sql`${socialDays.metrics} ? 'newFollowers'`)).limit(1);
+  // Everything again when who followed was never fetched.
+  const missed = a.statsAt && known ? Math.floor((today - a.statsAt.getTime()) / DAY) + 1 : FIRST_DAYS;
   const back = Math.min(FIRST_DAYS, missed + LATE_DAYS);
   const days: { day: string; metrics: DayMetrics }[] = [];
   for (let i = back - 1; i >= 0; i--) {
     const from = new Date(today - i * DAY);
-    const t = await igTotals(auth, a.remoteId, ["views", "total_interactions", "profile_views", "profile_links_taps"], from, new Date(Math.min(from.getTime() + DAY, now.getTime())));
-    days.push({ day: dayOf(from), metrics: { views: t.views, interactions: t.total_interactions, profileViews: t.profile_views, linkTaps: t.profile_links_taps } });
+    const to = new Date(Math.min(from.getTime() + DAY, now.getTime()));
+    const t = await igTotals(auth, a.remoteId, ["views", "total_interactions", "profile_views", "profile_links_taps"], from, to);
+    const f = await igFollows(auth, a.remoteId, from, to);
+    days.push({ day: dayOf(from), metrics: { views: t.views, interactions: t.total_interactions, profileViews: t.profile_views, linkTaps: t.profile_links_taps, newFollowers: f.came, lostFollowers: f.left } });
   }
-  const { reach } = await igTotals(auth, a.remoteId, ["reach"], new Date(now.getTime() - REACH_DAYS * DAY), now);
+  const span = Array.from({ length: REACH_DAYS }, (_, i) => dayOf(new Date(today - (REACH_DAYS - 1 - i) * DAY)));
+  const together = await igTotals(auth, a.remoteId, ["reach", "views"], new Date(`${span[0]}T00:00:00Z`), now);
   const last = days[days.length - 1].metrics;
   last.followers = await igFollowers(auth, a.remoteId);
-  if (reach !== undefined) Object.assign(last, { reached: reach, reachedDays: REACH_DAYS });
+  if (together.reach !== undefined) {
+    const kept = await db().select().from(socialDays).where(and(eq(socialDays.userId, a.userId), eq(socialDays.platform, "instagram"), eq(socialDays.account, a.remoteId), gte(socialDays.day, span[0])));
+    const views = new Map([...kept, ...days].map((d) => [d.day, d.metrics.views]));
+    Object.assign(last, { reached: together.reach, reachedDays: coveredDays(span.map((d) => views.get(d)), together.views) });
+  }
   await save(owner, days, []);
   const posts: PostRow[] = [];
   for (const p of await igPosts(auth, a.remoteId, POSTS)) posts.push(await postRow(auth, p));
@@ -119,11 +147,13 @@ export async function fetchYouTube(a: SocialAccount, now = new Date()): Promise<
   const today = dayOf(now);
   const days = await channelDays(auth, dayOf(new Date(now.getTime() - 89 * DAY)), today);
   const { subscribers, videos } = await channelVideos(auth, a.remoteId, today);
-  if (subscribers !== undefined) days.push({ day: today, metrics: { ...(days.at(-1)?.day === today ? days.pop()!.metrics : {}), followers: subscribers } });
+  // The report by day runs some days late. The videos' own counters don't, so the newest views come from there.
+  const lateViews = videos.reduce((n, v) => n + v.late, 0);
+  days.push({ day: today, metrics: { ...(days.at(-1)?.day === today ? days.pop()!.metrics : {}), followers: subscribers, lateViews } });
   await save(
     { userId: a.userId, platform: "youtube", account: a.remoteId },
     days,
-    videos.map(({ id, title, at, ...metrics }) => ({ remoteId: id, url: videoUrl(id, false), title, kind: "Video", postedAt: at, metrics })),
+    videos.map(({ id, title, at, views, likes, comments, shares, avgWatchS }) => ({ remoteId: id, url: videoUrl(id, false), title, kind: "Video", postedAt: at, metrics: { views, likes, comments, shares, avgWatchS } })),
   );
 }
 
@@ -234,6 +264,46 @@ export async function analytics(userId: string, range: number): Promise<AccountS
       error: mine?.needsReconnect && platform !== "linkedin" ? `The ${SOCIAL[platform].label} sign-in ended` : (mine?.statsError ?? null),
     };
   });
+}
+
+/** The same numbers for the assistant, with what it has to know to read them right. */
+export async function analyticsForAgent(userId: string, range: number, platform?: string) {
+  const to = dayOf(new Date());
+  const accounts = (await analytics(userId, range)).filter((a) => !platform || a.platform === platform);
+  return {
+    from: addDays(to, 1 - range),
+    to,
+    timezone: "UTC",
+    link: "/analytics",
+    accounts: accounts.map((a) => {
+      const line = [...followerLine(a.days)].reverse();
+      const reach = latest(a.days, "reached");
+      return clean({
+        platform: a.platform,
+        account: a.name || undefined,
+        problem: a.error ?? undefined,
+        updatedAt: a.updatedAt?.toISOString() ?? "never: no numbers yet",
+        totals: clean({ views: total(a.days, "views"), interactions: total(a.days, "interactions"), profileVisits: total(a.days, "profileViews"), linkTaps: total(a.days, "linkTaps"), watchMinutes: total(a.days, "watchMin") }),
+        viewsNotSplitByDayYet: latest(a.days, "lateViews")?.lateViews || undefined,
+        peopleReached: reach && { people: reach.reached, inTheLatestDays: reach.reachedDays },
+        followers: line.length ? { now: line[line.length - 1][1], change: line[line.length - 1][1] - line[0][1], since: line[0][0] } : undefined,
+        daysWithNumbers: a.days.filter((d) => d.metrics.views !== undefined).length,
+        days: a.days.flatMap(({ day, metrics: m }) => {
+          const row = Object.entries({ views: m.views, interactions: m.interactions, profileVisits: m.profileViews, linkTaps: m.linkTaps, watchMinutes: m.watchMin, newFollowers: m.newFollowers, lostFollowers: m.lostFollowers }).filter(([, v]) => v);
+          return row.length ? [{ day, ...Object.fromEntries(row) }] : [];
+        }),
+        posts: a.posts.map((p) => clean({ title: p.episode?.title || p.title || undefined, kind: p.kind, postedAt: p.postedAt.toISOString(), url: p.url ?? undefined, episodeId: p.episode?.id, ...p.metrics })),
+      });
+    }),
+    howToRead: [
+      "days leaves out numbers that are zero, and days with nothing but zeros. daysWithNumbers says how many days of the period Gen has; the rest are unknown, not zero.",
+      "posts are the latest ones kept (up to 50 fetched at a time), with their numbers since they went out, not for the period.",
+      "Instagram: a day can still change for two days. Posts from before the account became professional have only likes and comments.",
+      "YouTube: days come a few days late. viewsNotSplitByDayYet are the newest views, already in totals.views; the other numbers lack those days.",
+      "LinkedIn: views are impressions, only as fresh as the last file imported, and it doesn't say who stopped following.",
+      "A view isn't counted the same way on each platform, so don't add them up or rank platforms by them alone.",
+    ],
+  };
 }
 
 /** How a post Gen sent is filed among the stats. */

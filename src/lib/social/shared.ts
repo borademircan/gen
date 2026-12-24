@@ -106,10 +106,14 @@ export type DayMetrics = {
   views?: number;
   interactions?: number;
   profileViews?: number;
+  /** Views YouTube hasn't put on a day yet, as of that day's fetch: only the latest one counts. */
+  lateViews?: number;
   /** Minutes watched (YouTube). */
   watchMin?: number;
   linkTaps?: number;
   newFollowers?: number;
+  /** Followers who left that day. */
+  lostFollowers?: number;
   /** All followers at the end of that day. */
   followers?: number;
   /** Different people reached in the `reachedDays` days up to this one: days can't be added up for this. */

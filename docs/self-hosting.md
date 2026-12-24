@@ -81,9 +81,10 @@ What you need: Gen on a public `https` address (Meta downloads each file from it
 The Analytics page shows how your posts do, and each episode shows the numbers of its own posts.
 
 - **Instagram** is fetched once a day by the worker and kept, so the history outlives Instagram's own 90 days. It needs one more permission: add `instagram_manage_insights` to the Meta app's configuration (for an older app with Instagram login, `instagram_business_manage_insights`), then press **Connect again** on the Keys page.
-- **YouTube** is fetched once a day too, with nothing more to set up. YouTube leaves out the last few days until they are counted.
+- **YouTube** is fetched once a day too, with nothing more to set up. YouTube splits its numbers by day a few days late; until then the newest views come from the videos' own counters.
 - **LinkedIn** gives analytics by API only to registered companies, so a personal profile's numbers come from its export file: on LinkedIn's [Content analytics](https://www.linkedin.com/analytics/creator/content/) press *Export*, then *Import* on Gen's Analytics page. LinkedIn has to be in English (US).
 - An agent with a browser and a shell can do the LinkedIn part: connected to Gen (Keys page → Connector), it exports the file and sends it to the link the `linkedin_analytics_upload` tool gives, which works for 15 minutes. LinkedIn's user agreement restricts automated access to its site, so whether an agent may press Export for you is your call.
+- Gen's assistant, and any agent connected to Gen, can read the same numbers with the `get_analytics` tool. They then go to the AI service behind that agent.
 
 ## Claude (assistant and script writer)
 

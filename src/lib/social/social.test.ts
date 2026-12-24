@@ -5,12 +5,13 @@ import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Asset } from "@/db/schema";
 import { analyticsUploadLink, canServeMeta, mediaLink, openAnalyticsLink, openMediaLink } from "./link";
+import { coveredDays } from "./stats";
 import { linkedinPostId, readLinkedInExport } from "./linkedin-export";
 import { connectLinkedIn, createPost, escapeText, LinkedInError, linkedinLogin, uploadMedia } from "./linkedin";
 import { comment, connectInstagram, fbPhoto, igPublish, loginUrl, MetaError, NoAnswer, parseMeta } from "./meta";
 import { afterPublishError, backoff } from "./runner";
 import { localInput, mediaProblem, suggestedTime, textProblem, type MediaFile } from "./shared";
-import { accessToken, channelDays, connectYouTube, makePublic, uploadVideo, videoState, YouTubeError, youtubeLogin } from "./youtube";
+import { accessToken, channelDays, channelVideos, connectYouTube, makePublic, uploadVideo, videoState, YouTubeError, youtubeLogin } from "./youtube";
 
 const files = mkdtempSync(path.join(tmpdir(), "gen-social-"));
 beforeAll(() => {
@@ -296,8 +297,19 @@ describe("YouTube", () => {
     expect(afterPublishError("youtube", e)).toBe("look");
   });
   it("reads each day by its column's name", async () => {
-    inTurn(json({ columnHeaders: ["day", "likes", "views", "comments", "shares", "subscribersGained", "estimatedMinutesWatched"].map((name) => ({ name })), rows: [["2026-12-01", 3, 90, 1, 0, 2, 45]] }));
-    expect(await channelDays({ token: "t" }, "2026-12-01", "2026-12-02")).toEqual([{ day: "2026-12-01", metrics: { views: 90, interactions: 4, newFollowers: 2, watchMin: 45 } }]);
+    inTurn(json({ columnHeaders: ["day", "likes", "views", "comments", "shares", "subscribersGained", "subscribersLost", "estimatedMinutesWatched"].map((name) => ({ name })), rows: [["2026-12-01", 3, 90, 1, 0, 2, 1, 45]] }));
+    expect(await channelDays({ token: "t" }, "2026-12-01", "2026-12-02")).toEqual([{ day: "2026-12-01", metrics: { views: 90, interactions: 4, newFollowers: 2, lostFollowers: 1, watchMin: 45 } }]);
+  });
+  it("counts the views its report by day doesn't have yet from the videos themselves", async () => {
+    const v = (id: string, viewCount: string, privacyStatus = "public") => ({ id, snippet: { title: id, publishedAt: "2026-12-24T10:00:00Z" }, status: { privacyStatus }, statistics: { viewCount } });
+    inTurn(
+      json({ items: [{ statistics: { subscriberCount: "5" }, contentDetails: { relatedPlaylists: { uploads: "UU1" } } }] }),
+      json({ items: ["new", "old", "less", "hidden"].map((videoId) => ({ contentDetails: { videoId } })) }),
+      json({ items: [v("new", "12"), v("old", "40"), v("less", "8"), v("hidden", "99", "private")] }),
+      json({ columnHeaders: ["video", "views"].map((name) => ({ name })), rows: [["old", 37], ["less", 9]] }),
+    );
+    const { videos } = await channelVideos({ token: "t" }, "UC1", "2026-12-24");
+    expect(videos.map((x) => [x.id, x.late])).toEqual([["new", 12], ["old", 3], ["less", 0]]);
   });
   it("takes videos only, Shorts that are tall and up to 3 minutes, and no < or >", () => {
     const f: MediaFile = { type: "video", contentType: "video/mp4", width: 1080, height: 1920, durationS: 60, bytes: 1000 };
@@ -308,6 +320,22 @@ describe("YouTube", () => {
     expect(mediaProblem("youtube_shorts", { ...f, width: 1920, height: 1080 })).toMatch(/wide/);
     expect(textProblem("youtube", { title: "a > b" })).toMatch(/</);
     expect(textProblem("linkedin", { text: "a > b" })).toBeNull();
+  });
+});
+
+describe("Instagram's people reached", () => {
+  const days = [1202, 151, 0, undefined, 0, 2612, 439, 871];
+  it("counts only the days Instagram's answer covers", () => {
+    expect(coveredDays(days, 3922)).toBe(3);
+    // Today's views moved a little between the two questions.
+    expect(coveredDays(days, 3925)).toBe(3);
+    expect(coveredDays(days, 871)).toBe(1);
+  });
+  it("takes the whole stretch when nothing is left out, or nothing is known", () => {
+    expect(coveredDays(days, 5275)).toBe(8);
+    expect(coveredDays(days, 5270)).toBe(8);
+    expect(coveredDays(days, undefined)).toBe(8);
+    expect(coveredDays([0, 0, undefined], 0)).toBe(3);
   });
 });
 

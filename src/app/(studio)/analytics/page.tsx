@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { analytics, type AccountStats, type StatsPost } from "@/lib/social/stats";
+import { addDays, followerLine, latest, total } from "@/lib/social/numbers";
 import { SOCIAL, type DayMetrics } from "@/lib/social/shared";
 import { cn, EmptyState, Icon, Notice, PageHeader, Panel, SubTabs, Tabs, type IconName } from "@/components/ui";
-import { DayChart, Spark, type Point } from "./chart";
+import { DayChart, LineChart, shortDay, Spark, type Point } from "./chart";
 import { ImportLinkedIn } from "./import-linkedin";
 
 const RANGES = [7, 28, 90];
@@ -39,23 +40,30 @@ const METRICS: Record<Platform, Metric[]> = {
 
 const FRESH: Record<Platform, string> = {
   instagram: "Fetched once a day. A day can be up to two days behind.",
-  youtube: "Fetched once a day. YouTube's daily numbers leave out the most recent days, so a new video's own count can be higher.",
+  youtube: "Fetched once a day. YouTube splits views by day a few days late, so the newest ones come from the videos' own counters. Watch time, interactions and new subscribers wait for YouTube.",
   linkedin: "As fresh as the last file imported.",
 };
 
-const total = (days: Days, key: keyof DayMetrics) => {
-  const known = days.flatMap((d) => d.metrics[key] ?? []);
-  return known.length ? known.reduce((a, b) => a + b, 0) : undefined;
-};
-const latest = (days: Days, key: keyof DayMetrics) => days.findLast((d) => d.metrics[key] !== undefined)?.metrics;
 const shown = (m: Metric, v: number | undefined) => (v === undefined ? "—" : (m.show ?? count)(v));
 const isPlatform = (v: unknown): v is Platform => PLATFORMS.some((p) => p === v);
+
+/** The days of the period, up to today. */
+function period(range: number): string[] {
+  const today = new Date().toISOString().slice(0, 10);
+  return Array.from({ length: range }, (_, i) => addDays(today, i + 1 - range));
+}
 
 /** Every day of the period, with a gap where Gen has no numbers. */
 function series(days: Days, range: number, key: keyof DayMetrics): Point[] {
   const known = new Map(days.map((d) => [d.day, d.metrics[key]]));
-  const last = new Date(new Date().toISOString().slice(0, 10)).getTime();
-  return Array.from({ length: range }, (_, i) => new Date(last - (range - 1 - i) * 86_400_000).toISOString().slice(0, 10)).map((day) => ({ day, value: known.get(day) }));
+  // Views without a day yet stand on the day they were counted, marked with the days they can be from.
+  const late = key === "views" ? days.findLast((d) => d.metrics.lateViews !== undefined) : undefined;
+  const split = days.findLast((d) => d.metrics.views !== undefined)?.day;
+  return period(range).map((day) => {
+    if (!late?.metrics.lateViews || day !== late.day) return { day, value: known.get(day) };
+    const since = split && split < day ? addDays(split, 1) : day;
+    return { day, value: (known.get(day) ?? 0) + late.metrics.lateViews, since };
+  });
 }
 
 const link = (tab: string, days: number, metric?: string) => `/analytics?${new URLSearchParams({ tab, days: String(days), ...(metric ? { metric } : {}) })}`;
@@ -180,7 +188,7 @@ function Account({ stats: a, platform, range, metric }: { stats: AccountStats; p
               {reached?.reached !== undefined && (
                 <>
                   {" · "}
-                  <b className="font-medium text-ink">{n(reached.reached)}</b> people reached{reached.reachedDays ? ` in ${reached.reachedDays} days` : ""}
+                  <b className="font-medium text-ink">{n(reached.reached)}</b> people reached{reached.reachedDays ? ` in ${reached.reachedDays} ${reached.reachedDays === 1 ? "day" : "days"}` : ""}
                 </>
               )}
             </p>
@@ -234,6 +242,7 @@ function Account({ stats: a, platform, range, metric }: { stats: AccountStats; p
               </p>
             </div>
           </div>
+          <Followers days={a.days} platform={platform} range={range} />
           <Posts
             posts={a.posts}
             title="Best posts"
@@ -245,6 +254,22 @@ function Account({ stats: a, platform, range, metric }: { stats: AccountStats; p
         </>
       )}
     </section>
+  );
+}
+
+function Followers({ days, platform, range }: { days: Days; platform: Platform; range: number }) {
+  const line = followerLine(days);
+  const points = period(range).map((day) => ({ day, value: line.get(day) }));
+  const known = points.filter((p) => p.value !== undefined);
+  if (!known.length) return null;
+  const change = known[known.length - 1].value! - known[0].value!;
+  const word = platform === "youtube" ? "Subscribers" : "Followers";
+  const how =
+    platform === "linkedin" ? "Worked out from the latest total and each day's new followers. LinkedIn's file doesn't say who left." : `Worked out from today's total and who ${platform === "youtube" ? "subscribed" : "followed"} and left each day.`;
+  return (
+    <Panel title={word} subtitle={known.length > 1 ? `${change ? `${change > 0 ? "+" : ""}${count(change)}` : "No change"} since ${shortDay(known[0].day)}. ${how}` : "Gen adds a day each time it fetches."}>
+      <LineChart points={points} show={count} label={`${word} per day`} />
+    </Panel>
   );
 }
 

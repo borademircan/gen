@@ -206,6 +206,15 @@ export async function igTotals(a: Auth, igId: string, metrics: string[], since: 
   return Object.fromEntries((Array.isArray(rows) ? (rows as Json[]) : []).map((r) => [str(r.name), num((r.total_value as Json | undefined)?.value)]));
 }
 
+/** Who followed and who left in that time. Nothing when Instagram doesn't say (yet, or for a small account). */
+export async function igFollows(a: Auth, igId: string, since: Date, until: Date): Promise<{ came?: number; left?: number }> {
+  const unix = (d: Date) => String(Math.floor(d.getTime() / 1000));
+  const rows = (await get(`${igHost(a)}/${igId}/insights`, { metric: "follows_and_unfollows", period: "day", metric_type: "total_value", breakdown: "follow_type", since: unix(since), until: unix(until) }, a)).data;
+  const total = (Array.isArray(rows) ? (rows as Json[]) : [])[0]?.total_value as { breakdowns?: { results?: { dimension_values?: string[]; value?: unknown }[] }[] } | undefined;
+  const of = (type: string) => num(total?.breakdowns?.[0]?.results?.find((r) => r.dimension_values?.[0] === type)?.value);
+  return { came: of("FOLLOWER"), left: of("NON_FOLLOWER") };
+}
+
 export const igFollowers = async (a: Auth, igId: string) => num((await get(`${igHost(a)}/${igId}`, { fields: "followers_count" }, a)).followers_count);
 
 export type IgPost = { id: string; caption: string; url: string | null; at: Date; kind: string; likes?: number; comments?: number };

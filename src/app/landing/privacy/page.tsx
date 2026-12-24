@@ -21,7 +21,7 @@ const SECTIONS: { title: string; items: React.ReactNode[] }[] = [
     items: [
       "Only accounts you connect yourself: YouTube, Instagram, a Facebook Page or LinkedIn.",
       "The account's name and ID, so you can choose where to post.",
-      "From YouTube and Instagram: views, watch time, likes, comments, shares and follower counts, for the account and for its posts, with each post's title and link.",
+      "From YouTube and Instagram: views, watch time, likes, comments, shares, follower counts and how many people followed or left, for the account and for its posts, with each post's title and link.",
       "LinkedIn's numbers come only from an export file you import.",
     ],
   },
@@ -30,7 +30,8 @@ const SECTIONS: { title: string; items: React.ReactNode[] }[] = [
     items: [
       "Uploads a video or image, with its text, thumbnail and first comment, only when you press Post now or schedule it.",
       "Shows you the numbers on the Analytics page and beside your posts.",
-      "It doesn't sell your data, use it for ads, or give it to anyone else. Your posts go only to the platform you chose.",
+      "When you ask Gen's assistant, or an AI agent you connected to Gen, about your numbers, they go to the AI service behind it (Claude, for Gen's assistant) to answer you.",
+      "Otherwise it gives your data to no one, and it doesn't sell it or use it for ads. Your posts go only to the platform you chose.",
     ],
   },
   {
