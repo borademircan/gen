@@ -8,7 +8,7 @@ import { isSocialPlatform, SOCIAL } from "@/lib/social/shared";
 
 const STATE_TTL_MS = 15 * 60_000;
 
-// Instagram or Facebook sends the person back here with a one-time code.
+// Instagram, Facebook or LinkedIn sends the person back here with a one-time code.
 export async function GET(req: Request, ctx: RouteContext<"/api/social/[platform]/callback">) {
   const { platform } = await ctx.params;
   if (!isSocialPlatform(platform)) return new Response("Not found", { status: 404 });
@@ -26,7 +26,7 @@ export async function GET(req: Request, ctx: RouteContext<"/api/social/[platform
     return backToKeys({ error: `That ${label} sign-in wasn't started here or took too long. Press Connect again.` });
   }
   const code = q.get("code");
-  if (!code) return backToKeys({ error: `${label} wasn't connected: ${q.get("error") === "access_denied" ? "you cancelled" : (q.get("error_description") ?? "no code came back").slice(0, 200)}.` });
+  if (!code) return backToKeys({ error: `${label} wasn't connected: ${["access_denied", "user_cancelled_login", "user_cancelled_authorize"].includes(q.get("error") ?? "") ? "you cancelled" : (q.get("error_description") ?? "no code came back").slice(0, 200)}.` });
 
   try {
     const names = await connect(user, platform, code);

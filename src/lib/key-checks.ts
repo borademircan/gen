@@ -117,6 +117,9 @@ export async function checkKey(name: SecretName, value: string): Promise<CheckRe
       if (res.status === 400 || res.status === 401) return { ok: false, message: "Facebook refused this app ID and secret." };
       return { ok: null, message: `Facebook answered HTTP ${res.status}, so the key couldn't be confirmed. Saved anyway.` };
     }
+    case "LINKEDIN_APP":
+      if (!/^\w+:[^:]+$/.test(v)) return { ok: false, message: "Paste the Client ID and the Client Secret with a colon between them: id:secret." };
+      return { ok: null, message: "Saved. LinkedIn has no way to test it on its own: connecting your profile will." };
     case "INSTAGRAM_APP":
       if (!/^\d+:\w+(:\d+)?$/.test(v)) return { ok: false, message: "Paste the app ID, secret and configuration ID with colons between them: id:secret:configuration." };
       return { ok: null, message: "Saved. Instagram has no way to test it on its own: connecting your account will." };

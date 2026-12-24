@@ -5,7 +5,7 @@ import { IconButton, Panel, buttonClass } from "@/components/ui";
 import { SOCIAL, type AccountView, type SocialPlatform } from "@/lib/social/shared";
 import { disconnectAccountAction } from "./actions";
 
-/** The Instagram accounts and Facebook Pages episodes are posted to. */
+/** The Instagram accounts, Facebook Pages and LinkedIn profiles episodes are posted to. */
 export function PostingAccounts({ accounts, apps, canEncrypt }: { accounts: AccountView[]; apps: { platform: SocialPlatform; ready: boolean; redirect: string }[]; canEncrypt: boolean }) {
   const [copied, setCopied] = useState<string | null>(null);
   const copy = (text: string) =>
@@ -17,8 +17,8 @@ export function PostingAccounts({ accounts, apps, canEncrypt }: { accounts: Acco
     <div id="posting" className="scroll-mt-4">
       <Panel title="Posting accounts" bodyClassName="space-y-4 pt-2 text-body">
         <p className="text-ink-muted">
-          Where episodes can be posted from their Publishing section. Each needs your own app on developers.facebook.com, with its ID and secret saved below
-          and this redirect address added to it.
+          Where episodes can be posted from their Publishing section. Each needs your own app (Instagram and Facebook: developers.facebook.com;
+          LinkedIn: linkedin.com/developers), with its ID and secret saved below and this redirect address added to it.
         </p>
         <ul className="divide-y divide-line">
           {apps.map(({ platform, ready, redirect }) => {
@@ -29,7 +29,7 @@ export function PostingAccounts({ accounts, apps, canEncrypt }: { accounts: Acco
                 <div className="flex items-center justify-between gap-3">
                   <span className="font-medium text-ink">{label}</span>
                   {ready && canEncrypt ? (
-                    // A plain link: it leaves for Instagram or Facebook.
+                    // A plain link: it leaves for the platform.
                     <a href={`/api/social/${platform}/connect`} className={buttonClass({ variant: own.length ? "glass" : "primary", size: "sm" })}>
                       {own.length ? "Connect again" : "Connect"}
                     </a>
@@ -41,7 +41,7 @@ export function PostingAccounts({ accounts, apps, canEncrypt }: { accounts: Acco
                   <div key={a.id} className="flex items-center justify-between gap-3">
                     <span className={a.needsReconnect ? "text-warning" : "text-success"}>
                       {a.name}
-                      {a.needsReconnect && " · sign-in ended, connect again"}
+                      {a.needsReconnect ? " · sign-in ended, connect again" : a.endsAt && ` · connect again by ${a.endsAt.slice(0, 10)}`}
                     </span>
                     <form
                       action={disconnectAccountAction}

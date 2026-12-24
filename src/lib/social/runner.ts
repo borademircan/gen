@@ -2,6 +2,7 @@ import { and, eq, inArray, lte, ne, or, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { InputError } from "@/lib/generations";
 import { authOf, renewTokens, type SocialAccount } from "./accounts";
+import { commentOn, createPost, mediaState, postUrl, uploadMedia } from "./linkedin";
 import { dropCopies, outFile, postableMedia } from "./media";
 import { comment, fbPhoto, fbVideo, fbVideoState, igContainer, igContainerState, igLink, igPublish, MetaError, NoAnswer, type Auth } from "./meta";
 import { ACTIVE, LATE_MS, SOCIAL, type PostStatus, type SocialPlatform } from "./shared";
@@ -9,7 +10,7 @@ import { ACTIVE, LATE_MS, SOCIAL, type PostStatus, type SocialPlatform } from ".
 // Sends due posts, one step at a time (worker only). Two rules keep a post from going out twice:
 // a row is claimed before it's worked on, and it's marked "publishing" before the call that makes it
 // public. If that call's outcome is unknown, the post is looked up (Instagram) or left for the person
-// to check (Facebook), never sent again on a guess.
+// to check (Facebook, LinkedIn), never sent again on a guess.
 
 const { socialPosts, socialAccounts, episodes, series } = schema;
 type Post = typeof socialPosts.$inferSelect;
@@ -25,11 +26,10 @@ const reason = (e: unknown) => (e instanceof Error ? e.message : String(e)).slic
 /** What to do when the call that publishes didn't clearly work. */
 export function afterPublishError(platform: SocialPlatform, e: unknown): "failed" | "retry" | "look" | "check" {
   if (e instanceof MetaError) {
-    // Refused before anything was made: too many calls.
-    if ([4, 17, 32, 341].includes(e.code ?? -1)) return platform === "instagram" ? "look" : "retry";
+    if (e.limited) return platform === "instagram" ? "look" : "retry";
     if (!e.passing) return "failed";
   }
-  // Instagram's container says whether it went out; Facebook has nothing to ask.
+  // Instagram's container says whether it went out; the others have nothing to ask.
   return platform === "instagram" ? "look" : "check";
 }
 
@@ -103,7 +103,7 @@ async function contextOf(p: Post): Promise<Context> {
   return { userId: row.userId, text: fields[SOCIAL[p.platform].textField]?.trim() ?? "", firstComment: fields.firstComment?.trim() ?? "", account: row.account, auth: await authOf(row.account) };
 }
 
-/** Before anything is public: makes Instagram's container, or sends the post to the Page. */
+/** Before anything is public: makes Instagram's container, uploads LinkedIn's file, or sends the post to the Page. */
 async function begin(p: Post, c: Context) {
   if (!c.text) throw new InputError(`The ${SOCIAL[p.platform].label} text is empty`);
   const media = await postableMedia(c.userId, p.episodeId, p.platform);
@@ -112,6 +112,12 @@ async function begin(p: Post, c: Context) {
     if (!(await move(p, { status: "preparing", comment: comments }))) return;
     const containerId = await igContainer(c.auth, c.account.remoteId, await outFile(p.id, p.platform, media), c.text);
     await move(p, { containerId, attempts: 0, nextAt: later(5_000) });
+    return;
+  }
+  if (p.platform === "linkedin") {
+    if (!(await move(p, { status: "preparing", comment: comments }))) return;
+    const containerId = await uploadMedia(c.auth, c.account.remoteId, media.main);
+    await move(p, { containerId, attempts: 0, stepAt: new Date(), nextAt: later(10_000) });
     return;
   }
   const file = await outFile(p.id, p.platform, media);
@@ -130,7 +136,7 @@ async function publishFailed(p: Post, c: Context, e: unknown) {
   if (e instanceof MetaError && e.badToken) await needsReconnect(c.account);
   const next = afterPublishError(p.platform, e);
   if (next === "failed") return finish(p, "failed", reason(e));
-  if (next === "check") return finish(p, "check", `${SOCIAL[p.platform].label} didn't say whether it went out (${reason(e)}). Look at your Page before trying again.`);
+  if (next === "check") return finish(p, "check", `${SOCIAL[p.platform].label} didn't say whether it went out (${reason(e)}). Look at your ${SOCIAL[p.platform].account} before trying again.`);
   if (p.attempts + 1 >= MAX_TRIES) return finish(p, next === "look" ? "check" : "failed", reason(e));
   // "look" stays at publishing (so it can't be cancelled): the next try asks Instagram about the container first.
   await move(p, { status: next === "look" ? "publishing" : "scheduled", attempts: p.attempts + 1, nextAt: later(backoff(p.attempts + 1)) });
@@ -155,6 +161,26 @@ async function publishInstagram(p: Post, c: Context) {
   await published(p, id, await igLink(c.auth, id).catch(() => null));
 }
 
+async function publishLinkedIn(p: Post, c: Context) {
+  const { state, detail } = await mediaState(c.auth, p.containerId!);
+  if (state === "error") return finish(p, "failed", `LinkedIn couldn't use the video${detail ? `: ${detail}` : ""}`);
+  const waited = Date.now() - p.stepAt.getTime();
+  // Where LinkedIn won't say, a video gets two minutes to be processed.
+  if (state === "working" || (state === "unknown" && p.containerId!.startsWith("urn:li:video:") && waited < 2 * MIN)) {
+    if (waited > 45 * MIN) return finish(p, "failed", "LinkedIn was still processing the video after 45 minutes");
+    await move(p, { nextAt: later(15_000) });
+    return;
+  }
+  if (!(await move(p, { status: "publishing", nextAt: later(LEASE_MS) }))) return;
+  let urn: string;
+  try {
+    urn = await createPost(c.auth, c.account.remoteId, c.text, p.containerId!);
+  } catch (e) {
+    return publishFailed(p, c, e);
+  }
+  await published(p, urn, postUrl(urn));
+}
+
 async function confirmFacebook(p: Post, c: Context) {
   const { state, detail } = await fbVideoState(c.auth, p.remoteId!);
   if (state === "ready") return published(p, p.remoteId, `https://www.facebook.com/${p.remoteId}`);
@@ -168,7 +194,8 @@ async function firstComment(p: Post) {
   if (!(await move(p, { comment: "failed", commentError: "It isn't clear whether the first comment went out" }))) return;
   try {
     const c = await contextOf(p);
-    if (c.firstComment) await comment(p.platform, c.auth, p.remoteId!, c.firstComment);
+    if (c.firstComment && p.platform === "linkedin") await commentOn(c.auth, c.account.remoteId, p.remoteId!, c.firstComment);
+    else if (c.firstComment && p.platform !== "linkedin") await comment(p.platform, c.auth, p.remoteId!, c.firstComment);
     await move(p, { comment: c.firstComment ? "done" : "none", commentError: null });
   } catch (e) {
     if (!(e instanceof NoAnswer)) await move(p, { commentError: `The first comment didn't go out: ${reason(e)}` });
@@ -181,7 +208,7 @@ const needsReconnect = (a: SocialAccount) => db().update(socialAccounts).set({ n
 async function step(p: Post) {
   if (p.status === "published") return firstComment(p);
   // Claimed again while publishing: the worker stopped during the call. Instagram can be asked, below.
-  if (p.status === "publishing" && p.platform === "facebook") return finish(p, "check", "Gen stopped while posting. Look at your Page before trying again.");
+  if (p.status === "publishing" && p.platform !== "instagram") return finish(p, "check", `Gen stopped while posting. Look at your ${SOCIAL[p.platform].account} before trying again.`);
   if (p.status === "scheduled" && Date.now() - p.scheduledAt.getTime() > LATE_MS) {
     return finish(p, "failed", "Gen wasn't running at its time, and it's now over 2 hours late. Pick a new time.");
   }
@@ -189,7 +216,7 @@ async function step(p: Post) {
   try {
     c = await contextOf(p);
     if (p.status === "confirming") await confirmFacebook(p, c);
-    else if (p.containerId) await publishInstagram(p, c);
+    else if (p.containerId) await (p.platform === "linkedin" ? publishLinkedIn : publishInstagram)(p, c);
     else await begin(p, c);
   } catch (e) {
     // Only steps before (or after) the publishing call land here, so trying again is safe.

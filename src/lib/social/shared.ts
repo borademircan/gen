@@ -1,13 +1,14 @@
-// Posting to Instagram and Facebook: the platforms, statuses and file rules. Plain functions, safe in
+// Posting to Instagram, Facebook and LinkedIn: the platforms, statuses and file rules. Plain functions, safe in
 // the browser, on the server and in the worker.
 
-export const SOCIAL_PLATFORMS = ["instagram", "facebook"] as const;
+export const SOCIAL_PLATFORMS = ["instagram", "facebook", "linkedin"] as const;
 export type SocialPlatform = (typeof SOCIAL_PLATFORMS)[number];
 export const isSocialPlatform = (v: unknown): v is SocialPlatform => SOCIAL_PLATFORMS.includes(v as SocialPlatform);
 
 export const SOCIAL: Record<SocialPlatform, { label: string; account: string; textField: string }> = {
   instagram: { label: "Instagram", account: "Instagram account", textField: "caption" },
   facebook: { label: "Facebook", account: "Facebook Page", textField: "text" },
+  linkedin: { label: "LinkedIn", account: "LinkedIn profile", textField: "text" },
 };
 
 /** "check": the platform never answered the last call, so only the person can say if it went out. */
@@ -37,7 +38,7 @@ export type PostView = {
   error: string | null;
   commentError: string | null;
 };
-export type AccountView = { id: string; platform: SocialPlatform; name: string; needsReconnect: boolean };
+export type AccountView = { id: string; platform: SocialPlatform; name: string; needsReconnect: boolean; /** When a sign-in that can't renew itself stops working. */ endsAt: string | null };
 /** The file a post would use now, or why there is none. */
 export type MediaView = { url: string; type: "image" | "video" } | null;
 
@@ -45,7 +46,7 @@ export type MediaFile = { type: "image" | "video"; contentType: string; width: n
 
 const MB = 1024 * 1024;
 
-/** Why this platform won't take this file, or null. Limits: Meta's docs, December 2026. */
+/** Why this platform won't take this file, or null. Limits: Meta's and LinkedIn's docs, December 2026. */
 export function mediaProblem(platform: SocialPlatform, f: MediaFile): string | null {
   const { label } = SOCIAL[platform];
   if (f.type === "video") {
@@ -54,6 +55,11 @@ export function mediaProblem(platform: SocialPlatform, f: MediaFile): string | n
       if (f.durationS !== null && f.durationS < 3) return "Instagram takes videos of 3 seconds or more";
       if (f.durationS !== null && f.durationS > 15 * 60) return "Instagram takes videos up to 15 minutes";
       if (f.bytes !== null && f.bytes > 300 * MB) return "Instagram takes videos up to 300 MB";
+    }
+    if (platform === "linkedin") {
+      if (f.durationS !== null && f.durationS < 3) return "LinkedIn takes videos of 3 seconds or more";
+      if (f.durationS !== null && f.durationS > 30 * 60) return "LinkedIn takes videos up to 30 minutes";
+      if (f.bytes !== null && f.bytes > 500 * MB) return "LinkedIn takes videos up to 500 MB";
     }
     return null;
   }

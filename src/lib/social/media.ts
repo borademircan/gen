@@ -59,15 +59,17 @@ export async function postableMedia(userId: string, episodeId: string, platform:
 const copyKeys = (postId: string) => ({ image: `social/${postId}.jpg`, cover: `social/${postId}-cover.jpg` });
 
 /** Instagram only takes JPEG (up to 8 MB and 1440 wide), so images go out as a copy in that form. */
-async function jpegCopy(from: Asset, key: string): Promise<string> {
-  const data = await sharp(await readObject(from.storageKey))
+export const jpegBytes = async (from: Asset): Promise<Buffer> =>
+  sharp(await readObject(from.storageKey))
     .rotate()
     .resize({ width: 1440, height: 2560, fit: "inside", withoutEnlargement: true })
     .flatten({ background: "#ffffff" })
     .toColourspace("srgb")
     .jpeg({ quality: 92 })
     .toBuffer();
-  await putObject(key, data, "image/jpeg");
+
+async function jpegCopy(from: Asset, key: string): Promise<string> {
+  await putObject(key, await jpegBytes(from), "image/jpeg");
   return mediaLink(key);
 }
 

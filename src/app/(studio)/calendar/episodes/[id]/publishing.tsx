@@ -14,7 +14,7 @@ const useInBrowser = () => useSyncExternalStore(never, () => true, () => false);
 
 type Props = { episodeId: string; publishOn: string | null; platforms: string[]; dirty: boolean; view: PublishingView };
 
-/** Posting the episode to Instagram and Facebook, now or at a set time. */
+/** Posting the episode to Instagram, Facebook and LinkedIn, now or at a set time. */
 export function Publishing(props: Props) {
   const { platforms, view } = props;
   const router = useRouter();

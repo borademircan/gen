@@ -14,7 +14,7 @@ export const SCOPES = {
   facebook: ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "pages_manage_engagement"],
 };
 
-/** Meta answered, and said no. */
+/** Meta answered, and said no. (LinkedIn's own kind is in linkedin.ts.) */
 export class MetaError extends Error {
   constructor(
     message: string,
@@ -28,9 +28,13 @@ export class MetaError extends Error {
   get badToken() {
     return this.code === 190;
   }
+  /** Refused before anything was made: too many calls. */
+  get limited() {
+    return [4, 17, 32, 341].includes(this.code ?? -1);
+  }
   /** Worth trying again by itself: too many calls, or a passing fault on Meta's side. */
   get passing() {
-    return this.status >= 500 || [1, 2, 4, 17, 32, 341].includes(this.code ?? -1);
+    return this.status >= 500 || this.limited || [1, 2].includes(this.code ?? -1);
   }
 }
 

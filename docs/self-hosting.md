@@ -37,9 +37,9 @@ Provider keys, the Claude sign-in token and the SMTP URL can be saved in the set
 - A key saved there replaces the same variable in `.env`. The app and worker pick changes up within about 15 seconds.
 - Each key is tested with a free call to its provider before it's saved; a key the provider refuses isn't stored. The last result shows in the Keys page's checklist.
 
-## Posting to Instagram and Facebook
+## Posting to Instagram, Facebook and LinkedIn
 
-An episode's **Publishing** section posts it to your own Instagram account and Facebook Page, now or at a set time. This needs your own Meta app, made once. The steps below follow Meta's docs of December 2026; its menus change often.
+An episode's **Publishing** section posts it to your own Instagram account, Facebook Page and LinkedIn profile, now or at a set time. Instagram and Facebook need your own Meta app, made once. The steps below follow Meta's docs of December 2026; its menus change often.
 
 What you need: Gen on a public `https` address (Meta downloads each file from it, through a signed link that ends after two hours), an Instagram **professional** account (business or creator, public), and a Facebook **Page** (Meta has no way to post to a personal profile).
 
@@ -52,6 +52,16 @@ What you need: Gen on a public `https` address (Meta downloads each file from it
 - Meta's access-levels page says an app used only by people with a role on it needs no App Review; its Instagram guide is less clear, so it may still ask.
 - A sign-in through Unified login lasts as long as its configuration says (Meta's default is without end). One through Instagram login lasts 60 days and the worker renews it. When one ends anyway, the Keys page says so: connect again.
 - Posts go out only while the worker runs. One that is more than two hours late isn't sent. If Facebook doesn't answer, Gen asks you to look before anything is sent again.
+
+**LinkedIn** needs your own LinkedIn app instead (steps from LinkedIn's docs, December 2026). It posts to your personal profile, not to a company page:
+
+1. On [linkedin.com/developers/apps](https://www.linkedin.com/developers/apps), create an app. The form asks for a LinkedIn Page to publish the app under, and can make a new one; the app can't move to another Page later.
+2. Under *Products*, add *Share on LinkedIn* and *Sign In with LinkedIn using OpenID Connect*. LinkedIn gives both without a review.
+3. Under *Auth*, add the redirect address `https://<your address>/api/social/linkedin/callback`, and copy the Client ID and Client Secret.
+4. In Gen, on the Keys page, save *LinkedIn app* as `id:secret`, then press **Connect** next to LinkedIn.
+
+- LinkedIn ends the sign-in after 60 days and gives apps like this no way to renew it. The Keys page shows the date; connect again before it. A post can't be scheduled past it.
+- LinkedIn drops each version of its API after about a year. Gen uses 202611, which ends on 16 November 2027 (`VERSION` in `src/lib/social/linkedin.ts`).
 
 ## Claude (assistant and script writer)
 

@@ -160,7 +160,7 @@ export const CAPTION_PLATFORMS: CaptionPlatformSpec[] = [
     label: "LinkedIn",
     fields: [
       { key: "text", label: "Post", max: 3000, long: true, hint: "Up to 3,000 characters; about the first 210 show before “more”" },
-      firstComment(1250),
+      firstComment(1250, { hint: "Goes up by itself when Gen publishes the post (Publishing, below); up to 1,250 characters" }),
     ],
     guide: "Post: a hook in the first line, then 3 to 6 short lines or bullets on the key point, a question to invite comments, and 3 to 5 hashtags at the end. Plain, confident, no hype. First comment: one or two lines that add something the post leaves out, and the published link if there is one.",
   },

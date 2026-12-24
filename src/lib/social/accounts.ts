@@ -4,10 +4,11 @@ import type { User } from "@/db/schema";
 import { env } from "@/lib/env";
 import { InputError } from "@/lib/generations";
 import { refreshSecrets, seal, secret, unseal } from "@/lib/secrets";
+import { connectLinkedIn } from "./linkedin";
 import { connectFacebook, connectInstagram, MetaError, renewInstagram, type App, type Auth, type Connected } from "./meta";
 import { CANCELLABLE, SOCIAL, type AccountView, type SocialPlatform } from "./shared";
 
-// The Instagram accounts and Facebook Pages each person connected (used by the app and the worker).
+// The Instagram accounts, Facebook Pages and LinkedIn profiles each person connected (used by the app and the worker).
 
 const { socialAccounts, socialPosts } = schema;
 export type SocialAccount = typeof socialAccounts.$inferSelect;
@@ -15,7 +16,7 @@ export type SocialAccount = typeof socialAccounts.$inferSelect;
 /** The Meta app saved on the Keys page as id:secret, or id:secret:configuration for an app with Facebook Login for Business. */
 export async function appFor(platform: SocialPlatform): Promise<App | null> {
   await refreshSecrets();
-  const v = secret(platform === "instagram" ? "INSTAGRAM_APP" : "FACEBOOK_APP");
+  const v = secret(({ instagram: "INSTAGRAM_APP", facebook: "FACEBOOK_APP", linkedin: "LINKEDIN_APP" } as const)[platform]);
   const [id, appSecret, configId] = v?.split(":") ?? [];
   return id && appSecret ? { id, secret: appSecret, configId } : null;
 }
@@ -27,16 +28,18 @@ const sealName = (a: { userId: string; platform: string; remoteId: string }) => 
 
 export async function authOf(a: SocialAccount): Promise<Auth> {
   const app = await appFor(a.platform);
-  // Instagram's own login (no configuration) is on another host and isn't signed.
-  const signed = a.platform === "facebook" || app?.configId;
+  // Only graph.facebook.com is signed: not LinkedIn, nor Instagram's own login (no configuration).
+  const signed = a.platform === "facebook" || (a.platform === "instagram" && app?.configId);
   return { token: unseal(sealName(a), a.tokenCipher), appSecret: signed ? app?.secret : undefined };
 }
 
-/** Finishes a sign-in at Instagram or Facebook. Returns the names of what was connected. */
+const CONNECT = { instagram: connectInstagram, facebook: connectFacebook, linkedin: connectLinkedIn };
+
+/** Finishes a sign-in at the platform. Returns the names of what was connected. */
 export async function connect(user: User, platform: SocialPlatform, code: string): Promise<string[]> {
   const app = await appFor(platform);
   if (!app) throw new InputError(`Save your ${SOCIAL[platform].label} app on this page first`);
-  const found: Connected[] = await (platform === "instagram" ? connectInstagram : connectFacebook)(app, redirectUri(platform), code);
+  const found: Connected[] = await CONNECT[platform](app, redirectUri(platform), code);
   if (!found.length) throw new InputError(platform === "facebook" ? "Facebook gave no Page you can post to. Connect again and pick your Page in Facebook's window." : "Meta gave no Instagram account. Connect again and pick your account in Meta's window; it has to be a business or creator account.");
   for (const c of found) {
     const row = { name: c.name, tokenCipher: seal(sealName({ userId: user.id, platform, remoteId: c.remoteId }), c.token), tokenAt: new Date(), tokenExpiresAt: c.expiresAt, needsReconnect: false };
@@ -50,7 +53,7 @@ export async function connect(user: User, platform: SocialPlatform, code: string
 
 export async function listAccounts(user: User): Promise<AccountView[]> {
   const rows = await db().select().from(socialAccounts).where(eq(socialAccounts.userId, user.id)).orderBy(socialAccounts.platform, socialAccounts.createdAt);
-  return rows.map((a) => ({ id: a.id, platform: a.platform, name: a.name, needsReconnect: a.needsReconnect || (a.tokenExpiresAt !== null && a.tokenExpiresAt < new Date()) }));
+  return rows.map((a) => ({ id: a.id, platform: a.platform, name: a.name, needsReconnect: a.needsReconnect || (a.tokenExpiresAt !== null && a.tokenExpiresAt < new Date()), endsAt: a.platform === "linkedin" ? (a.tokenExpiresAt?.toISOString() ?? null) : null }));
 }
 
 /** Forgets an account and its token. Posts still waiting on it are cancelled with it. */

@@ -32,7 +32,7 @@ export type PublishingView = {
 };
 
 async function problemOf(user: User, e: typeof episodes.$inferSelect, platform: SocialPlatform): Promise<string | null> {
-  if (!canServeMeta()) return "Posting needs Gen on a public https address: Meta downloads the file from here";
+  if (platform !== "linkedin" && !canServeMeta()) return "Posting needs Gen on a public https address: Meta downloads the file from here";
   if (!e.platforms?.includes(platform)) return `${SOCIAL[platform].label} isn't on this episode`;
   if (!e.captions?.[platform]?.[SOCIAL[platform].textField]?.trim()) return `Write the ${SOCIAL[platform].label} ${SOCIAL[platform].textField} first`;
   try {
@@ -86,6 +86,7 @@ export async function schedulePost(user: User, episodeId: string, body: unknown)
   const account = (await listAccounts(user)).find((a) => a.id === f.accountId && a.platform === f.platform);
   if (!account) throw new InputError("Account not found");
   if (account.needsReconnect) throw new InputError(`Connect ${account.name} again on the Keys page first`);
+  if (account.endsAt && account.endsAt < at.toISOString()) throw new InputError(`The LinkedIn sign-in ends before that time. Connect ${account.name} again on the Keys page, or pick an earlier time.`);
   const problem = await problemOf(user, e, f.platform);
   if (problem) throw new InputError(problem);
   const fresh = {

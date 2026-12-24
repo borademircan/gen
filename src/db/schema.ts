@@ -575,8 +575,8 @@ export const socialAccounts = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    platform: text("platform", { enum: ["instagram", "facebook"] }).notNull(),
-    /** The platform's own id: the Instagram professional account, or the Page. */
+    platform: text("platform", { enum: ["instagram", "facebook", "linkedin"] }).notNull(),
+    /** The platform's own id: the Instagram professional account, the Page, or the LinkedIn member. */
     remoteId: text("remote_id").notNull(),
     name: text("name").notNull(),
     tokenCipher: text("token_cipher").notNull(),
@@ -602,7 +602,7 @@ export const socialPosts = pgTable(
     episodeId: uuid("episode_id")
       .notNull()
       .references(() => episodes.id, { onDelete: "cascade" }),
-    platform: text("platform", { enum: ["instagram", "facebook"] }).notNull(),
+    platform: text("platform", { enum: ["instagram", "facebook", "linkedin"] }).notNull(),
     // Kept without its account when that is disconnected, so what went out stays on record.
     accountId: uuid("account_id").references(() => socialAccounts.id, { onDelete: "set null" }),
     scheduledAt: timestamp("scheduled_at", { withTimezone: true }).notNull(),
@@ -613,7 +613,7 @@ export const socialPosts = pgTable(
     attempts: integer("attempts").notNull().default(0),
     /** When the current step began, to give up on one that never ends. */
     stepAt: timestamp("step_at", { withTimezone: true }).notNull().defaultNow(),
-    /** Instagram's container: the uploaded post before it's published. */
+    /** What was uploaded before publishing: Instagram's container, or LinkedIn's image or video. */
     containerId: text("container_id"),
     /** The post's id on the platform, once it's out. */
     remoteId: text("remote_id"),

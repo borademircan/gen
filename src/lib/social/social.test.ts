@@ -1,11 +1,18 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Asset } from "@/db/schema";
 import { canServeMeta, mediaLink, openMediaLink } from "./link";
+import { connectLinkedIn, createPost, escapeText, LinkedInError, linkedinLogin, uploadMedia } from "./linkedin";
 import { comment, connectInstagram, fbPhoto, igPublish, loginUrl, MetaError, NoAnswer, parseMeta } from "./meta";
 import { afterPublishError, backoff } from "./runner";
 import { localInput, mediaProblem, suggestedTime, type MediaFile } from "./shared";
 
+const files = mkdtempSync(path.join(tmpdir(), "gen-social-"));
 beforeAll(() => {
   Object.assign(process.env, {
+    LOCAL_STORAGE_DIR: files,
     DATABASE_URL: "postgres://test:test@localhost:1/test",
     REDIS_URL: "redis://localhost:1",
     APP_URL: "https://gen.example.com",
@@ -109,6 +116,51 @@ describe("Meta's answers", () => {
   it("refuses an Instagram sign-in without permission to publish", async () => {
     vi.stubGlobal("fetch", answer({ data: [{ access_token: "t", user_id: "1", permissions: "instagram_business_basic" }] }));
     await expect(connectInstagram({ id: "1", secret: "s" }, "https://x/cb", "code")).rejects.toThrow(/Permission to publish/);
+  });
+});
+
+describe("LinkedIn", () => {
+  it("keeps the text from being read as markup, and hashtags as hashtags", () => {
+    expect(escapeText("Save (this) #AI_agents #1 # x @me \\o/")).toBe("Save \\(this\\) #AI\\_agents #1 \\# x \\@me \\\\o/");
+    expect(escapeText("Yapay zekâ #Öğren")).toBe("Yapay zekâ #Öğren");
+  });
+  it("signs in with permission to post, and names the profile", async () => {
+    const app = { id: "a", secret: "s" };
+    expect(new URL(linkedinLogin(app, "https://x/cb", "st")).searchParams.get("scope")).toBe("openid profile w_member_social");
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("/userinfo") ? { sub: "me1", name: "Me" } : { access_token: "t", expires_in: 5184000, scope: "openid,profile,w_member_social" })));
+    expect(await connectLinkedIn(app, "https://x/cb", "code")).toMatchObject([{ remoteId: "me1", name: "Me", token: "t" }]);
+    vi.stubGlobal("fetch", answer({ access_token: "t", scope: "openid profile" }));
+    await expect(connectLinkedIn(app, "https://x/cb", "code")).rejects.toThrow(/Permission to post/);
+  });
+  it("needs the new post's id, and tells an ended sign-in and a limit apart", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:1" } })));
+    expect(await createPost({ token: "t" }, "me1", "Hi", "urn:li:image:1")).toBe("urn:li:share:1");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 201 })));
+    await expect(createPost({ token: "t" }, "me1", "Hi", "urn:li:image:1")).rejects.toBeInstanceOf(NoAnswer);
+    vi.stubGlobal("fetch", answer({ message: "Expired access token", status: 401 }, 401));
+    await expect(createPost({ token: "t" }, "me1", "Hi", "urn:li:image:1")).rejects.toSatisfy((e) => e instanceof LinkedInError && e.badToken && afterPublishError("linkedin", e) === "failed");
+    expect(afterPublishError("linkedin", new LinkedInError("x", 429))).toBe("retry");
+    expect(afterPublishError("linkedin", new LinkedInError("x", 500))).toBe("check");
+    expect(afterPublishError("linkedin", new NoAnswer("timeout"))).toBe("check");
+  });
+  it("sends a video in LinkedIn's parts, in order and without the token", async () => {
+    const parts: { size: number; auth: string | null }[] = [];
+    let finalized: unknown;
+    writeFileSync(path.join(files, "v.mp4"), Buffer.alloc(10));
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if (init.method === "PUT") {
+        parts.push({ size: (init.body as Uint8Array).length, auth: new Headers(init.headers).get("authorization") });
+        return new Response(null, { status: 200, headers: { etag: `e${parts.length}` } });
+      }
+      if (url.includes("finalizeUpload")) {
+        finalized = JSON.parse(String(init.body));
+        return new Response(null, { status: 200 });
+      }
+      return Response.json({ value: { video: "urn:li:video:1", uploadToken: "", uploadInstructions: [{ uploadUrl: "https://up/1", firstByte: 0, lastByte: 5 }, { uploadUrl: "https://up/2", firstByte: 6, lastByte: 9 }] } });
+    }));
+    expect(await uploadMedia({ token: "t" }, "me1", { type: "video", storageKey: "v.mp4" } as Asset)).toBe("urn:li:video:1");
+    expect(parts).toEqual([{ size: 6, auth: null }, { size: 4, auth: null }]);
+    expect(finalized).toEqual({ finalizeUploadRequest: { video: "urn:li:video:1", uploadToken: "", uploadedPartIds: ["e1", "e2"] } });
   });
 });
 

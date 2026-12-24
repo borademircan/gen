@@ -51,6 +51,10 @@ export const SECRET_DEFS = {
     label: "Instagram app",
     help: "Optional. Posts episodes to your Instagram. From your own app on developers.facebook.com → Instagram → API setup with Unified login: paste the app ID, the app secret (App settings → Basic) and the configuration ID as id:secret:configuration. An older app with Instagram login takes its Instagram app ID and secret as id:secret. Then connect the account under Posting accounts.",
   },
+  LINKEDIN_APP: {
+    label: "LinkedIn app",
+    help: "Optional. Posts episodes to your LinkedIn profile. From your own app on linkedin.com/developers → Auth: paste the Client ID and Client Secret as id:secret (with the colon between them). Then connect the profile under Posting accounts.",
+  },
   FACEBOOK_APP: {
     label: "Facebook app",
     help: "Optional. Posts episodes to your Facebook Page. From your own app on developers.facebook.com → App settings → Basic: paste the app ID and secret as id:secret, or id:secret:configuration if the app uses Facebook Login for Business. Then connect the Page under Posting accounts.",
@@ -137,6 +141,7 @@ function validate(name: SecretName, value: string): string {
   if ((name === "INSTAGRAM_APP" || name === "FACEBOOK_APP") && !/^\d+:\w+(:\d+)?$/.test(v)) {
     throw new SecretsError("Paste the app ID and the app secret with a colon between them: id:secret, or id:secret:configuration");
   }
+  if (name === "LINKEDIN_APP" && !/^\w+:[^:]+$/.test(v)) throw new SecretsError("Paste the Client ID and the Client Secret with a colon between them: id:secret");
   if (name === "SMTP_URL") {
     let u: URL;
     try {
