@@ -2,7 +2,7 @@ import "server-only";
 import nodemailer from "nodemailer";
 import { openverseToken } from "@/lib/effects";
 import { env } from "@/lib/env";
-import type { SecretName } from "@/lib/secrets";
+import { YOUTUBE_APP, type SecretName } from "@/lib/secrets";
 import type { CheckResult } from "@/lib/setup";
 
 // One free, read-only call per provider, to tell a working key from a refused one before saving it.
@@ -120,6 +120,9 @@ export async function checkKey(name: SecretName, value: string): Promise<CheckRe
     case "LINKEDIN_APP":
       if (!/^\w+:[^:]+$/.test(v)) return { ok: false, message: "Paste the Client ID and the Client Secret with a colon between them: id:secret." };
       return { ok: null, message: "Saved. LinkedIn has no way to test it on its own: connecting your profile will." };
+    case "YOUTUBE_APP":
+      if (!YOUTUBE_APP.test(v)) return { ok: false, message: "Paste the client ID (it ends in .apps.googleusercontent.com) and the client secret with a colon between them: id:secret." };
+      return { ok: null, message: "Saved. Google has no way to test it on its own: connecting your channel will." };
     case "INSTAGRAM_APP":
       if (!/^\d+:\w+(:\d+)?$/.test(v)) return { ok: false, message: "Paste the app ID, secret and configuration ID with colons between them: id:secret:configuration." };
       return { ok: null, message: "Saved. Instagram has no way to test it on its own: connecting your account will." };

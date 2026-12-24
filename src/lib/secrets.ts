@@ -55,6 +55,10 @@ export const SECRET_DEFS = {
     label: "LinkedIn app",
     help: "Optional. Posts episodes to your LinkedIn profile. From your own app on linkedin.com/developers → Auth: paste the Client ID and Client Secret as id:secret (with the colon between them). Then connect the profile under Posting accounts.",
   },
+  YOUTUBE_APP: {
+    label: "YouTube app",
+    help: "Optional. Posts episodes to your YouTube channel and reads its numbers. From your own project on console.cloud.google.com → Google Auth Platform → Clients (type: Web application): paste the client ID and client secret as id:secret (with the colon between them). Then connect the channel under Posting accounts.",
+  },
   FACEBOOK_APP: {
     label: "Facebook app",
     help: "Optional. Posts episodes to your Facebook Page. From your own app on developers.facebook.com → App settings → Basic: paste the app ID and secret as id:secret, or id:secret:configuration if the app uses Facebook Login for Business. Then connect the Page under Posting accounts.",
@@ -133,6 +137,8 @@ export function secret(name: SecretName): string | undefined {
 
 // ---------- Changes (callers must check for a recent sign-in) ----------
 
+export const YOUTUBE_APP = /^[\w-]+\.apps\.googleusercontent\.com:[^:]+$/;
+
 function validate(name: SecretName, value: string): string {
   const v = value.trim();
   if (!v) throw new SecretsError("Enter a value");
@@ -142,6 +148,7 @@ function validate(name: SecretName, value: string): string {
     throw new SecretsError("Paste the app ID and the app secret with a colon between them: id:secret, or id:secret:configuration");
   }
   if (name === "LINKEDIN_APP" && !/^\w+:[^:]+$/.test(v)) throw new SecretsError("Paste the Client ID and the Client Secret with a colon between them: id:secret");
+  if (name === "YOUTUBE_APP" && !YOUTUBE_APP.test(v)) throw new SecretsError("Paste the client ID (it ends in .apps.googleusercontent.com) and the client secret with a colon between them: id:secret");
   if (name === "SMTP_URL") {
     let u: URL;
     try {

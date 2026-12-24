@@ -1,14 +1,23 @@
-// Posting to Instagram, Facebook and LinkedIn: the platforms, statuses and file rules. Plain functions, safe in
+// Posting to Instagram, Facebook, LinkedIn and YouTube: the platforms, statuses and file rules. Plain functions, safe in
 // the browser, on the server and in the worker.
 
-export const SOCIAL_PLATFORMS = ["instagram", "facebook", "linkedin"] as const;
+/** What an account can be connected on. */
+export const ACCOUNT_PLATFORMS = ["instagram", "facebook", "linkedin", "youtube"] as const;
+export type AccountPlatform = (typeof ACCOUNT_PLATFORMS)[number];
+export const isAccountPlatform = (v: unknown): v is AccountPlatform => ACCOUNT_PLATFORMS.includes(v as AccountPlatform);
+
+/** Where an episode can be posted: a Short has its own text, but goes to the same YouTube channel. */
+export const SOCIAL_PLATFORMS = [...ACCOUNT_PLATFORMS, "youtube_shorts"] as const;
 export type SocialPlatform = (typeof SOCIAL_PLATFORMS)[number];
-export const isSocialPlatform = (v: unknown): v is SocialPlatform => SOCIAL_PLATFORMS.includes(v as SocialPlatform);
+export const isPostPlatform = (v: unknown): v is SocialPlatform => SOCIAL_PLATFORMS.includes(v as SocialPlatform);
+export const accountPlatform = (p: SocialPlatform): AccountPlatform => (p === "youtube_shorts" ? "youtube" : p);
 
 export const SOCIAL: Record<SocialPlatform, { label: string; account: string; textField: string }> = {
   instagram: { label: "Instagram", account: "Instagram account", textField: "caption" },
   facebook: { label: "Facebook", account: "Facebook Page", textField: "text" },
   linkedin: { label: "LinkedIn", account: "LinkedIn profile", textField: "text" },
+  youtube: { label: "YouTube", account: "YouTube channel", textField: "title" },
+  youtube_shorts: { label: "YouTube Shorts", account: "YouTube channel", textField: "title" },
 };
 
 /** "check": the platform never answered the last call, so only the person can say if it went out. */
@@ -37,10 +46,12 @@ export type PostView = {
   url: string | null;
   error: string | null;
   commentError: string | null;
+  /** YouTube: marked as altered or AI-made content that looks real. */
+  altered: boolean;
   /** How it's doing, once Analytics has numbers for it. */
   stats: PostMetrics | null;
 };
-export type AccountView = { id: string; platform: SocialPlatform; name: string; needsReconnect: boolean; /** When a sign-in that can't renew itself stops working. */ endsAt: string | null };
+export type AccountView = { id: string; platform: AccountPlatform; name: string; needsReconnect: boolean; /** When a sign-in that can't renew itself stops working. */ endsAt: string | null };
 /** The file a post would use now, or why there is none. */
 export type MediaView = { url: string; type: "image" | "video" } | null;
 
@@ -48,9 +59,19 @@ export type MediaFile = { type: "image" | "video"; contentType: string; width: n
 
 const MB = 1024 * 1024;
 
-/** Why this platform won't take this file, or null. Limits: Meta's and LinkedIn's docs, December 2026. */
+/** Why this platform won't take this file, or null. Limits: each platform's docs, December 2026. */
 export function mediaProblem(platform: SocialPlatform, f: MediaFile): string | null {
   const { label } = SOCIAL[platform];
+  if (accountPlatform(platform) === "youtube") {
+    if (f.type !== "video") return "YouTube takes videos, and this episode has an image";
+    // Gen's own limit: the file is held in memory while it's sent.
+    if (f.bytes !== null && f.bytes > 1024 * MB) return "Gen sends videos up to 1 GB to YouTube; upload this one in YouTube Studio";
+    if (platform === "youtube_shorts") {
+      if (f.durationS !== null && f.durationS > 180) return "A Short is up to 3 minutes; post this one as a YouTube video";
+      if (f.width && f.height && f.width > f.height) return "A Short is tall or square; this video is wide";
+    }
+    return null;
+  }
   if (f.type === "video") {
     if (f.contentType !== "video/mp4") return `${label} takes MP4 videos; this one is ${f.contentType.replace("video/", "").toUpperCase()}`;
     if (platform === "instagram") {
@@ -73,11 +94,20 @@ export function mediaProblem(platform: SocialPlatform, f: MediaFile): string | n
   return null;
 }
 
+/** Why this platform won't take the text, or null. Only YouTube has rules the caption fields don't already keep. */
+export function textProblem(platform: SocialPlatform, fields: Record<string, string>): string | null {
+  if (accountPlatform(platform) !== "youtube") return null;
+  if (/[<>]/.test(`${fields.title ?? ""}${fields.description ?? ""}`)) return "YouTube doesn't take < or > in the title or description";
+  return null;
+}
+
 /** One day's numbers for an account. "views" is what LinkedIn calls impressions. */
 export type DayMetrics = {
   views?: number;
   interactions?: number;
   profileViews?: number;
+  /** Minutes watched (YouTube). */
+  watchMin?: number;
   linkTaps?: number;
   newFollowers?: number;
   /** All followers at the end of that day. */

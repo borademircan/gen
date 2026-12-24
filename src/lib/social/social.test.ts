@@ -9,7 +9,8 @@ import { linkedinPostId, readLinkedInExport } from "./linkedin-export";
 import { connectLinkedIn, createPost, escapeText, LinkedInError, linkedinLogin, uploadMedia } from "./linkedin";
 import { comment, connectInstagram, fbPhoto, igPublish, loginUrl, MetaError, NoAnswer, parseMeta } from "./meta";
 import { afterPublishError, backoff } from "./runner";
-import { localInput, mediaProblem, suggestedTime, type MediaFile } from "./shared";
+import { localInput, mediaProblem, suggestedTime, textProblem, type MediaFile } from "./shared";
+import { accessToken, channelDays, connectYouTube, makePublic, uploadVideo, videoState, YouTubeError, youtubeLogin } from "./youtube";
 
 const files = mkdtempSync(path.join(tmpdir(), "gen-social-"));
 beforeAll(() => {
@@ -217,6 +218,96 @@ describe("LinkedIn's export", () => {
     expect(openAnalyticsLink(key, 2000)).toBe("u1");
     expect(openAnalyticsLink(key, 1000 + 16 * 60_000)).toBeNull();
     expect(openAnalyticsLink(key.replace("u1", "u2"), 2000)).toBeNull();
+  });
+});
+
+describe("YouTube", () => {
+  const app = { id: "1.apps.googleusercontent.com", secret: "s" };
+  const video = { type: "video", contentType: "video/mp4", storageKey: "yt.mp4" } as Asset;
+  const text = { title: "Hi", description: "", tags: "#one, two", altered: true };
+  /** Answers each call in turn, and keeps what was asked. */
+  const inTurn = (...answers: (() => Response)[]) => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      calls.push({ url, init });
+      return answers[calls.length - 1]();
+    });
+    return calls;
+  };
+  const json = (body: unknown, status = 200) => () => new Response(JSON.stringify(body), { status });
+  const session = () => new Response("", { headers: { location: "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=x" } });
+
+  it("asks for a lasting sign-in, and refuses one with a permission unticked", async () => {
+    const u = new URL(youtubeLogin(app, "https://gen.example.com/cb", "st"));
+    expect(u.searchParams.get("access_type")).toBe("offline");
+    expect(u.searchParams.get("scope")).toContain("youtube.force-ssl");
+    inTurn(json({ access_token: "a", refresh_token: "r", scope: "https://www.googleapis.com/auth/youtube.readonly" }));
+    await expect(connectYouTube(app, "https://gen.example.com/cb", "c")).rejects.toThrow(/permission/);
+  });
+  it("keeps the lasting token, and names the channel", async () => {
+    const scope = u(youtubeLogin(app, "x", "y"));
+    const calls = inTurn(json({ access_token: "a", refresh_token: "r", scope }), json({ items: [{ id: "UC1", snippet: { title: "Me" } }] }));
+    expect(await connectYouTube(app, "https://gen.example.com/cb", "c")).toEqual([{ remoteId: "UC1", name: "Me", token: "r", expiresAt: null }]);
+    expect(calls[1].url).not.toContain("a=");
+  });
+  const u = (url: string) => new URL(url).searchParams.get("scope");
+  it("says when the sign-in ended, and reuses a token that still works", async () => {
+    inTurn(json({ error: "invalid_grant", error_description: "Token has been expired or revoked." }, 400));
+    await expect(accessToken(app, "old")).rejects.toMatchObject({ badToken: true, passing: false });
+    const calls = inTurn(json({ access_token: "a", expires_in: 3600 }));
+    expect([await accessToken(app, "good"), await accessToken(app, "good")]).toEqual(["a", "a"]);
+    expect(calls).toHaveLength(1);
+  });
+  it("uploads as private, and after a lost answer asks what arrived instead of sending again", async () => {
+    writeFileSync(path.join(files, "yt.mp4"), "0123456789");
+    const calls = inTurn(session, () => {
+      throw new TypeError("fetch failed");
+    }, json({ id: "vid" }, 201));
+    expect(await uploadVideo({ token: "t" }, video, text)).toBe("vid");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ snippet: { title: "Hi", description: "", tags: ["one", "two"] }, status: { privacyStatus: "private", containsSyntheticMedia: true } });
+    expect((calls[1].init.headers as Record<string, string>)["content-range"]).toBe("bytes 0-9/10");
+    expect((calls[2].init.headers as Record<string, string>)["content-range"]).toBe("bytes */10");
+    expect(calls[2].init.body).toBeUndefined();
+  }, 10_000);
+  it("carries on from what YouTube has", async () => {
+    const calls = inTurn(session, () => new Response(null, { status: 308, headers: { range: "bytes=0-3" } }), json({ id: "vid" }));
+    await uploadVideo({ token: "t" }, video, text);
+    expect((calls[2].init.headers as Record<string, string>)["content-range"]).toBe("bytes 4-9/10");
+  });
+  it("waits for processing, sees a video that is already out, and one that failed", async () => {
+    const state = async (status: object, processingStatus?: string) => {
+      inTurn(json({ items: [{ status, processingDetails: { processingStatus } }] }));
+      return (await videoState({ token: "t" }, "v")).state;
+    };
+    expect(await state({ uploadStatus: "uploaded", privacyStatus: "private" }, "processing")).toBe("working");
+    expect(await state({ uploadStatus: "processed", privacyStatus: "private" }, "succeeded")).toBe("ready");
+    expect(await state({ uploadStatus: "processed", privacyStatus: "public" })).toBe("public");
+    expect(await state({ uploadStatus: "rejected", rejectionReason: "duplicate" })).toBe("error");
+  });
+  it("doesn't call a video published when YouTube kept it private", async () => {
+    inTurn(json({ status: { privacyStatus: "private" } }));
+    await expect(makePublic({ token: "t" }, "v", {})).rejects.toThrow(/private/);
+  });
+  it("tells a used-up quota from a refusal", async () => {
+    inTurn(json({ error: { code: 403, message: 'The request cannot be completed because you have exceeded your <a href="/x">quota</a>.', errors: [{ reason: "quotaExceeded" }] } }, 403));
+    const e = await videoState({ token: "t" }, "v").catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(YouTubeError);
+    expect(e).toMatchObject({ limited: true, message: "The request cannot be completed because you have exceeded your quota." });
+    expect(afterPublishError("youtube", e)).toBe("look");
+  });
+  it("reads each day by its column's name", async () => {
+    inTurn(json({ columnHeaders: ["day", "likes", "views", "comments", "shares", "subscribersGained", "estimatedMinutesWatched"].map((name) => ({ name })), rows: [["2026-12-01", 3, 90, 1, 0, 2, 45]] }));
+    expect(await channelDays({ token: "t" }, "2026-12-01", "2026-12-02")).toEqual([{ day: "2026-12-01", metrics: { views: 90, interactions: 4, newFollowers: 2, watchMin: 45 } }]);
+  });
+  it("takes videos only, Shorts that are tall and up to 3 minutes, and no < or >", () => {
+    const f: MediaFile = { type: "video", contentType: "video/mp4", width: 1080, height: 1920, durationS: 60, bytes: 1000 };
+    expect(mediaProblem("youtube", { ...f, type: "image" })).toMatch(/takes videos/);
+    expect(mediaProblem("youtube", { ...f, width: 1920, height: 1080, durationS: 900 })).toBeNull();
+    expect(mediaProblem("youtube_shorts", f)).toBeNull();
+    expect(mediaProblem("youtube_shorts", { ...f, durationS: 181 })).toMatch(/3 minutes/);
+    expect(mediaProblem("youtube_shorts", { ...f, width: 1920, height: 1080 })).toMatch(/wide/);
+    expect(textProblem("youtube", { title: "a > b" })).toMatch(/</);
+    expect(textProblem("linkedin", { text: "a > b" })).toBeNull();
   });
 });
 

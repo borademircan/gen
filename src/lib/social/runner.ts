@@ -5,11 +5,12 @@ import { authOf, renewTokens, type SocialAccount } from "./accounts";
 import { commentOn, createPost, mediaState, postUrl, uploadMedia } from "./linkedin";
 import { dropCopies, outFile, postableMedia } from "./media";
 import { comment, fbPhoto, fbVideo, fbVideoState, igContainer, igContainerState, igLink, igPublish, MetaError, NoAnswer, type Auth } from "./meta";
-import { ACTIVE, LATE_MS, SOCIAL, type PostStatus, type SocialPlatform } from "./shared";
+import { accountPlatform, ACTIVE, LATE_MS, SOCIAL, type PostStatus, type SocialPlatform } from "./shared";
+import { commentOnVideo, makePublic, setThumbnail, uploadVideo, videoState, videoUrl } from "./youtube";
 
 // Sends due posts, one step at a time (worker only). Two rules keep a post from going out twice:
 // a row is claimed before it's worked on, and it's marked "publishing" before the call that makes it
-// public. If that call's outcome is unknown, the post is looked up (Instagram) or left for the person
+// public. If that call's outcome is unknown, the post is looked up (Instagram, YouTube) or left for the person
 // to check (Facebook, LinkedIn), never sent again on a guess.
 
 const { socialPosts, socialAccounts, episodes, series } = schema;
@@ -21,16 +22,18 @@ const MIN = 60_000;
 const LEASE_MS = 10 * MIN;
 const MAX_TRIES = 5;
 const later = (ms: number) => new Date(Date.now() + ms);
+/** These can be asked whether a post went out. */
+const canLook = (p: SocialPlatform) => p === "instagram" || accountPlatform(p) === "youtube";
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 500);
 
 /** What to do when the call that publishes didn't clearly work. */
 export function afterPublishError(platform: SocialPlatform, e: unknown): "failed" | "retry" | "look" | "check" {
   if (e instanceof MetaError) {
-    if (e.limited) return platform === "instagram" ? "look" : "retry";
+    if (e.limited) return canLook(platform) ? "look" : "retry";
     if (!e.passing) return "failed";
   }
-  // Instagram's container says whether it went out; the others have nothing to ask.
-  return platform === "instagram" ? "look" : "check";
+  // Instagram's container and YouTube's video say whether it went out; the others have nothing to ask.
+  return canLook(platform) ? "look" : "check";
 }
 
 export const backoff = (attempts: number) => Math.min(2 ** attempts, 16) * MIN;
@@ -68,10 +71,10 @@ async function finish(p: Post, status: Extract<PostStatus, "failed" | "check">, 
   await dropCopies(p.id);
 }
 
-async function published(p: Post, remoteId: string | null, url: string | null) {
+async function published(p: Post, remoteId: string | null, url: string | null, note: string | null = null) {
   // Without the post's id there is nothing to comment on.
   const noComment = p.comment === "pending" && !remoteId ? ({ comment: "failed", commentError: "Post the first comment yourself: Instagram didn't say which post it made" } as const) : {};
-  if (!(await move(p, { status: "published", remoteId, url, error: null, attempts: 0, publishedAt: new Date(), nextAt: later(10_000), ...noComment }))) return;
+  if (!(await move(p, { status: "published", remoteId, url, error: note, attempts: 0, publishedAt: new Date(), nextAt: later(10_000), ...noComment }))) return;
   console.info(`[social] post ${p.id} (${p.platform}) published`);
   await dropCopies(p.id);
   const others = await db()
@@ -89,7 +92,7 @@ async function published(p: Post, remoteId: string | null, url: string | null) {
     .where(eq(episodes.id, p.episodeId));
 }
 
-type Context = { userId: string; text: string; firstComment: string; account: SocialAccount; auth: Auth };
+type Context = { userId: string; text: string; fields: Record<string, string>; firstComment: string; account: SocialAccount; auth: Auth };
 
 async function contextOf(p: Post): Promise<Context> {
   const [row] = await db()
@@ -100,10 +103,10 @@ async function contextOf(p: Post): Promise<Context> {
     .where(eq(episodes.id, p.episodeId));
   if (!row?.account) throw new InputError("The account was disconnected");
   const fields = row.captions?.[p.platform] ?? {};
-  return { userId: row.userId, text: fields[SOCIAL[p.platform].textField]?.trim() ?? "", firstComment: fields.firstComment?.trim() ?? "", account: row.account, auth: await authOf(row.account) };
+  return { userId: row.userId, fields, text: fields[SOCIAL[p.platform].textField]?.trim() ?? "", firstComment: fields.firstComment?.trim() ?? "", account: row.account, auth: await authOf(row.account) };
 }
 
-/** Before anything is public: makes Instagram's container, uploads LinkedIn's file, or sends the post to the Page. */
+/** Before anything is public: makes Instagram's container, uploads LinkedIn's or YouTube's file, or sends the post to the Page. */
 async function begin(p: Post, c: Context) {
   if (!c.text) throw new InputError(`The ${SOCIAL[p.platform].label} text is empty`);
   const media = await postableMedia(c.userId, p.episodeId, p.platform);
@@ -120,6 +123,13 @@ async function begin(p: Post, c: Context) {
     await move(p, { containerId, attempts: 0, stepAt: new Date(), nextAt: later(10_000) });
     return;
   }
+  if (accountPlatform(p.platform) === "youtube") {
+    if (!(await move(p, { status: "preparing", comment: comments }))) return;
+    const { description = "", tags = "" } = c.fields;
+    const containerId = await uploadVideo(c.auth, media.main, { title: c.text, description: description.trim(), tags, altered: p.altered });
+    await move(p, { containerId, attempts: 0, stepAt: new Date(), nextAt: later(20_000) });
+    return;
+  }
   const file = await outFile(p.id, p.platform, media);
   if (!(await move(p, { status: "publishing", comment: comments, nextAt: later(LEASE_MS) }))) return dropCopies(p.id);
   let id: string;
@@ -132,13 +142,16 @@ async function begin(p: Post, c: Context) {
   else await published(p, id, `https://www.facebook.com/${id}`);
 }
 
+/** Said when a YouTube video was uploaded but not published. */
+const KEPT_PRIVATE = ". The video is on your channel as private: publish it in YouTube Studio, or delete it there before posting again.";
+
 async function publishFailed(p: Post, c: Context, e: unknown) {
   if (e instanceof MetaError && e.badToken) await needsReconnect(c.account);
   const next = afterPublishError(p.platform, e);
-  if (next === "failed") return finish(p, "failed", reason(e));
+  if (next === "failed") return finish(p, "failed", `${reason(e)}${accountPlatform(p.platform) === "youtube" ? KEPT_PRIVATE : ""}`);
   if (next === "check") return finish(p, "check", `${SOCIAL[p.platform].label} didn't say whether it went out (${reason(e)}). Look at your ${SOCIAL[p.platform].account} before trying again.`);
   if (p.attempts + 1 >= MAX_TRIES) return finish(p, next === "look" ? "check" : "failed", reason(e));
-  // "look" stays at publishing (so it can't be cancelled): the next try asks Instagram about the container first.
+  // "look" stays at publishing (so it can't be cancelled): the next try asks the platform about it first.
   await move(p, { status: next === "look" ? "publishing" : "scheduled", attempts: p.attempts + 1, nextAt: later(backoff(p.attempts + 1)) });
 }
 
@@ -181,6 +194,33 @@ async function publishLinkedIn(p: Post, c: Context) {
   await published(p, urn, postUrl(urn));
 }
 
+async function publishYouTube(p: Post, c: Context) {
+  const id = p.containerId!;
+  const url = videoUrl(id, p.platform === "youtube_shorts");
+  const { state, detail, settings } = await videoState(c.auth, id);
+  // An earlier try worked without saying so.
+  if (state === "public") return published(p, id, url);
+  if (state === "error") return finish(p, "failed", `YouTube couldn't use the video: ${detail}`);
+  if (state === "working") {
+    if (Date.now() - p.stepAt.getTime() > 180 * MIN) return finish(p, "failed", `YouTube was still processing the video after 3 hours${KEPT_PRIVATE}`);
+    await move(p, { nextAt: later(20_000) });
+    return;
+  }
+  // The episode's thumbnail, when its shape fits. Without it YouTube picks a frame, so the video still goes out.
+  const { cover } = await postableMedia(c.userId, p.episodeId, p.platform);
+  const fits = cover?.width && cover.height && (p.platform === "youtube_shorts" ? cover.height > cover.width : cover.width > cover.height);
+  const note = fits ? await setThumbnail(c.auth, id, cover).then(() => null, (e: unknown) => `The video is out, but YouTube didn't take the thumbnail: ${reason(e)}`) : null;
+  if (!(await move(p, { status: "publishing", nextAt: later(LEASE_MS) }))) return;
+  try {
+    await makePublic(c.auth, id, settings);
+  } catch (e) {
+    return publishFailed(p, c, e);
+  }
+  await published(p, id, url, note);
+}
+
+const PUBLISH = { instagram: publishInstagram, linkedin: publishLinkedIn, youtube: publishYouTube, youtube_shorts: publishYouTube };
+
 async function confirmFacebook(p: Post, c: Context) {
   const { state, detail } = await fbVideoState(c.auth, p.remoteId!);
   if (state === "ready") return published(p, p.remoteId, `https://www.facebook.com/${p.remoteId}`);
@@ -195,7 +235,8 @@ async function firstComment(p: Post) {
   try {
     const c = await contextOf(p);
     if (c.firstComment && p.platform === "linkedin") await commentOn(c.auth, c.account.remoteId, p.remoteId!, c.firstComment);
-    else if (c.firstComment && p.platform !== "linkedin") await comment(p.platform, c.auth, p.remoteId!, c.firstComment);
+    else if (c.firstComment && (p.platform === "youtube" || p.platform === "youtube_shorts")) await commentOnVideo(c.auth, c.account.remoteId, p.remoteId!, c.firstComment);
+    else if (c.firstComment && (p.platform === "instagram" || p.platform === "facebook")) await comment(p.platform, c.auth, p.remoteId!, c.firstComment);
     await move(p, { comment: c.firstComment ? "done" : "none", commentError: null });
   } catch (e) {
     if (!(e instanceof NoAnswer)) await move(p, { commentError: `The first comment didn't go out: ${reason(e)}` });
@@ -207,8 +248,8 @@ const needsReconnect = (a: SocialAccount) => db().update(socialAccounts).set({ n
 
 async function step(p: Post) {
   if (p.status === "published") return firstComment(p);
-  // Claimed again while publishing: the worker stopped during the call. Instagram can be asked, below.
-  if (p.status === "publishing" && p.platform !== "instagram") return finish(p, "check", `Gen stopped while posting. Look at your ${SOCIAL[p.platform].account} before trying again.`);
+  // Claimed again while publishing: the worker stopped during the call. Instagram and YouTube can be asked, below.
+  if (p.status === "publishing" && !canLook(p.platform)) return finish(p, "check", `Gen stopped while posting. Look at your ${SOCIAL[p.platform].account} before trying again.`);
   if (p.status === "scheduled" && Date.now() - p.scheduledAt.getTime() > LATE_MS) {
     return finish(p, "failed", "Gen wasn't running at its time, and it's now over 2 hours late. Pick a new time.");
   }
@@ -216,7 +257,7 @@ async function step(p: Post) {
   try {
     c = await contextOf(p);
     if (p.status === "confirming") await confirmFacebook(p, c);
-    else if (p.containerId) await (p.platform === "linkedin" ? publishLinkedIn : publishInstagram)(p, c);
+    else if (p.containerId && p.platform !== "facebook") await PUBLISH[p.platform](p, c);
     else await begin(p, c);
   } catch (e) {
     // Only steps before (or after) the publishing call land here, so trying again is safe.

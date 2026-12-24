@@ -8,7 +8,7 @@ import { publicUrl } from "@/lib/storage";
 import { listAccounts } from "./accounts";
 import { canServeMeta } from "./link";
 import { dropCopies, episodeMedia, postableMedia } from "./media";
-import { CANCELLABLE, SOCIAL, SOCIAL_PLATFORMS, type AccountView, type MediaView, type PostView, type SocialPlatform } from "./shared";
+import { accountPlatform, CANCELLABLE, SOCIAL, SOCIAL_PLATFORMS, textProblem, type AccountView, type MediaView, type PostView, type SocialPlatform } from "./shared";
 import { statsOf } from "./stats";
 
 // Scheduling an episode's posts from its page. The worker sends them (runner.ts).
@@ -33,9 +33,11 @@ export type PublishingView = {
 };
 
 async function problemOf(user: User, e: typeof episodes.$inferSelect, platform: SocialPlatform): Promise<string | null> {
-  if (platform !== "linkedin" && !canServeMeta()) return "Posting needs Gen on a public https address: Meta downloads the file from here";
+  if ((platform === "instagram" || platform === "facebook") && !canServeMeta()) return "Posting needs Gen on a public https address: Meta downloads the file from here";
   if (!e.platforms?.includes(platform)) return `${SOCIAL[platform].label} isn't on this episode`;
   if (!e.captions?.[platform]?.[SOCIAL[platform].textField]?.trim()) return `Write the ${SOCIAL[platform].label} ${SOCIAL[platform].textField} first`;
+  const text = textProblem(platform, e.captions[platform]);
+  if (text) return text;
   try {
     await postableMedia(user.id, e.id, platform);
     return null;
@@ -66,6 +68,7 @@ export async function publishingView(user: User, episodeId: string): Promise<Pub
       url: p.url,
       error: p.error,
       commentError: p.commentError,
+      altered: p.altered,
       stats: stats.get(p.platform) ?? null,
     })),
     media: media.main ? { url: publicUrl(media.main.storageKey), type: media.main.type as "image" | "video" } : null,
@@ -78,7 +81,7 @@ const YEAR_MS = 366 * 24 * 60 * 60_000;
 
 /** Puts a post on the schedule, or moves it; without a time it goes out now. */
 export async function schedulePost(user: User, episodeId: string, body: unknown): Promise<void> {
-  const parsed = z.object({ platform, accountId: z.string().uuid(), at: z.iso.datetime().optional() }).safeParse(body);
+  const parsed = z.object({ platform, accountId: z.string().uuid(), at: z.iso.datetime().optional(), altered: z.boolean().default(false) }).safeParse(body);
   if (!parsed.success) throw new InputError("Pick an account and a time");
   const f = parsed.data;
   const e = await ownEpisode(user, episodeId);
@@ -86,10 +89,10 @@ export async function schedulePost(user: User, episodeId: string, body: unknown)
   const at = f.at ? new Date(f.at) : new Date(now);
   if (f.at && at.getTime() < now) throw new InputError("That time has passed. Pick a later one, or Post now.");
   if (at.getTime() > now + YEAR_MS) throw new InputError("Pick a time within a year");
-  const account = (await listAccounts(user)).find((a) => a.id === f.accountId && a.platform === f.platform);
+  const account = (await listAccounts(user)).find((a) => a.id === f.accountId && a.platform === accountPlatform(f.platform));
   if (!account) throw new InputError("Account not found");
   if (account.needsReconnect) throw new InputError(`Connect ${account.name} again on the Keys page first`);
-  if (account.endsAt && account.endsAt < at.toISOString()) throw new InputError(`The LinkedIn sign-in ends before that time. Connect ${account.name} again on the Keys page, or pick an earlier time.`);
+  if (account.endsAt && account.endsAt < at.toISOString()) throw new InputError(`The ${SOCIAL[account.platform].label} sign-in ends before that time. Connect ${account.name} again on the Keys page, or pick an earlier time.`);
   const problem = await problemOf(user, e, f.platform);
   if (problem) throw new InputError(problem);
   const fresh = {
@@ -100,6 +103,7 @@ export async function schedulePost(user: User, episodeId: string, body: unknown)
     attempts: 0,
     stepAt: new Date(),
     containerId: null,
+    altered: f.altered,
     remoteId: null,
     url: null,
     error: null,

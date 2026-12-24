@@ -2,11 +2,11 @@
 
 import { useState } from "react";
 import { IconButton, Panel, buttonClass } from "@/components/ui";
-import { SOCIAL, type AccountView, type SocialPlatform } from "@/lib/social/shared";
+import { SOCIAL, type AccountPlatform, type AccountView } from "@/lib/social/shared";
 import { disconnectAccountAction } from "./actions";
 
-/** The Instagram accounts, Facebook Pages and LinkedIn profiles episodes are posted to. */
-export function PostingAccounts({ accounts, apps, canEncrypt }: { accounts: AccountView[]; apps: { platform: SocialPlatform; ready: boolean; redirect: string }[]; canEncrypt: boolean }) {
+/** The Instagram accounts, Facebook Pages, LinkedIn profiles and YouTube channels episodes are posted to. */
+export function PostingAccounts({ accounts, apps, canEncrypt }: { accounts: AccountView[]; apps: { platform: AccountPlatform; ready: boolean; redirect: string }[]; canEncrypt: boolean }) {
   const [copied, setCopied] = useState<string | null>(null);
   const copy = (text: string) =>
     void navigator.clipboard.writeText(text).then(() => {
@@ -18,7 +18,7 @@ export function PostingAccounts({ accounts, apps, canEncrypt }: { accounts: Acco
       <Panel title="Posting accounts" bodyClassName="space-y-4 pt-2 text-body">
         <p className="text-ink-muted">
           Where episodes can be posted from their Publishing section. Each needs your own app (Instagram and Facebook: developers.facebook.com;
-          LinkedIn: linkedin.com/developers), with its ID and secret saved below and this redirect address added to it.
+          LinkedIn: linkedin.com/developers; YouTube: console.cloud.google.com), with its ID and secret saved below and this redirect address added to it.
         </p>
         <ul className="divide-y divide-line">
           {apps.map(({ platform, ready, redirect }) => {

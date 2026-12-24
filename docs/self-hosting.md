@@ -37,9 +37,9 @@ Provider keys, the Claude sign-in token and the SMTP URL can be saved in the set
 - A key saved there replaces the same variable in `.env`. The app and worker pick changes up within about 15 seconds.
 - Each key is tested with a free call to its provider before it's saved; a key the provider refuses isn't stored. The last result shows in the Keys page's checklist.
 
-## Posting to Instagram, Facebook and LinkedIn
+## Posting to Instagram, Facebook, LinkedIn and YouTube
 
-An episode's **Publishing** section posts it to your own Instagram account, Facebook Page and LinkedIn profile, now or at a set time. Instagram and Facebook need your own Meta app, made once. The steps below follow Meta's docs of December 2026; its menus change often.
+An episode's **Publishing** section posts it to your own Instagram account, Facebook Page, LinkedIn profile and YouTube channel, now or at a set time. Instagram and Facebook need your own Meta app, made once. The steps below follow Meta's docs of December 2026; its menus change often.
 
 What you need: Gen on a public `https` address (Meta downloads each file from it, through a signed link that ends after two hours), an Instagram **professional** account (business or creator, public), and a Facebook **Page** (Meta has no way to post to a personal profile).
 
@@ -63,11 +63,25 @@ What you need: Gen on a public `https` address (Meta downloads each file from it
 - LinkedIn ends the sign-in after 60 days and gives apps like this no way to renew it. The Keys page shows the date; connect again before it. A post can't be scheduled past it.
 - LinkedIn drops each version of its API after about a year. Gen uses 202611, which ends on 16 November 2027 (`VERSION` in `src/lib/social/linkedin.ts`).
 
+**YouTube** needs your own Google Cloud project (Google's docs, December 2026):
+
+1. On [console.cloud.google.com](https://console.cloud.google.com/), make a project. Under *APIs & Services → Library*, enable **YouTube Data API v3** and **YouTube Analytics API**.
+2. Open *Google Auth Platform* and fill in the app's name and your email, with *External* as the audience. Then, under *Audience*, press **Publish app**: while the app is in *Testing*, Google ends each sign-in after 7 days. You don't need Google's verification for your own use; you'll see a warning that the app isn't verified, and can go on past it.
+3. Under *Clients*, make one of type *Web application* with the redirect address `https://<your address>/api/social/youtube/callback`. Copy the client ID and the client secret.
+4. In Gen, on the Keys page, save *YouTube app* as `id:secret`, press **Connect** next to YouTube, pick your channel, and tick every permission.
+
+- Each video is uploaded as private and made public once YouTube has processed it, so it goes out some minutes after its time. A post cancelled during that wait stays on the channel as a private video: delete it in YouTube Studio.
+- The episode's thumbnail is used when its shape fits (wide for a video, tall for a Short). YouTube makes a video a Short by itself when it's square or tall and up to 3 minutes.
+- Whether a video is made for kids isn't set by Gen. Set it once for the whole channel in YouTube Studio (*Settings → Channel → Advanced settings*).
+- A channel has to be verified by phone for videos over 15 minutes. Gen sends files up to 1 GB.
+- Google allows a project 100 uploads a day by default, more than one person needs.
+
 ### Analytics
 
 The Analytics page shows how your posts do, and each episode shows the numbers of its own posts.
 
 - **Instagram** is fetched once a day by the worker and kept, so the history outlives Instagram's own 90 days. It needs one more permission: add `instagram_manage_insights` to the Meta app's configuration (for an older app with Instagram login, `instagram_business_manage_insights`), then press **Connect again** on the Keys page.
+- **YouTube** is fetched once a day too, with nothing more to set up. YouTube leaves out the last few days until they are counted.
 - **LinkedIn** gives analytics by API only to registered companies, so a personal profile's numbers come from its export file: on LinkedIn's [Content analytics](https://www.linkedin.com/analytics/creator/content/) press *Export*, then *Import* on Gen's Analytics page. LinkedIn has to be in English (US).
 - An agent with a browser and a shell can do the LinkedIn part: connected to Gen (Keys page → Connector), it exports the file and sends it to the link the `linkedin_analytics_upload` tool gives, which works for 15 minutes. LinkedIn's user agreement restricts automated access to its site, so whether an agent may press Export for you is your call.
 

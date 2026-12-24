@@ -9,7 +9,7 @@ import { ConnectorSetting } from "./connector-setting";
 import { listConnectorKeys } from "@/lib/connector-keys";
 import { env } from "@/lib/env";
 import { appFor, listAccounts, redirectUri } from "@/lib/social/accounts";
-import { SOCIAL_PLATFORMS } from "@/lib/social/shared";
+import { ACCOUNT_PLATFORMS } from "@/lib/social/shared";
 import { PostingAccounts } from "./posting-accounts";
 
 function one(v: string | string[] | undefined) {
@@ -87,7 +87,7 @@ export default async function KeysPage({ searchParams }: PageProps<"/keys">) {
   const [statuses, events, settings, connectorKeys] = await Promise.all([secretStatus(), recentSecretEvents(), appSettings(), listConnectorKeys(user)]);
   const [accounts, apps] = await Promise.all([
     listAccounts(user),
-    Promise.all(SOCIAL_PLATFORMS.map(async (platform) => ({ platform, ready: (await appFor(platform)) !== null, redirect: redirectUri(platform) }))),
+    Promise.all(ACCOUNT_PLATFORMS.map(async (platform) => ({ platform, ready: (await appFor(platform)) !== null, redirect: redirectUri(platform) }))),
   ]);
   const canEdit = recent && canEncrypt;
 

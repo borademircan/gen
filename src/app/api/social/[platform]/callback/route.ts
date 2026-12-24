@@ -4,14 +4,14 @@ import { getSession } from "@/lib/session";
 import { connect } from "@/lib/social/accounts";
 import { backToKeys } from "@/lib/social/back";
 import { MetaError, NoAnswer } from "@/lib/social/meta";
-import { isSocialPlatform, SOCIAL } from "@/lib/social/shared";
+import { isAccountPlatform, SOCIAL } from "@/lib/social/shared";
 
 const STATE_TTL_MS = 15 * 60_000;
 
-// Instagram, Facebook or LinkedIn sends the person back here with a one-time code.
+// Instagram, Facebook, LinkedIn or Google sends the person back here with a one-time code.
 export async function GET(req: Request, ctx: RouteContext<"/api/social/[platform]/callback">) {
   const { platform } = await ctx.params;
-  if (!isSocialPlatform(platform)) return new Response("Not found", { status: 404 });
+  if (!isAccountPlatform(platform)) return new Response("Not found", { status: 404 });
   const user = await getCurrentUser();
   if (!user) return new Response("Not signed in", { status: 401 });
   const q = new URL(req.url).searchParams;

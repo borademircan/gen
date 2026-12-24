@@ -25,7 +25,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
         icon="chart"
         eyebrow="Manage"
         title="Analytics"
-        description="How your posts do on Instagram and LinkedIn. Days are in UTC. Instagram is fetched once a day and can be up to two days behind; LinkedIn is as fresh as the last file imported."
+        description="How your posts do on Instagram, YouTube and LinkedIn. Instagram and YouTube are fetched once a day and can be a few days behind; LinkedIn is as fresh as the last file imported."
         actions={<SubTabs label="Period" value={String(range)} items={RANGES.map((r) => ({ value: String(r), label: `${r} days`, href: `/analytics?days=${r}` }))} />}
       />
       <div className="space-y-(--space-section)">
@@ -42,6 +42,8 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
 
 function Account({ stats: a, range }: { stats: AccountStats; range: number }) {
   const linkedin = a.platform === "linkedin";
+  const youtube = a.platform === "youtube";
+  const watched = total(a.days, "watchMin");
   const { label } = SOCIAL[a.platform];
   const views = linkedin ? "Impressions" : "Views";
   const reached = latest(a.days, "reached");
@@ -77,13 +79,17 @@ function Account({ stats: a, range }: { stats: AccountStats; range: number }) {
         <>
           <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-4">
             <StatTile label={views} icon="eye" value={n(total(a.days, "views"))} />
-            <StatTile label="People reached" icon="user" value={n(reached?.reached)} caption={reached?.reachedDays ? `In ${reached.reachedDays} days` : undefined} />
+            {youtube ? (
+              <StatTile label="Watch time" icon="clock" value={watched === undefined ? "—" : `${n(Math.round(watched / 6) / 10)} h`} />
+            ) : (
+              <StatTile label="People reached" icon="user" value={n(reached?.reached)} caption={reached?.reachedDays ? `In ${reached.reachedDays} days` : undefined} />
+            )}
             <StatTile label={linkedin ? "Engagements" : "Interactions"} icon="heart" value={n(total(a.days, "interactions"))} />
             <StatTile
-              label="Followers"
+              label={youtube ? "Subscribers" : "Followers"}
               icon="character"
               value={n(latest(a.days, "followers")?.followers)}
-              caption={linkedin ? `${n(total(a.days, "newFollowers"))} new` : `${n(total(a.days, "profileViews"))} profile visits, ${n(total(a.days, "linkTaps"))} link taps`}
+              caption={linkedin || youtube ? `${n(total(a.days, "newFollowers"))} new` : `${n(total(a.days, "profileViews"))} profile visits, ${n(total(a.days, "linkTaps"))} link taps`}
             />
           </div>
           <Panel title={`${views} per day`} subtitle={a.days.length && a.days.length < range ? `Gen has ${a.days.length} of these ${range} days` : undefined}>

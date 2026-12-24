@@ -3,9 +3,10 @@ import { db, schema } from "@/db";
 import { authOf, type SocialAccount } from "./accounts";
 import { linkedinPostId, readLinkedInExport } from "./linkedin-export";
 import { igFollowers, igPosts, igPostStats, igTotals, MetaError, NoAnswer, type Auth, type IgPost } from "./meta";
-import type { DayMetrics, PostMetrics, SocialPlatform } from "./shared";
+import { accountPlatform, SOCIAL, type AccountPlatform, type DayMetrics, type PostMetrics, type SocialPlatform } from "./shared";
+import { channelDays, channelVideos, videoUrl } from "./youtube";
 
-// Analytics: Instagram's numbers, fetched daily by the worker, and LinkedIn's, from the file it exports.
+// Analytics: Instagram's and YouTube's numbers, fetched daily by the worker, and LinkedIn's, from the file it exports.
 // Both are kept here, because Instagram drops most of its own after 90 days.
 
 const { socialAccounts, socialDays, socialPostStats, socialPosts, episodes } = schema;
@@ -25,7 +26,7 @@ const dayOf = (d: Date) => d.toISOString().slice(0, 10);
 const sum = (...v: (number | undefined)[]) => (v.every((x) => x === undefined) ? undefined : v.reduce<number>((n, x) => n + (x ?? 0), 0));
 const clean = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
-type Owner = { userId: string; platform: SocialPlatform; account: string };
+type Owner = { userId: string; platform: AccountPlatform; account: string };
 type PostRow = { remoteId: string; url: string | null; title: string; kind: string; postedAt: Date; metrics: PostMetrics };
 
 async function save(o: Owner, days: { day: string; metrics: DayMetrics }[], posts: PostRow[]) {
@@ -112,12 +113,26 @@ export async function fetchInstagram(a: SocialAccount, now = new Date()): Promis
   await save(owner, [], posts);
 }
 
-/** Fetches the next Instagram account that is due. False when none is. */
+/** The last 90 days each time: it's one call, and YouTube still changes recent days. */
+export async function fetchYouTube(a: SocialAccount, now = new Date()): Promise<void> {
+  const auth = await authOf(a);
+  const today = dayOf(now);
+  const days = await channelDays(auth, dayOf(new Date(now.getTime() - 89 * DAY)), today);
+  const { subscribers, videos } = await channelVideos(auth, a.remoteId, today);
+  if (subscribers !== undefined) days.push({ day: today, metrics: { ...(days.at(-1)?.day === today ? days.pop()!.metrics : {}), followers: subscribers } });
+  await save(
+    { userId: a.userId, platform: "youtube", account: a.remoteId },
+    days,
+    videos.map(({ id, title, at, ...metrics }) => ({ remoteId: id, url: videoUrl(id, false), title, kind: "Video", postedAt: at, metrics })),
+  );
+}
+
+/** Fetches the next account that is due. False when none is. */
 export async function fetchNext(): Promise<boolean> {
   const due = db()
     .select({ id: socialAccounts.id })
     .from(socialAccounts)
-    .where(and(eq(socialAccounts.platform, "instagram"), eq(socialAccounts.needsReconnect, false), lte(socialAccounts.statsNextAt, sql`now()`)))
+    .where(and(inArray(socialAccounts.platform, ["instagram", "youtube"]), eq(socialAccounts.needsReconnect, false), lte(socialAccounts.statsNextAt, sql`now()`)))
     .orderBy(socialAccounts.statsNextAt)
     .limit(1)
     .for("update", { skipLocked: true });
@@ -127,12 +142,12 @@ export async function fetchNext(): Promise<boolean> {
   // Only while it's the same sign-in: one made meanwhile has already asked for a new fetch. (Postgres keeps finer times than JavaScript.)
   const set = (v: Partial<typeof socialAccounts.$inferInsert>) => db().update(socialAccounts).set(v).where(and(eq(socialAccounts.id, a.id), sql`date_trunc('milliseconds', ${socialAccounts.tokenAt}) = ${a.tokenAt.toISOString()}::timestamptz`));
   try {
-    await fetchInstagram(a);
+    await (a.platform === "youtube" ? fetchYouTube : fetchInstagram)(a);
     await set({ statsAt: new Date(), statsError: null, statsNextAt: new Date(Date.now() + DAY) });
   } catch (e) {
     const meta = e instanceof MetaError ? e : null;
     const refused = meta && noPermission(meta);
-    const error = refused ? "Instagram hasn't allowed Gen to read insights" : e instanceof NoAnswer ? "Instagram didn't answer" : meta ? meta.message.slice(0, 300) : "That failed on the server";
+    const error = refused ? "Instagram hasn't allowed Gen to read insights" : e instanceof NoAnswer ? `${SOCIAL[a.platform].label} didn't answer` : meta ? meta.message.slice(0, 300) : "That failed on the server";
     await set({ statsError: error, ...(meta?.badToken ? { needsReconnect: true } : {}), ...(refused ? { statsNextAt: new Date(Date.now() + DAY) } : {}) });
     console.error(`[social] analytics of account ${a.id} failed: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -162,9 +177,9 @@ export function startStats(): () => Promise<void> {
   };
 }
 
-export type StatsPost = PostRow & { platform: SocialPlatform; episode: { id: string; title: string } | null };
+export type StatsPost = PostRow & { platform: AccountPlatform; episode: { id: string; title: string } | null };
 export type AccountStats = {
-  platform: SocialPlatform;
+  platform: AccountPlatform;
   account: string;
   name: string;
   updatedAt: Date | null;
@@ -187,9 +202,9 @@ export async function analytics(userId: string, range: number): Promise<AccountS
       .innerJoin(socialAccounts, eq(socialAccounts.id, socialPosts.accountId))
       .where(eq(socialAccounts.userId, userId)),
   ]);
-  const episodeOf = new Map(sent.map((x) => [`${x.platform}:${statsId(x.platform, x.remoteId)}`, { id: x.id, title: x.title }]));
-  const keys = new Map<string, { platform: SocialPlatform; account: string }>();
-  for (const a of accounts) if (a.platform === "instagram") keys.set(`instagram:${a.remoteId}`, { platform: "instagram", account: a.remoteId });
+  const episodeOf = new Map(sent.map((x) => [`${accountPlatform(x.platform)}:${statsId(x.platform, x.remoteId)}`, { id: x.id, title: x.title }]));
+  const keys = new Map<string, { platform: AccountPlatform; account: string }>();
+  for (const a of accounts) if (a.platform === "instagram" || a.platform === "youtube") keys.set(`${a.platform}:${a.remoteId}`, { platform: a.platform, account: a.remoteId });
   for (const r of [...days, ...posts]) keys.set(`${r.platform}:${r.account}`, { platform: r.platform, account: r.account });
   keys.delete(`linkedin:${LINKEDIN_ACCOUNT}`);
   keys.set("linkedin", { platform: "linkedin", account: LINKEDIN_ACCOUNT });
@@ -212,11 +227,11 @@ export async function analytics(userId: string, range: number): Promise<AccountS
         title: r.title,
         kind: r.kind,
         postedAt: r.postedAt,
-        // LinkedIn's file has no total, only its parts.
+        // LinkedIn's file and YouTube have no total, only its parts.
         metrics: { ...r.metrics, interactions: r.metrics.interactions ?? sum(r.metrics.likes, r.metrics.comments, r.metrics.shares, r.metrics.saves) },
         episode: episodeOf.get(`${platform}:${r.remoteId}`) ?? null,
       })),
-      error: mine?.needsReconnect && platform === "instagram" ? "The Instagram sign-in ended" : (mine?.statsError ?? null),
+      error: mine?.needsReconnect && platform !== "linkedin" ? `The ${SOCIAL[platform].label} sign-in ended` : (mine?.statsError ?? null),
     };
   });
 }
@@ -229,5 +244,5 @@ export async function statsOf(userId: string, sent: { platform: SocialPlatform; 
   const ids = sent.flatMap((p) => statsId(p.platform, p.remoteId) ?? []);
   if (!ids.length) return new Map();
   const rows = await db().select().from(socialPostStats).where(and(eq(socialPostStats.userId, userId), inArray(socialPostStats.remoteId, ids)));
-  return new Map(sent.flatMap((p) => rows.filter((r) => r.platform === p.platform && r.remoteId === statsId(p.platform, p.remoteId)).map((r) => [p.platform, r.metrics] as const)));
+  return new Map(sent.flatMap((p) => rows.filter((r) => r.platform === accountPlatform(p.platform) && r.remoteId === statsId(p.platform, p.remoteId)).map((r) => [p.platform, r.metrics] as const)));
 }

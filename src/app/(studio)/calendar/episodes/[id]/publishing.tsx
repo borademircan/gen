@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Badge, Button, Field, Input, Select } from "@/components/ui";
 import type { PublishingView } from "@/lib/social/posts";
-import { ACTIVE, CANCELLABLE, localInput, POST_STATUSES, SOCIAL, SOCIAL_PLATFORMS, suggestedTime, type SocialPlatform } from "@/lib/social/shared";
+import { accountPlatform, ACTIVE, CANCELLABLE, localInput, POST_STATUSES, SOCIAL, SOCIAL_PLATFORMS, suggestedTime, type SocialPlatform } from "@/lib/social/shared";
 
 const REFRESH_MS = 10_000;
 const never = () => () => {};
@@ -14,7 +14,7 @@ const useInBrowser = () => useSyncExternalStore(never, () => true, () => false);
 
 type Props = { episodeId: string; publishOn: string | null; platforms: string[]; dirty: boolean; view: PublishingView };
 
-/** Posting the episode to Instagram, Facebook and LinkedIn, now or at a set time. */
+/** Posting the episode to Instagram, Facebook, LinkedIn and YouTube, now or at a set time. */
 export function Publishing(props: Props) {
   const { platforms, view } = props;
   const router = useRouter();
@@ -46,11 +46,12 @@ export function Publishing(props: Props) {
 function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Props & { platform: SocialPlatform }) {
   const router = useRouter();
   const { label } = SOCIAL[platform];
-  const accounts = view.accounts.filter((a) => a.platform === platform);
+  const accounts = view.accounts.filter((a) => a.platform === accountPlatform(platform));
   const post = view.posts.find((p) => p.platform === platform);
   const problem = view.problems[platform];
   const [accountId, setAccountId] = useState(post?.accountId ?? "");
   const [at, setAt] = useState(() => localInput(post?.status === "scheduled" ? new Date(post.scheduledAt) : suggestedTime(publishOn)));
+  const [altered, setAltered] = useState(post?.altered ?? false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const account = accounts.find((a) => a.id === accountId) ?? accounts[0];
@@ -67,10 +68,10 @@ function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Props & {
   const schedule = () => {
     const time = new Date(at);
     if (Number.isNaN(time.getTime())) return setError("Pick a day and time");
-    void send("schedule", "POST", { accountId: account?.id, at: time.toISOString() });
+    void send("schedule", "POST", { accountId: account?.id, at: time.toISOString(), altered });
   };
   const postNow = () => {
-    if (confirm(`Post this episode to ${account?.name} on ${label} now? Everyone who can see the account will see it.`)) void send("now", "POST", { accountId: account?.id });
+    if (confirm(`Post this episode to ${account?.name} on ${label} now? Everyone who can see the account will see it.`)) void send("now", "POST", { accountId: account?.id, altered });
   };
 
   const status = post && POST_STATUSES[post.status];
@@ -162,6 +163,12 @@ function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Props & {
                 Post now
               </Button>
             </div>
+            {accountPlatform(platform) === "youtube" && (
+              <label className="flex items-start gap-2 text-caption text-ink-muted">
+                <input type="checkbox" checked={altered} onChange={(e) => setAltered(e.target.checked)} className="mt-0.5 accent-accent" />
+                It shows AI-made or altered people, places or events that look real (YouTube asks you to say so, and labels the video)
+              </label>
+            )}
             {blocked && <p className="text-caption text-ink-muted">{blocked}</p>}
           </>
         ))}
