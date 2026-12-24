@@ -118,7 +118,7 @@ export async function checkKey(name: SecretName, value: string): Promise<CheckRe
       return { ok: null, message: `Facebook answered HTTP ${res.status}, so the key couldn't be confirmed. Saved anyway.` };
     }
     case "INSTAGRAM_APP":
-      if (!/^\d+:\w+$/.test(v)) return { ok: false, message: "Paste the Instagram app ID and secret with a colon between them: id:secret." };
+      if (!/^\d+:\w+(:\d+)?$/.test(v)) return { ok: false, message: "Paste the app ID, secret and configuration ID with colons between them: id:secret:configuration." };
       return { ok: null, message: "Saved. Instagram has no way to test it on its own: connecting your account will." };
     case "SMTP_URL":
       try {

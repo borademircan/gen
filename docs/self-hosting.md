@@ -43,14 +43,14 @@ An episode's **Publishing** section posts it to your own Instagram account and F
 
 What you need: Gen on a public `https` address (Meta downloads each file from it, through a signed link that ends after two hours), an Instagram **professional** account (business or creator, public), and a Facebook **Page** (Meta has no way to post to a personal profile).
 
-1. **Make the app.** On [developers.facebook.com/apps](https://developers.facebook.com/apps/), press Create app. For Instagram, Meta's guide picks the use case *Other* and the type *Business*, then adds the *Instagram* product. For the Page, the use case is *Manage everything on your Page*. If Meta won't put both in one app, make two: Gen keeps them apart.
-2. **Instagram.** In *Instagram → API setup with Instagram login*, add your account. Under *3. Set up Instagram business login*, add the redirect address shown on Gen's Keys page (`https://<your address>/api/social/instagram/callback`). Copy the **Instagram** app ID and secret from that page: they differ from the app's own.
+1. **Make the app.** On [developers.facebook.com/apps](https://developers.facebook.com/apps/), press Create app and pick the use cases *Manage messaging & content on Instagram* and *Manage everything on your Page*. The app has to belong to a business portfolio. If Meta won't put both in one app, make two: Gen keeps them apart.
+2. **Instagram.** Open the Instagram use case, then *API setup with Unified login*. Press *Create new configuration*, and save the redirect address shown on Gen's Keys page (`https://<your address>/api/social/instagram/callback`) under *Redirect URL*. Copy the configuration's ID, and the app ID and secret from *App settings → Basic*. (An older app may have *API setup with Instagram login* instead: add the same redirect address there and copy the **Instagram** app ID and secret from that page. It has no configuration.)
 3. **Facebook.** In the Facebook Login settings, add `https://<your address>/api/social/facebook/callback` as a valid OAuth redirect address. Copy the app ID and secret from *App settings → Basic*. If the app has *Facebook Login for Business*, also make a configuration there (user access token, with `pages_show_list`, `pages_read_engagement`, `pages_manage_posts` and `pages_manage_engagement`) and copy its ID.
-4. **In Gen**, on the Keys page, save *Instagram app* as `id:secret` and *Facebook app* as `id:secret` (or `id:secret:configuration`). Then press **Connect** under Posting accounts for each, and leave every permission on.
+4. **In Gen**, on the Keys page, save *Instagram app* and *Facebook app* as `id:secret:configuration` (or `id:secret` for an app without a configuration). Then press **Connect** under Posting accounts for each, and leave every permission on.
 
 - While the app is in Development mode, Meta shows its test posts only to people with a role on the app. Switch it to Live for everyone to see them.
 - Meta's access-levels page says an app used only by people with a role on it needs no App Review; its Instagram guide is less clear, so it may still ask.
-- The Instagram sign-in lasts 60 days and the worker renews it. When one ends anyway, the Keys page says so: connect again.
+- A sign-in through Unified login lasts as long as its configuration says (Meta's default is without end). One through Instagram login lasts 60 days and the worker renews it. When one ends anyway, the Keys page says so: connect again.
 - Posts go out only while the worker runs. One that is more than two hours late isn't sent. If Facebook doesn't answer, Gen asks you to look before anything is sent again.
 
 ## Claude (assistant and script writer)

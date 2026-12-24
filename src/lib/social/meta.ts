@@ -1,7 +1,9 @@
 import { createHmac } from "node:crypto";
 
 // Meta's Graph API, only the calls posting needs. Checked against Meta's docs in December 2026 (v27.0).
-// Instagram goes through "Instagram API with Instagram Login", so it needs no Facebook Page.
+// Instagram has two ways in, and neither needs a Facebook Page:
+// - Unified login, the only one newer Meta apps get: a Facebook Login for Business configuration, on graph.facebook.com.
+// - Instagram login, for older apps: a list of permissions, on graph.instagram.com.
 
 const VERSION = "v27.0";
 const FB = `https://graph.facebook.com/${VERSION}`;
@@ -71,9 +73,10 @@ async function call(url: string, init: RequestInit = {}, timeoutMs = 60_000): Pr
   return body;
 }
 
-/** `proof`: the app secret, for Facebook apps set to require it on every call. */
+/** `appSecret`: signs each call on graph.facebook.com. An Instagram account has it only when it came in through Unified login. */
 export type Auth = { token: string; appSecret?: string };
 
+const igHost = (a: Auth) => (a.appSecret ? FB : IG);
 const proofOf = (a: Auth): Record<string, string> => (a.appSecret ? { appsecret_proof: createHmac("sha256", a.appSecret).update(a.token).digest("hex") } : {});
 const get = (url: string, params: Record<string, string>, a: Auth) =>
   call(`${url}?${new URLSearchParams({ ...params, ...proofOf(a) })}`, { headers: { authorization: `Bearer ${a.token}` } });
@@ -97,11 +100,25 @@ export type Connected = { remoteId: string; name: string; token: string; expires
 
 export function loginUrl(platform: "instagram" | "facebook", app: App, redirectUri: string, state: string): string {
   const q = new URLSearchParams({ client_id: app.id, redirect_uri: redirectUri, response_type: "code", ...(app.configId ? { config_id: app.configId } : { scope: SCOPES[platform].join(",") }), state });
-  return platform === "instagram" ? `https://www.instagram.com/oauth/authorize?${q}` : `https://www.facebook.com/${VERSION}/dialog/oauth?${q}`;
+  return platform === "instagram" && !app.configId ? `https://www.instagram.com/oauth/authorize?${q}` : `https://www.facebook.com/${VERSION}/dialog/oauth?${q}`;
+}
+
+/** Swaps Unified login's one-time code for a token, and names the Instagram accounts it covers. */
+async function connectUnified(app: App, redirectUri: string, code: string): Promise<Connected[]> {
+  const swap = (extra: Record<string, string>) => call(`${FB}/oauth/access_token?${new URLSearchParams({ client_id: app.id, client_secret: app.secret, code, ...extra })}`);
+  // Meta's Unified login page leaves the redirect address out; its general login page requires it. A refusal over it gets the other form.
+  const r = await swap({ redirect_uri: redirectUri }).catch((e: unknown) => {
+    if (e instanceof MetaError && /redirect_uri/i.test(e.message)) return swap({});
+    throw e;
+  });
+  const token = idOf(r, "access_token");
+  const list = (await get(`${FB}/me/assigned_instagram_accounts`, { fields: "id,username" }, { token, appSecret: app.secret })).data;
+  return (Array.isArray(list) ? (list as Json[]) : []).map((a) => ({ remoteId: idOf(a), name: `@${str(a.username)}`, token, expiresAt: until(r.expires_in) }));
 }
 
 /** Swaps Instagram's one-time code for a 60-day token, and names the account. */
 export async function connectInstagram(app: App, redirectUri: string, code: string): Promise<Connected[]> {
+  if (app.configId) return connectUnified(app, redirectUri, code);
   const short = unwrap(
     await call("https://api.instagram.com/oauth/access_token", {
       method: "POST",
@@ -142,17 +159,17 @@ export type OutFile = { type: "image" | "video"; url: string; coverUrl?: string 
 /** Nothing is public yet after this: Instagram only fetches and prepares the file. */
 export async function igContainer(a: Auth, igId: string, file: OutFile, caption: string): Promise<string> {
   const media: Record<string, string> = file.type === "video" ? { media_type: "REELS", video_url: file.url, ...(file.coverUrl ? { cover_url: file.coverUrl } : {}) } : { image_url: file.url };
-  return idOf(await post(`${IG}/${igId}/media`, { ...media, caption }, a));
+  return idOf(await post(`${igHost(a)}/${igId}/media`, { ...media, caption }, a));
 }
 
 export type ContainerState = "IN_PROGRESS" | "FINISHED" | "ERROR" | "EXPIRED" | "PUBLISHED";
 export async function igContainerState(a: Auth, containerId: string): Promise<{ state: ContainerState; detail: string }> {
-  const r = await get(`${IG}/${containerId}`, { fields: "status_code,status" }, a);
+  const r = await get(`${igHost(a)}/${containerId}`, { fields: "status_code,status" }, a);
   return { state: str(r.status_code) as ContainerState, detail: str(r.status) };
 }
 
-export const igPublish = async (a: Auth, igId: string, containerId: string) => idOf(await post(`${IG}/${igId}/media_publish`, { creation_id: containerId }, a, 120_000));
-export const igLink = async (a: Auth, mediaId: string) => str((await get(`${IG}/${mediaId}`, { fields: "permalink" }, a)).permalink) || null;
+export const igPublish = async (a: Auth, igId: string, containerId: string) => idOf(await post(`${igHost(a)}/${igId}/media_publish`, { creation_id: containerId }, a, 120_000));
+export const igLink = async (a: Auth, mediaId: string) => str((await get(`${igHost(a)}/${mediaId}`, { fields: "permalink" }, a)).permalink) || null;
 
 // ---------- Facebook Page: one call makes the post public ----------
 
@@ -172,4 +189,4 @@ export async function fbVideoState(a: Auth, videoId: string): Promise<{ state: "
 }
 
 /** A comment as the account itself, under its own post. */
-export const comment = async (platform: "instagram" | "facebook", a: Auth, postId: string, message: string) => idOf(await post(`${platform === "instagram" ? IG : FB}/${postId}/comments`, { message }, a));
+export const comment = async (platform: "instagram" | "facebook", a: Auth, postId: string, message: string) => idOf(await post(`${platform === "instagram" ? igHost(a) : FB}/${postId}/comments`, { message }, a));

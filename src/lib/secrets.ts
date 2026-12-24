@@ -49,7 +49,7 @@ export const SECRET_DEFS = {
   },
   INSTAGRAM_APP: {
     label: "Instagram app",
-    help: "Optional. Posts episodes to your Instagram. From your own app on developers.facebook.com → Instagram → API setup with Instagram login: paste the Instagram app ID and secret as id:secret (with the colon between them). Then connect the account under Posting accounts.",
+    help: "Optional. Posts episodes to your Instagram. From your own app on developers.facebook.com → Instagram → API setup with Unified login: paste the app ID, the app secret (App settings → Basic) and the configuration ID as id:secret:configuration. An older app with Instagram login takes its Instagram app ID and secret as id:secret. Then connect the account under Posting accounts.",
   },
   FACEBOOK_APP: {
     label: "Facebook app",
@@ -134,8 +134,8 @@ function validate(name: SecretName, value: string): string {
   if (!v) throw new SecretsError("Enter a value");
   if (v.length > 1000) throw new SecretsError("That's too long to be an API key");
   if (/\s/.test(v)) throw new SecretsError("Keys can't contain spaces or line breaks");
-  if ((name === "INSTAGRAM_APP" && !/^\d+:\w+$/.test(v)) || (name === "FACEBOOK_APP" && !/^\d+:\w+(:\d+)?$/.test(v))) {
-    throw new SecretsError("Paste the app ID and the app secret with a colon between them: id:secret");
+  if ((name === "INSTAGRAM_APP" || name === "FACEBOOK_APP") && !/^\d+:\w+(:\d+)?$/.test(v)) {
+    throw new SecretsError("Paste the app ID and the app secret with a colon between them: id:secret, or id:secret:configuration");
   }
   if (name === "SMTP_URL") {
     let u: URL;

@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { canServeMeta, mediaLink, openMediaLink } from "./link";
-import { connectInstagram, fbPhoto, igPublish, loginUrl, MetaError, NoAnswer, parseMeta } from "./meta";
+import { comment, connectInstagram, fbPhoto, igPublish, loginUrl, MetaError, NoAnswer, parseMeta } from "./meta";
 import { afterPublishError, backoff } from "./runner";
 import { localInput, mediaProblem, suggestedTime, type MediaFile } from "./shared";
 
@@ -90,6 +90,21 @@ describe("Meta's answers", () => {
     expect(q("77").get("config_id")).toBe("77");
     expect(q("77").has("scope")).toBe(false);
     expect(q("77").has("client_secret")).toBe(false);
+  });
+  it("connects Instagram through Unified login, and posts on that host", async () => {
+    const app = { id: "1", secret: "s", configId: "77" };
+    const login = new URL(loginUrl("instagram", app, "https://x/cb", "st"));
+    expect(login.host).toBe("www.facebook.com");
+    expect(login.searchParams.get("config_id")).toBe("77");
+    expect(login.searchParams.get("state")).toBe("st");
+    const fetched = vi.fn(async (url: string) =>
+      Response.json(url.includes("/oauth/") ? (url.includes("redirect_uri") ? { error: { message: "redirect_uri isn't allowed here", code: 100 } } : { access_token: "t" }) : url.includes("assigned_instagram_accounts") ? { data: [{ id: "178", username: "me" }] } : { id: "9" }),
+    );
+    vi.stubGlobal("fetch", fetched);
+    expect(await connectInstagram(app, "https://x/cb", "code")).toEqual([{ remoteId: "178", name: "@me", token: "t", expiresAt: null }]);
+    await comment("instagram", { token: "t", appSecret: "s" }, "5", "Hi");
+    await comment("instagram", { token: "t" }, "5", "Hi");
+    expect(fetched.mock.calls.slice(-2).map(([url]) => new URL(url).host)).toEqual(["graph.facebook.com", "graph.instagram.com"]);
   });
   it("refuses an Instagram sign-in without permission to publish", async () => {
     vi.stubGlobal("fetch", answer({ data: [{ access_token: "t", user_id: "1", permissions: "instagram_business_basic" }] }));

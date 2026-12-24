@@ -12,7 +12,7 @@ import { CANCELLABLE, SOCIAL, type AccountView, type SocialPlatform } from "./sh
 const { socialAccounts, socialPosts } = schema;
 export type SocialAccount = typeof socialAccounts.$inferSelect;
 
-/** The Meta app saved on the Keys page as id:secret, or id:secret:configuration for a Facebook business app. */
+/** The Meta app saved on the Keys page as id:secret, or id:secret:configuration for an app with Facebook Login for Business. */
 export async function appFor(platform: SocialPlatform): Promise<App | null> {
   await refreshSecrets();
   const v = secret(platform === "instagram" ? "INSTAGRAM_APP" : "FACEBOOK_APP");
@@ -26,8 +26,10 @@ export const redirectUri = (platform: SocialPlatform) => `${env().APP_URL.replac
 const sealName = (a: { userId: string; platform: string; remoteId: string }) => `social:${a.userId}:${a.platform}:${a.remoteId}`;
 
 export async function authOf(a: SocialAccount): Promise<Auth> {
-  const app = a.platform === "facebook" ? await appFor("facebook") : null;
-  return { token: unseal(sealName(a), a.tokenCipher), appSecret: app?.secret };
+  const app = await appFor(a.platform);
+  // Instagram's own login (no configuration) is on another host and isn't signed.
+  const signed = a.platform === "facebook" || app?.configId;
+  return { token: unseal(sealName(a), a.tokenCipher), appSecret: signed ? app?.secret : undefined };
 }
 
 /** Finishes a sign-in at Instagram or Facebook. Returns the names of what was connected. */
@@ -35,7 +37,7 @@ export async function connect(user: User, platform: SocialPlatform, code: string
   const app = await appFor(platform);
   if (!app) throw new InputError(`Save your ${SOCIAL[platform].label} app on this page first`);
   const found: Connected[] = await (platform === "instagram" ? connectInstagram : connectFacebook)(app, redirectUri(platform), code);
-  if (!found.length) throw new InputError("Facebook gave no Page you can post to. Connect again and pick your Page in Facebook's window.");
+  if (!found.length) throw new InputError(platform === "facebook" ? "Facebook gave no Page you can post to. Connect again and pick your Page in Facebook's window." : "Meta gave no Instagram account. Connect again and pick your account in Meta's window; it has to be a business or creator account.");
   for (const c of found) {
     const row = { name: c.name, tokenCipher: seal(sealName({ userId: user.id, platform, remoteId: c.remoteId }), c.token), tokenAt: new Date(), tokenExpiresAt: c.expiresAt, needsReconnect: false };
     await db()
@@ -61,8 +63,9 @@ export async function disconnect(user: User, id: string): Promise<void> {
   });
 }
 
-/** Worker, hourly: Instagram tokens last 60 days, so ones in their last 30 are renewed. */
+/** Worker, hourly: tokens of Instagram's own login last 60 days, so ones in their last 30 are renewed. Unified login has no renewal. */
 export async function renewTokens(): Promise<void> {
+  if ((await appFor("instagram"))?.configId) return;
   const due = await db()
     .select()
     .from(socialAccounts)
