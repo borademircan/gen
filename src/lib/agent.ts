@@ -46,9 +46,11 @@ import { setPrivateItems } from "@/lib/private";
 import { PRIVATE_KINDS } from "@/lib/private-shared";
 import { createBlenderModel, createThreePage, getThreePage, makeThreePageVideo, screenshotThreePage } from "@/lib/three/pages";
 import { changeWebPage, createWebPage, getWebPage, listWebPages, type WebPage } from "@/lib/webpages/pages";
+import { searchEffects } from "@/lib/effects";
 import { importStock, searchStock } from "@/lib/stock";
-import { IMAGE_EFFECTS, indexToPlaceAfter } from "@/lib/studio-timeline";
+import { IMAGE_EFFECTS, indexToPlaceAfter, SOUND_KINDS } from "@/lib/studio-timeline";
 import {
+  addEffectSound,
   addLibrarySound,
   addOverlay,
   updateOverlay,
@@ -69,6 +71,7 @@ import {
   studioProjectSummary,
   updateProjectScene,
   updateProjectSettings,
+  setProjectTrack,
   updateProjectSound,
 } from "@/lib/studio";
 
@@ -156,7 +159,9 @@ Boards (the Canvas): a board is a pipeline of connected nodes. Look at them with
 Studio (video projects: scenes on a timeline): see them with list_studio_projects and get_studio_project; link one as [name](/studio/<id>). When the person is on a Studio page, that's the project they mean.
 - For stock footage or photos for a scene, use search_stock (Pexels, free) and offer 3–6 numbered choices, each with its thumbnail as a Markdown image ![short description](thumb), its length for videos, and the creator. Search with concrete visual words from the scene's name and description. Then wait for the person to pick.
 - Several changes at once: when there's more than one change to make (scenes, sounds, overlays, new library scenes or sounds, project settings), make them all in one edit_studio_project call, not one tool call each; it's faster. Use the single tools only for a single change.
-- Editing what's there: update_studio_scene also trims a library video (startInClipS) and sets its own sound (clipVolume), and for any scene sets how loud the voice-over (voiceLevel) and music (musicLevel) are while it shows, e.g. music down under a talking clip and up in the next scene; to change a track everywhere, use its volume instead; change_studio_sound moves, trims, fades, sets the volume of or removes a voice-over or music track; update_studio_project renames it or changes its ratio or resolution. To join two scenes smoothly with a generated clip, quote_studio_clip mode "bridge".
+- Editing what's there: update_studio_scene also trims a library video (startInClipS) and sets its own sound (clipVolume), and for any scene sets how loud the voice-over (voiceLevel) and music (musicLevel) are while it shows, e.g. music down under a talking clip and up in the next scene; to change a track everywhere, use its volume instead; change_studio_sound moves, trims, fades, sets the volume of or removes a sound, or puts it on another sound track; update_studio_project renames it or changes its ratio or resolution. To join two scenes smoothly with a generated clip, quote_studio_clip mode "bridge".
+- Sound effects: search_sound_effects finds them (free; short concrete words like "door slam", "whoosh", "crowd murmur"), and add_studio_effect puts one at startS. When asked to add effects, choose them yourself from the titles and lengths and add them at the moments they belong to (scene startS plus the moment in the scene); don't ask the person to pick each one, but say what you added and where, so they can swap any. You can't hear them: say so if it matters. Searches are limited per day without an Openverse key, so search once per kind of sound and reuse an effect that fits twice. Keep effects under a voice-over quieter (volume ~0.3–0.6). If a sound comes back with a credit, tell the person that line has to be published with the video.
+- Sound tracks: every project has one track each for voice-over, music and sound effects. When sounds of one kind overlap or need separating, add a track with set_studio_track and put sounds on it by trackId.
 - Overlays: add_studio_overlay has Claude write animated text or graphics (an HTML page with a see-through background) laid over the video from startS for lengthS seconds, over whatever scenes show then. Free, no quote needed. change_studio_overlay changes one (Claude edits it), moves it or removes it.
 - add_stock_to_studio puts the picked one in the project: mode "replace" swaps scene \`index\` (keeping its place and length), "after" inserts a new scene after scene \`index\`, "end" appends. It's free, but only do it once the person has chosen. Scene indexes count from 0; when talking to the person, call scene 0 "scene 1".
 
@@ -177,7 +182,7 @@ Making a whole video from a script (in a Studio project: the open one, or create
 2. Lay out the free parts: add_studio_scene for title cards, library items and placeholders (a dark color screen with the scene's description, to be replaced), stock via search_stock choices + add_stock_to_studio. Set lengths, order (moveTo), transitions and image camera moves (Ken Burns keeps stills alive) together in one edit_studio_project call.
 3. Paid parts each get their own quote: quote_studio_clip for a generated clip (mode "animate" on an image scene, or "new"; to replace a placeholder, make it "new" after it, and remove the placeholder only once the clip has started). Quote the parts that don't depend on each other together, so the person can approve them one by one or all at once; a part that needs another's result (a bridge next to a new clip) waits until that one is done. Scene indexes are the ones in the timeline now: give clips that follow each other the same index, in order.
 4. Voice-over: one quote_studio_voice per line, placed at its scene's startS (get_studio_project); quote them together too. Use one voice for the whole video. Keep each line shorter than its scene; lengthen the scene if needed.
-5. Music: library audio with add_studio_sound (free), or quote_studio_music for the whole length (volume ~0.35 under a voice-over). Use engine \"suno\" when the person asks for Suno or for a song with singing.
+5. Music and sound effects: effects as described above; music from library audio with add_studio_sound (free), or quote_studio_music for the whole length (volume ~0.35 under a voice-over). Use engine \"suno\" when the person asks for Suno or for a song with singing.
 6. Text and graphics over the picture (titles, lower thirds, captions, callouts): add_studio_overlay, free, over any scene (stock, library or generated). Describe the text exactly, the look and the motion.
 7. When everything is made (get_studio_project shows no pending parts), offer render_studio_project (free). Link the project as [name](/studio/<id>).`;
 
@@ -215,6 +220,8 @@ const sceneChangeShape = {
 const soundChangeShape = {
   projectId: id,
   index: z.number().int().min(0),
+  trackId: id.optional().describe("Move it to this added sound track (from the project's tracks)"),
+  kind: z.enum(SOUND_KINDS).optional().describe("Without trackId: move it to this kind's own track"),
   name: z.string().max(80).optional(),
   startS: z.number().min(0).optional(),
   lengthS: z.number().min(0.1).optional(),
@@ -249,12 +256,32 @@ const newSceneShape = {
 const newSoundShape = {
   projectId: id,
   assetId: id,
-  kind: z.enum(["voice", "music"]),
+  kind: z.enum(SOUND_KINDS),
+  trackId: id.optional().describe("An added sound track of that kind (from the project's tracks); left out, the kind's own track"),
+  name: z.string().min(1).max(80).optional(),
   startS: z.number().min(0),
   lengthS: z.number().min(0.1).optional(),
   volume: z.number().min(0).max(2).optional().describe("1 = as recorded; music under a voice ~0.3–0.4"),
   fadeInS: z.number().min(0).max(10).optional(),
   fadeOutS: z.number().min(0).max(10).optional(),
+};
+const newEffectShape = {
+  projectId: id,
+  effectId: id.describe("The id from search_sound_effects"),
+  trackId: id.optional().describe("An added sound effects track (from the project's tracks); left out, the main one"),
+  name: z.string().min(1).max(80).optional(),
+  startS: z.number().min(0),
+  lengthS: z.number().min(0.1).optional().describe("Plays only this much of it; the whole sound when left out"),
+  volume: z.number().min(0).max(2).optional().describe("1 = as recorded (the default)"),
+  fadeInS: z.number().min(0).max(10).optional(),
+  fadeOutS: z.number().min(0).max(10).optional(),
+};
+const trackShape = {
+  projectId: id,
+  trackId: id.optional().describe("An added track to rename or remove; leave out to add a new one"),
+  kind: z.enum(SOUND_KINDS).optional().describe("New track: what it holds"),
+  name: z.string().min(1).max(40).optional(),
+  remove: z.boolean().optional(),
 };
 const projectChangeShape = { projectId: id, name: z.string().min(1).max(80).optional(), ratio: z.enum(["16:9", "9:16", "1:1"]).optional(), resolution: z.enum(["720p", "1080p"]).optional() };
 
@@ -271,6 +298,8 @@ const studioEdit = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("change_studio_overlay"), ...inBatch(overlayChangeShape) }),
   z.object({ tool: z.literal("add_studio_scene"), ...inBatch(newSceneShape) }),
   z.object({ tool: z.literal("add_studio_sound"), ...inBatch(newSoundShape) }),
+  z.object({ tool: z.literal("add_studio_effect"), ...inBatch(newEffectShape) }),
+  z.object({ tool: z.literal("set_studio_track"), ...inBatch(trackShape) }),
   z.object({ tool: z.literal("update_studio_project"), ...inBatch(projectChangeShape) }),
 ]);
 const studioEdits = z.array(studioEdit).min(1).max(40);
@@ -406,7 +435,7 @@ const TOOLS = {
   },
   list_studio_projects: { description: "Lists your Studio video projects: id, name, number of scenes and length.", shape: {} },
   get_studio_project: {
-    description: "Gets one Studio project: its scenes in order (index from 0, type, name, length, description), transitions and sounds.",
+    description: "Gets one Studio project: its scenes in order (index from 0, type, name, length, description), transitions, sounds and added sound tracks.",
     shape: { projectId: id },
   },
   search_stock: {
@@ -444,7 +473,7 @@ const TOOLS = {
     shape: sceneChangeShape,
   },
   change_studio_sound: {
-    description: "Changes sound index (from get_studio_project's sounds): move it (startS), its length, where in the track it starts (startInTrackS, skips the beginning), volume, fades, name, or removes it. Free. Returns the project.",
+    description: "Changes sound index (from get_studio_project's sounds): move it (startS), its length, where in the track it starts (startInTrackS, skips the beginning), volume, fades, name, the sound track it's on, or removes it. Free. Returns the project.",
     shape: soundChangeShape,
   },
   update_studio_project: {
@@ -453,7 +482,7 @@ const TOOLS = {
   },
   edit_studio_project: {
     description:
-      "Makes several changes to one Studio project in one call, instead of one tool call per change. Each edit is { tool, …that tool's arguments without projectId }, where tool is update_studio_scene, change_studio_sound, change_studio_overlay, add_studio_scene, add_studio_sound or update_studio_project. Every index means the project as it was before this call (from get_studio_project), so removing or adding a scene doesn't shift the others' indexes; moveTo positions and new scenes are placed in list order. If an edit fails, the ones before it stay made and the rest aren't made. Free. Returns the project.",
+      "Makes several changes to one Studio project in one call, instead of one tool call per change. Each edit is { tool, …that tool's arguments without projectId }, where tool is update_studio_scene, change_studio_sound, change_studio_overlay, add_studio_scene, add_studio_sound, add_studio_effect, set_studio_track or update_studio_project. Every index means the project as it was before this call (from get_studio_project), so removing or adding a scene doesn't shift the others' indexes; moveTo positions and new scenes are placed in list order. If an edit fails, the ones before it stay made and the rest aren't made. Free. Returns the project.",
     shape: { projectId: id, edits: studioEdits },
   },
   delete_studio_project: {
@@ -477,8 +506,21 @@ const TOOLS = {
   },
   list_library_audio: { description: "Lists library audio (uploads and voices made before) to use as a voice-over or music: id, label, length.", shape: {} },
   add_studio_sound: {
-    description: "Puts library audio (list_library_audio) on a project's voice-over or music lane at startS seconds. Free. Returns the project.",
+    description: "Puts library audio (list_library_audio) on a project's voice-over, music or sound effects track at startS seconds. Free. Returns the project.",
     shape: newSoundShape,
+  },
+  search_sound_effects: {
+    description:
+      "Searches free sound effects (Freesound recordings through Openverse, licences that allow commercial use). Free. Returns each one's id (for add_studio_effect), title, length, creator, licence, page, and credit: a line that has to be published with the video, only when the licence asks for one.",
+    shape: { query: z.string().min(1).max(200).describe("Short concrete words, e.g. 'door slam', 'camera shutter', 'rain on window'"), page: z.number().int().min(1).max(10).optional().describe("For more results") },
+  },
+  add_studio_effect: {
+    description: "Copies a sound effect from search_sound_effects into the library and puts it on a project's sound effects track at startS seconds. Free. Returns the project.",
+    shape: newEffectShape,
+  },
+  set_studio_track: {
+    description: "Adds a sound track to a project (kind and name), or renames or removes an added one by trackId; a removed track's sounds move to their kind's own track. Free. Returns the project, with its tracks and their ids.",
+    shape: trackShape,
   },
   quote_studio_clip: {
     description:
@@ -1208,6 +1250,8 @@ const STUDIO_EDIT_RUN = {
   change_studio_overlay: updateOverlay,
   add_studio_scene: addSceneToProject,
   add_studio_sound: addLibrarySound,
+  add_studio_effect: addEffectSound,
+  set_studio_track: setProjectTrack,
   update_studio_project: updateProjectSettings,
 } as const;
 /** The part of the timeline each edit's index points into. */
@@ -1361,6 +1405,16 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
         return json((await studioAudio(40)).map((a) => ({ id: a.id, label: a.label, lengthS: a.durationS })));
       case "add_studio_sound":
         await addLibrarySound(ctx.user, String(input.projectId ?? ""), input);
+        return json(await studioProjectSummary(ctx.user, String(input.projectId)));
+      case "search_sound_effects": {
+        const r = await searchEffects({ q: input.query, page: input.page });
+        return json({ more: r.more, items: r.items.map((x) => ({ id: x.id, title: x.title, lengthS: x.durationS, creator: x.creator, license: x.license, page: x.pageUrl, ...(x.credit ? { credit: x.credit } : {}) })) });
+      }
+      case "add_studio_effect":
+        await addEffectSound(ctx.user, String(input.projectId ?? ""), input);
+        return json(await studioProjectSummary(ctx.user, String(input.projectId)));
+      case "set_studio_track":
+        await setProjectTrack(ctx.user, String(input.projectId ?? ""), input);
         return json(await studioProjectSummary(ctx.user, String(input.projectId)));
       case "change_studio_sound":
         await updateProjectSound(ctx.user, String(input.projectId ?? ""), input);

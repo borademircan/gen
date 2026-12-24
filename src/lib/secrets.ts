@@ -43,6 +43,10 @@ export const SECRET_DEFS = {
     label: "Pexels API key",
     help: "Optional. Stock photos and videos in Studio. Free from pexels.com/api (sign in, then Your API key).",
   },
+  OPENVERSE_KEY: {
+    label: "Openverse key",
+    help: "Optional. More sound effect searches in Studio (a few a day work without it). Free: register at api.openverse.org, confirm the email, then paste client_id:client_secret (with the colon between them).",
+  },
   SMTP_URL: {
     label: "Email (SMTP URL)",
     help: "Sends sign-in links. Format: smtps://<user>:<your password>@<smtp host>:465",

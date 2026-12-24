@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import type { AssetView, GenerationView } from "@/lib/generations";
 import { estimateVideoMicros, formatUsd, MICROS } from "@/lib/pricing";
+import type { EffectItem } from "@/lib/effects";
 import type { StockItem } from "@/lib/stock";
 import type { AnimationScene, MediaItem, SoundItem, StudioProject } from "@/lib/studio";
 import {
@@ -12,6 +13,7 @@ import {
   MAX_OVERLAYS,
   MAX_SCENE_S,
   MAX_SOUNDS,
+  MAX_TRACKS,
   MIN_SCENE_S,
   RATIOS,
   RESOLUTIONS,
@@ -20,19 +22,24 @@ import {
   TRANSITIONS,
   IMAGE_EFFECTS,
   effectView,
+  laneKeyOf,
   outputSize,
   overlap,
   overlayDoc,
   sceneAt,
   sceneStarts,
   snapToFrame,
+  soundLanes,
   timecode,
   totalLength,
+  withoutTrack,
   type ImageEffect,
   type Overlay,
   type Scene,
   type Sound,
+  type SoundKind,
   type Timeline,
+  type Track,
 } from "@/lib/studio-timeline";
 import { laneLevelAt, laneLevels } from "@/lib/studio-sound";
 import { CLOCK_JS } from "@/lib/animation/clock";
@@ -50,7 +57,7 @@ import { IconLink, Select, Slider, Spinner, IconButton as UiButton, cn } from "@
 import { PrivateToggle } from "../private-toggle";
 
 type Sel = { k: "s" | "t" | "a" | "o"; i: number } | null;
-type Modal = null | { step: "menu" } | { step: "pick"; type: "video" | "image"; replace?: number } | { step: "sound" } | { step: "overlay" };
+type Modal = null | { step: "menu" } | { step: "pick"; type: "video" | "image"; replace?: number } | { step: "sound" } | { step: "tracks" } | { step: "overlay" };
 
 const newId = () => crypto.randomUUID().slice(0, 13);
 /** Whether the dock (controls, timeline, footer) was last hidden. */
@@ -120,11 +127,12 @@ const isTyping = (el: EventTarget | null) => el instanceof HTMLElement && !!el.c
 const assetOf = (s: Scene) => (s.type === "video" || s.type === "image" ? s.assetId : undefined);
 /** The shortest piece a sound can be trimmed or split to. */
 const MIN_SOUND_S = 0.1;
-const SOUND_LABEL: Record<Sound["kind"], string> = { voice: "Voice-over", music: "Music" };
-const SOUND_COLOR: Record<Sound["kind"], string> = { voice: tint("var(--color-port-audio)"), music: tint("var(--color-port-text)") };
-// Where the sound lanes sit on the timeline, under the scenes.
-const LANE_TOP: Record<Sound["kind"], number> = { voice: 74, music: 94 };
-const OVERLAY_TOP = 114;
+const SOUND_LABEL: Record<SoundKind, string> = { voice: "Voice-over", music: "Music", effect: "Sound effect" };
+const SOUND_ICON: Record<SoundKind, IconName> = { voice: "mic", music: "music", effect: "volume" };
+const SOUND_COLOR: Record<SoundKind, string> = { voice: tint("var(--color-port-audio)"), music: tint("var(--color-port-text)"), effect: tint("var(--color-port-lora)") };
+// Under the scenes on the timeline: one row per sound track, then the overlays.
+const FIRST_LANE_TOP = 74;
+const LANE_STEP = 20;
 const OVERLAY_COLOR = tint("var(--color-port-image)");
 
 /** Studio: scenes on a timeline, transitions between them, trim to the frame, render with the worker. */
@@ -222,7 +230,10 @@ export function StudioEditor({
   const starts = useMemo(() => sceneStarts(tl), [tl]);
   const total = useMemo(() => totalLength(tl), [tl]);
   const clipVolume = (sc: Scene) => (sc.type === "video" ? (sc.volume ?? 1) : 0);
-  const lanes = useMemo(() => ({ voice: laneLevels(tl, "voice"), music: laneLevels(tl, "music") }), [tl]);
+  const lanes = useMemo(() => ({ voice: laneLevels(tl, "voice"), music: laneLevels(tl, "music"), effect: laneLevels(tl, "effect") }), [tl]);
+  const rows = soundLanes(tl);
+  const laneTop = (x: Sound) => FIRST_LANE_TOP + LANE_STEP * rows.findIndex((l) => l.key === laneKeyOf(x, tl));
+  const overlayTop = FIRST_LANE_TOP + LANE_STEP * rows.length;
   const soundEnd = useMemo(() => tl.sounds.reduce((m, so) => Math.max(m, so.start + so.d), 0), [tl.sounds]);
   const overlayEnd = useMemo(() => tl.overlays.reduce((m, o) => Math.max(m, o.start + o.d), 0), [tl.overlays]);
   const [W, H] = outputSize(tl);
@@ -527,7 +538,7 @@ export function StudioEditor({
 
   function splitSound(k: number) {
     const x = tl.sounds[k];
-    const what = x.kind === "voice" ? "voice-over" : "music";
+    const what = SOUND_LABEL[x.kind].toLowerCase();
     if (!x.assetId) return setNote(`Wait for the ${what} to finish before splitting it.`);
     if (tl.sounds.length >= MAX_SOUNDS) return setNote(`A video can have at most ${MAX_SOUNDS} sounds.`);
     const local = snapToFrame(tRef.current - x.start);
@@ -879,6 +890,8 @@ export function StudioEditor({
         : { tone: "text-ink-muted", text: "It's being made. It plays here when it's done." };
     if (so && so.start >= total) return { tone: "text-warning", text: "It starts after the video ends, so it won't be heard." };
     if (ov && ov.start >= total) return { tone: "text-warning", text: "It starts after the video ends, so it won't be seen." };
+    const credit = so?.assetId ? audioById.get(so.assetId)?.credit : undefined;
+    if (credit) return { tone: "text-ink-muted", text: `Publish this credit with the video: ${credit}` };
     return null;
   })();
 
@@ -1062,7 +1075,8 @@ export function StudioEditor({
               <div className="flex items-center gap-0.5">
                 <UiButton icon="undo" label="Undo (⌘Z)" variant="ghost" size="sm" onClick={undo} disabled={!history.past.length} />
                 <UiButton icon="redo" label="Redo (⇧⌘Z)" variant="ghost" size="sm" onClick={redo} disabled={!history.future.length} />
-                <UiButton icon="music" label="Add a voice-over or music at the playhead" variant="ghost" size="sm" onClick={() => setModal({ step: "sound" })} />
+                <UiButton icon="music" label="Add a voice-over, music or a sound effect at the playhead" variant="ghost" size="sm" onClick={() => setModal({ step: "sound" })} />
+                <UiButton icon="list" label="Sound tracks: add, rename or remove" variant="ghost" size="sm" onClick={() => setModal({ step: "tracks" })} />
                 <UiButton icon="layers" label="Add animated text or graphics over the video at the playhead" variant="ghost" size="sm" onClick={() => setModal({ step: "overlay" })} disabled={tl.overlays.length >= MAX_OVERLAYS} />
                 <UiButton icon="cut" label="Split at playhead (S)" variant="ghost" size="sm" onClick={split} disabled={!tl.scenes.length} />
               </div>
@@ -1077,14 +1091,14 @@ export function StudioEditor({
 
           {/* Timeline or scene cards */}
           {view === "time" ? (
-            <div ref={scroller} className="relative shrink-0 overflow-x-auto rounded-card border border-line bg-surface-1 px-2 pt-1 shadow-card select-none">
-              <div className="relative h-[136px] shrink-0 cursor-text" style={{ width: Math.max(total, soundEnd, overlayEnd) * px + 70 }} onPointerDown={onTrackDown}>
-                {(["voice", "music"] as const).map((kind) => (
-                  <div key={kind} className="pointer-events-none absolute right-0 left-0 h-[18px] rounded-chip bg-surface-2/80" style={{ top: LANE_TOP[kind] }}>
-                    <span className="sticky left-0 px-1 text-micro leading-[18px] text-ink-faint">{SOUND_LABEL[kind]}</span>
+            <div ref={scroller} className="relative max-h-[40vh] shrink-0 overflow-auto rounded-card border border-line bg-surface-1 px-2 pt-1 shadow-card select-none">
+              <div className="relative shrink-0 cursor-text" style={{ height: overlayTop + 22, width: Math.max(total, soundEnd, overlayEnd) * px + 70 }} onPointerDown={onTrackDown}>
+                {rows.map((lane, n) => (
+                  <div key={lane.key} className="pointer-events-none absolute right-0 left-0 h-[18px] rounded-chip bg-surface-2/80" style={{ top: FIRST_LANE_TOP + LANE_STEP * n }}>
+                    <span className="sticky left-0 px-1 text-micro leading-[18px] text-ink-faint">{lane.name}</span>
                   </div>
                 ))}
-                <div className="pointer-events-none absolute right-0 left-0 h-[18px] rounded-chip bg-surface-2/80" style={{ top: OVERLAY_TOP }}>
+                <div className="pointer-events-none absolute right-0 left-0 h-[18px] rounded-chip bg-surface-2/80" style={{ top: overlayTop }}>
                   <span className="sticky left-0 px-1 text-micro leading-[18px] text-ink-faint">Overlays</span>
                 </div>
                 {tl.overlays.map((x, k) => {
@@ -1095,7 +1109,7 @@ export function StudioEditor({
                       data-ov={k}
                       title={x.prompt}
                       className={`absolute flex h-[18px] cursor-grab items-center overflow-hidden rounded-chip ${on ? "z-20 ring-2 ring-accent" : "z-10 ring-1 ring-canvas/60"} ${x.start >= total ? "opacity-40" : ""}`}
-                      style={{ top: OVERLAY_TOP, left: x.start * px, width: Math.max(6, x.d * px - 1), background: OVERLAY_COLOR }}
+                      style={{ top: overlayTop, left: x.start * px, width: Math.max(6, x.d * px - 1), background: OVERLAY_COLOR }}
                     >
                       <Icon name="layers" className="ml-2 size-3 shrink-0 text-ink-soft" />
                       <span className="truncate px-1.5 text-micro text-ink-soft">{x.name}</span>
@@ -1113,7 +1127,7 @@ export function StudioEditor({
                       data-sound={k}
                       title={x.name}
                       className={`absolute flex h-[18px] cursor-grab items-center overflow-hidden rounded-chip ${on ? "z-20 ring-2 ring-accent" : "z-10 ring-1 ring-canvas/60"} ${x.start >= total ? "opacity-40" : ""}`}
-                      style={{ top: LANE_TOP[x.kind], left: x.start * px, width: Math.max(6, x.d * px - 1), background: x.assetId ? SOUND_COLOR[x.kind] : STRIPES }}
+                      style={{ top: laneTop(x), left: x.start * px, width: Math.max(6, x.d * px - 1), background: x.assetId ? SOUND_COLOR[x.kind] : STRIPES }}
                     >
                       <SoundShape
                         loudness={loudnessOfSound(x)}
@@ -1127,7 +1141,7 @@ export function StudioEditor({
                         className="h-full text-ink/30"
                         label={x.d * px > 90}
                       />
-                      <Icon name={x.kind === "voice" ? "mic" : "music"} className="relative ml-2 size-3 shrink-0 text-ink-soft" />
+                      <Icon name={SOUND_ICON[x.kind]} className="relative ml-2 size-3 shrink-0 text-ink-soft" />
                       <span className="relative truncate pr-16 pl-1.5 text-micro text-ink-soft">{x.assetId ? x.name : g?.status === "failed" ? `${SOUND_LABEL[x.kind]} failed` : x.kind === "music" ? "Making the music…" : "Making the voice…"}</span>
                       <span data-shandle="l" title="Drag to trim the start" className={`absolute inset-y-0 left-0 w-1.5 cursor-ew-resize ${on ? "bg-ink/80" : "bg-ink/25"}`} />
                       <span data-shandle="r" title="Drag to make shorter or longer" className={`absolute inset-y-0 right-0 w-1.5 cursor-ew-resize ${on ? "bg-ink/80" : "bg-ink/25"}`} />
@@ -1363,7 +1377,7 @@ export function StudioEditor({
             </div>
           ) : so && sel ? (
             <div role="group" aria-label={`${SOUND_LABEL[so.kind]} settings`} className={FOOTER_LINE}>
-              <FooterTitle icon={so.kind === "voice" ? "mic" : "music"} title={SOUND_LABEL[so.kind]} at={so.start} d={so.d} />
+              <FooterTitle icon={SOUND_ICON[so.kind]} title={SOUND_LABEL[so.kind]} at={so.start} d={so.d} />
               <input value={so.name} onChange={(e) => updateSound(sel.i, { name: e.target.value.slice(0, 80) })} aria-label="Sound name" title="Sound name" className={`w-16 ${MINI_FIELD}`} />
               <Seconds word="at" label="Starts at" value={so.start} onChange={(v) => updateSound(sel.i, { start: snapToFrame(Math.max(0, v)) })} />
               <Seconds word="for" label="Length" min={0.1} value={so.d} onChange={(v) => v > 0 && updateSound(sel.i, { d: Math.max(0.1, snapToFrame(v)) })} />
@@ -1373,7 +1387,26 @@ export function StudioEditor({
               <Seconds word="out" label="Fade out" max={10} value={so.fadeOut} onChange={(v) => updateSound(sel.i, { fadeOut: Math.min(10, Math.max(0, v)) })} />
               <div className="flex shrink-0 items-center">
                 <IconButton size="sm" icon="cut" label="Split at playhead (S)" variant="ghost" onClick={split} />
-                <IconButton size="sm" icon={so.kind === "voice" ? "music" : "mic"} label={so.kind === "voice" ? "Move to the music lane" : "Move to the voice-over lane"} variant="ghost" onClick={() => updateSound(sel.i, { kind: so.kind === "voice" ? "music" : "voice" })} />
+                {/* An icon-sized menu: the footer has no room for the track's name. */}
+                <span className="relative flex size-7 shrink-0 items-center justify-center rounded-full text-ink-soft focus-within:ring-2 focus-within:ring-accent hover:bg-surface-3 hover:text-ink">
+                  <Icon name="list" className="size-4" />
+                  <select
+                    value={laneKeyOf(so, tl)}
+                    onChange={(e) => {
+                      const lane = rows.find((l) => l.key === e.target.value);
+                      if (lane) updateSound(sel.i, { kind: lane.kind, trackId: lane.trackId });
+                    }}
+                    aria-label="Sound track"
+                    title={`Move to another sound track (now on ${rows.find((l) => l.key === laneKeyOf(so, tl))?.name})`}
+                    className="absolute inset-0 cursor-pointer opacity-0"
+                  >
+                    {rows.map((l) => (
+                      <option key={l.key} value={l.key}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                </span>
                 <IconButton size="sm" icon="playhead" label="Start it at the playhead" variant="ghost" onClick={() => updateSound(sel.i, { start: snapToFrame(shownT) })} />
                 <IconButton size="sm" icon="copy" label="Duplicate" variant="ghost" onClick={() => apply((d) => void d.sounds.splice(sel.i + 1, 0, { ...d.sounds[sel.i], id: newId(), start: snapToFrame(d.sounds[sel.i].start + d.sounds[sel.i].d) }))} disabled={tl.sounds.length >= MAX_SOUNDS} />
                 <IconButton size="sm" icon="trash" label="Remove" variant="danger" onClick={() => removeSound(sel.i)} />
@@ -1493,8 +1526,20 @@ export function StudioEditor({
             </div>
           ) : modal.step === "overlay" ? (
             <OverlayForm at={snapToFrame(shownT >= total - 1 / FPS ? 0 : shownT)} onClose={() => setModal(null)} onSubmit={(body) => overlayRequest("POST", body)} />
+          ) : modal.step === "tracks" ? (
+            <TracksForm
+              tracks={tl.tracks}
+              onAdd={(track) => setTl((prev) => (prev.tracks.length >= MAX_TRACKS ? prev : { ...prev, tracks: [...prev.tracks, { ...track, id: newId() }] }))}
+              onRename={(id, name) => setTl((prev) => ({ ...prev, tracks: prev.tracks.map((x) => (x.id === id ? { ...x, name } : x)) }))}
+              onRemove={(id) => setTl((prev) => withoutTrack(prev, id))}
+              onClose={() => setModal(null)}
+            />
           ) : modal.step === "sound" ? (
-            <SoundPicker items={allAudio} voiceModels={voiceModels} musicEngines={musicEngines} videoS={total} at={snapToFrame(shownT >= total - 1 / FPS ? 0 : shownT)} onPick={addSound} onUpload={uploadAudio} onVoice={makeVoice} onMusic={makeMusic} onClose={() => setModal(null)} onRefresh={() => router.refresh()} />
+            <SoundPicker items={allAudio} voiceModels={voiceModels} musicEngines={musicEngines} videoS={total} at={snapToFrame(shownT >= total - 1 / FPS ? 0 : shownT)} onPick={addSound} onEffect={(item) => {
+              // Now in the library: keep it so it plays, then add it like any library sound.
+              setUploadedAudio((u) => [item, ...u.filter((x) => x.id !== item.id)]);
+              addSound(item, "effect");
+            }} onUpload={uploadAudio} onVoice={makeVoice} onMusic={makeMusic} onClose={() => setModal(null)} onRefresh={() => router.refresh()} />
           ) : (
             <MediaPicker
               type={modal.type}
@@ -2099,6 +2144,7 @@ function SoundPicker({
   videoS,
   at,
   onPick,
+  onEffect,
   onUpload,
   onVoice,
   onMusic,
@@ -2111,13 +2157,14 @@ function SoundPicker({
   videoS: number;
   at: number;
   onPick: (item: SoundItem, kind: Sound["kind"]) => void;
+  onEffect: (item: SoundItem) => void;
   onUpload: (f: File) => Promise<string | null>;
   onVoice: (body: { text: string; voiceModelId: string; voice: string }) => Promise<string | null>;
   onMusic: (body: MusicBody) => Promise<string | null>;
   onClose: () => void;
   onRefresh: () => void;
 }) {
-  const [tab, setTab] = useState<"voice" | "music" | "library">(voiceModels.length ? "voice" : "library");
+  const [tab, setTab] = useState<"voice" | "music" | "effect" | "library">(voiceModels.length ? "voice" : "library");
   const [text, setText] = useState("");
   const [voiceModelId, setVoiceModelId] = useState(voiceModels[0]?.id ?? "");
   const model = voiceModels.find((m) => m.id === voiceModelId);
@@ -2154,9 +2201,9 @@ function SoundPicker({
         <IconButton icon="x" label="Close (Esc)" tip="bottom" variant="ghost" onClick={onClose} />
       </div>
       <div role="tablist" className="flex gap-1 text-body">
-        {(["voice", "music", "library"] as const).map((k) => (
+        {(["voice", "music", "effect", "library"] as const).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`h-8 rounded-full px-3.5 text-caption font-medium transition-colors ${tab === k ? "bg-ink text-canvas" : "glass-1 text-ink-soft hover:text-ink"}`}>
-            {k === "voice" ? "Voice from a script" : k === "music" ? "Music to a brief" : "Your library"}
+            {k === "voice" ? "Voice from a script" : k === "music" ? "Music to a brief" : k === "effect" ? "Sound effects" : "Your library"}
           </button>
         ))}
       </div>
@@ -2167,6 +2214,8 @@ function SoundPicker({
       )}
       {tab === "music" ? (
         <MusicForm engines={musicEngines} videoS={Math.max(1, Math.round(videoS - at))} onMusic={onMusic} />
+      ) : tab === "effect" ? (
+        <EffectSearch onPicked={onEffect} />
       ) : tab === "voice" ? (
         voiceModels.length === 0 ? (
           <p className="text-body text-ink-muted">No voice models are switched on. Add an ElevenLabs or fal key on the Keys page.</p>
@@ -2228,11 +2277,171 @@ function SoundPicker({
               </span>
               <audio src={m.url} controls preload="none" className="h-8 w-48" />
               <IconButton icon="mic" label="Add as a voice-over" onClick={() => onPick(m, "voice")} />
-              <IconButton icon="music" label="Add as music" tip="end" onClick={() => onPick(m, "music")} />
+              <IconButton icon="music" label="Add as music" onClick={() => onPick(m, "music")} />
+              <IconButton icon="volume" label="Add as a sound effect" tip="end" onClick={() => onPick(m, "effect")} />
             </li>
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/** Searches Freesound's sound effects through Openverse; picking one copies it into the library (once) and adds it. */
+function EffectSearch({ onPicked }: { onPicked: (item: SoundItem) => void }) {
+  const [q, setQ] = useState("");
+  // The words the results are for: More keeps to them when the box has changed since.
+  const [shown, setShown] = useState("");
+  const [items, setItems] = useState<EffectItem[]>([]);
+  const [page, setPage] = useState(1);
+  const [more, setMore] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function search(words: string, next: number) {
+    if (!words) return;
+    setBusy(true);
+    setError(null);
+    const res = await fetch(`/api/effects?${new URLSearchParams({ q: words, page: String(next) })}`).catch(() => null);
+    const data = (await res?.json().catch(() => null)) as { items?: EffectItem[]; more?: boolean; error?: string } | null;
+    setBusy(false);
+    if (!res?.ok || !data?.items) return setError(data?.error ?? "The search failed. Try again.");
+    const found = data.items;
+    setItems((prev) => (next === 1 ? found : [...prev, ...found.filter((x) => !prev.some((y) => y.id === x.id))]));
+    setMore(Boolean(data.more));
+    setPage(next);
+    setShown(words);
+  }
+
+  async function take(it: EffectItem) {
+    setAdding(it.id);
+    setError(null);
+    const res = await fetch("/api/effects", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: it.id }) }).catch(() => null);
+    const data = (await res?.json().catch(() => null)) as { item?: SoundItem; error?: string } | null;
+    setAdding(null);
+    if (!res?.ok || !data?.item) return setError(data?.error ?? "Couldn't add it. Try again.");
+    onPicked(data.item);
+  }
+
+  return (
+    <div className="flex min-h-0 flex-col gap-3">
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void search(q.trim(), 1);
+        }}
+      >
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} maxLength={200} placeholder="Door slam, whoosh, rain…" aria-label="Search sound effects" className={`min-w-0 flex-1 ${FIELD}`} />
+        <UiButton type="submit" icon="search" label={busy ? "Searching…" : "Search"} tip="end" variant="primary" busy={busy} disabled={busy || !q.trim()} />
+      </form>
+      {error && (
+        <p role="alert" className="text-caption text-danger">
+          {error}
+        </p>
+      )}
+      {shown && !busy && !error && items.length === 0 && <p className="text-body text-ink-muted">Nothing found. Try other words.</p>}
+      {items.length > 0 && (
+        <div className="min-h-0 space-y-2 overflow-y-auto">
+          <ul className="space-y-1">
+            {items.map((it) => (
+              <li key={it.id} className="flex items-center gap-2 rounded-control border border-line bg-surface-2 px-2.5 py-1.5">
+                <span className="min-w-0 flex-1">
+                  <span className="line-clamp-1 text-body text-ink">{it.title}</span>
+                  <span className="line-clamp-1 text-micro text-ink-faint">
+                    {it.durationS.toFixed(1)}s ·{" "}
+                    <a href={it.pageUrl} target="_blank" rel="noreferrer" className="underline hover:text-ink">
+                      {it.creator}
+                    </a>{" "}
+                    · {it.license}
+                    {it.credit ? ", needs a credit" : ""}
+                  </span>
+                </span>
+                <audio src={it.previewUrl} controls preload="none" className="h-8 w-48" />
+                <IconButton icon="plus" label={adding === it.id ? "Adding…" : "Add at the playhead"} tip="end" onClick={() => take(it)} disabled={adding !== null} />
+              </li>
+            ))}
+          </ul>
+          {more && (
+            <div className="flex justify-center">
+              <UiButton icon="chevronDown" label={busy ? "Loading…" : "More"} busy={busy} disabled={busy} onClick={() => search(shown, page + 1)} />
+            </div>
+          )}
+        </div>
+      )}
+      <p className="text-micro text-ink-faint">
+        From{" "}
+        <a href="https://freesound.org" target="_blank" rel="noreferrer" className="underline hover:text-ink">
+          Freesound
+        </a>
+        , found through{" "}
+        <a href="https://openverse.org" target="_blank" rel="noreferrer" className="underline hover:text-ink">
+          Openverse
+        </a>
+        . Only sounds you can use commercially are shown; for a CC BY one, publish its credit with the video. Picking one saves a copy to your library.
+      </p>
+    </div>
+  );
+}
+
+/** Adds, renames and removes the sound tracks on top of the three every video has. */
+function TracksForm({ tracks, onAdd, onRename, onRemove, onClose }: { tracks: Track[]; onAdd: (track: Omit<Track, "id">) => void; onRename: (id: string, name: string) => void; onRemove: (id: string) => void; onClose: () => void }) {
+  const [kind, setKind] = useState<SoundKind>("effect");
+  const [name, setName] = useState("");
+  const full = tracks.length >= MAX_TRACKS;
+  return (
+    <div className="glass-3 flex max-h-[85vh] w-full max-w-md flex-col gap-3 rounded-panel p-5">
+      <div className="flex items-center gap-2">
+        <p className="flex-1 text-lead font-medium text-ink">Sound tracks</p>
+        <IconButton icon="x" label="Close (Esc)" tip="bottom" variant="ghost" onClick={onClose} />
+      </div>
+      <p className="text-caption text-ink-faint">Every video has a voice-over, a music and a sound effects track. Add more to keep overlapping sounds apart, then move a sound to one from its settings.</p>
+      {tracks.length > 0 && (
+        <ul className="min-h-0 space-y-1 overflow-y-auto">
+          {tracks.map((x) => (
+            <li key={x.id} className="flex items-center gap-2 rounded-control border border-line bg-surface-2 px-2.5 py-1.5">
+              <span title={SOUND_LABEL[x.kind]}>
+                <Icon name={SOUND_ICON[x.kind]} className="size-4 text-ink-faint" />
+              </span>
+              <input
+                key={x.name}
+                defaultValue={x.name}
+                maxLength={40}
+                aria-label="Track name"
+                onBlur={(e) => {
+                  const next = e.target.value.trim();
+                  if (!next) e.target.value = x.name;
+                  else if (next !== x.name) onRename(x.id, next);
+                }}
+                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                className={`min-w-0 flex-1 ${FIELD}`}
+              />
+              <IconButton icon="trash" label="Remove the track (its sounds stay)" tip="end" variant="danger" onClick={() => onRemove(x.id)} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!name.trim() || full) return;
+          onAdd({ kind, name: name.trim() });
+          setName("");
+        }}
+      >
+        <select value={kind} onChange={(e) => setKind(e.target.value as SoundKind)} aria-label="What the track is for" className={FIELD}>
+          {(Object.keys(SOUND_LABEL) as SoundKind[]).map((k) => (
+            <option key={k} value={k}>
+              {SOUND_LABEL[k]}
+            </option>
+          ))}
+        </select>
+        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder="Name, like Ambience" aria-label="New track's name" className={`min-w-0 flex-1 ${FIELD}`} />
+        <UiButton type="submit" icon="plus" label="Add the track" tip="end" variant="primary" disabled={full || !name.trim()} />
+      </form>
+      {full && <p className="text-caption text-ink-faint">A video can have at most {MAX_TRACKS} added tracks.</p>}
     </div>
   );
 }

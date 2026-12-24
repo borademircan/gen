@@ -71,7 +71,7 @@ const KEY_STEPS: Partial<Record<SetupStep, { intro: string; keys: SecretName[] }
     keys: ["FAL_KEY", "BYTEPLUS_API_KEY", "REPLICATE_API_TOKEN"],
   },
   voice: { intro: "Speech and songs. Both optional.", keys: ["ELEVENLABS_API_KEY", "SUNO_API_KEY"] },
-  extras: { intro: "Optional.", keys: ["PEXELS_API_KEY", "CIVITAI_API_TOKEN"] },
+  extras: { intro: "Optional.", keys: ["PEXELS_API_KEY", "OPENVERSE_KEY", "CIVITAI_API_TOKEN"] },
 };
 
 const field = cn(fieldClass, "h-10 min-w-0");

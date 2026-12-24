@@ -12,6 +12,8 @@ const CUT_RAMP_S = 0.2;
 
 /** A lane's level through the video, from each scene's own. During a transition it glides from one scene's to the next's. */
 export function laneLevels(t: Pick<Timeline, "scenes" | "transitions">, kind: Sound["kind"]): LaneLevels {
+  // Sound effects play at their own volume in every scene.
+  if (kind === "effect") return { first: 1, changes: [] };
   const starts = sceneStarts(t);
   const of = (i: number) => t.scenes[i]?.levels?.[kind] ?? 1;
   const changes: LaneLevels["changes"] = [];

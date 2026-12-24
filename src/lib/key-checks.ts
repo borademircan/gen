@@ -1,5 +1,6 @@
 import "server-only";
 import nodemailer from "nodemailer";
+import { openverseToken } from "@/lib/effects";
 import { env } from "@/lib/env";
 import type { SecretName } from "@/lib/secrets";
 import type { CheckResult } from "@/lib/setup";
@@ -98,6 +99,14 @@ export async function checkKey(name: SecretName, value: string): Promise<CheckRe
         init: { headers: { authorization: v } },
         works: (res) => (res.ok ? "Pexels accepted the key." : null),
       });
+    case "OPENVERSE_KEY": {
+      if (!v.includes(":")) return { ok: false, message: "Paste both parts with a colon between them: client_id:client_secret." };
+      const res = await openverseToken(v).catch(() => null);
+      if (!res) return { ok: null, message: "Couldn't reach Openverse to test the key. Saved anyway." };
+      if (res.ok) return { ok: true, message: "Openverse accepted the key." };
+      if (res.status === 400 || res.status === 401) return { ok: false, message: "Openverse refused this key." };
+      return { ok: null, message: `Openverse answered HTTP ${res.status}, so the key couldn't be confirmed. Saved anyway.` };
+    }
     case "SMTP_URL":
       try {
         await nodemailer.createTransport(v).verify();

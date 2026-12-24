@@ -10,8 +10,8 @@ import { laneLevels, laneVolumeFilter } from "@/lib/studio-sound";
 // with black bars where the shape differs), given a sound track (its own, or silence), then joined
 // pairwise with an xfade/acrossfade (or a plain concat for a cut). Title cards are drawn to a PNG
 // in the headless browser first, so they look the same as in the editor. An image's camera move
-// (Ken Burns, zoom, pan) is a perspective warp per frame, sampled below a pixel. Voice-overs and
-// music are then mixed over the joined sound, each at its place, volume and fades. Overlays (animated HTML
+// (Ken Burns, zoom, pan) is a perspective warp per frame, sampled below a pixel. Voice-overs,
+// music and sound effects are then mixed over the joined sound, each at its place, volume and fades. Overlays (animated HTML
 // with a see-through background) are recorded to PNG frames and laid over the picture. Runs in the worker.
 
 export type StudioMedia = Map<string, { data: Buffer; contentType: string }>;
@@ -222,7 +222,7 @@ export async function renderStudio(
     // Sounds: each trimmed, faded and delayed to its place, then mixed over the scenes' own sound
     // (which sets the length; a sound running past the end is cut there).
     const mix: string[] = [];
-    const lanes = { voice: laneLevels(t, "voice"), music: laneLevels(t, "music") };
+    const lanes = { voice: laneLevels(t, "voice"), music: laneLevels(t, "music"), effect: laneLevels(t, "effect") };
     for (const [k, snd] of t.sounds.entries()) {
       if (!snd.assetId || snd.start >= len) continue;
       const m = media.get(snd.assetId);

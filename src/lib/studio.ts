@@ -5,13 +5,15 @@ import { db, schema } from "@/db";
 import type { Generation, User } from "@/db/schema";
 import { isDryRun, reserveAndCreateGeneration } from "@/lib/budget";
 import { estimateSpeechSeconds } from "@/lib/audio";
+import { effectCredit, effectFromKey } from "@/lib/effect-key";
+import { importEffect } from "@/lib/effects";
 import { createSpeechGeneration, createVideoGeneration, enqueueOrRelease, InputError } from "@/lib/generations";
 import { publicUrl } from "@/lib/storage";
 import { seenBy } from "@/lib/visible";
 import { MICROS } from "@/lib/pricing";
 import { secret } from "@/lib/secrets";
 import { SUNO_SECONDS, type SunoMusic } from "@/lib/providers/suno";
-import { emptyTimeline, IMAGE_EFFECTS, MAX_OVERLAYS, MAX_SCENE_S, MAX_SCENES, MAX_SOUNDS, outputSize, RATIOS, RESOLUTIONS, sceneStarts, TRANSITIONS, timelineSchema, totalLength, type Overlay, type Scene, type Sound, type Timeline } from "@/lib/studio-timeline";
+import { emptyTimeline, IMAGE_EFFECTS, MAX_OVERLAYS, MAX_SCENE_S, MAX_SCENES, MAX_SOUNDS, MAX_TRACKS, outputSize, RATIOS, RESOLUTIONS, sceneStarts, SOUND_KINDS, soundLanes, TRANSITIONS, timelineSchema, totalLength, trackSchema, withoutTrack, type Overlay, type Scene, type Sound, type Timeline } from "@/lib/studio-timeline";
 import { changeOverlay, writeOverlay } from "@/lib/studio-overlay";
 
 // Studio projects: a timeline of library clips, images, color screens and title cards, saved as
@@ -36,8 +38,8 @@ export type MediaItem = {
   scenes?: AnimationScene[];
 };
 export type AnimationScene = { title: string; start: number; end: number };
-/** A library audio track (an upload, or a voice made from a script) to use as a sound. */
-export type SoundItem = { id: string; url: string; label: string; durationS: number | null };
+/** A library audio track (an upload, a voice made from a script, or a sound effect) to use as a sound. `credit`: the line its licence asks to publish. */
+export type SoundItem = { id: string; url: string; label: string; durationS: number | null; credit?: string | null };
 
 function animationScenes(inputs: Record<string, unknown> | null | undefined): AnimationScene[] | undefined {
   const raw = inputs?.scenes;
@@ -281,6 +283,8 @@ export async function studioAudio(limit = 80): Promise<SoundItem[]> {
 
 function soundItem({ a, inputs }: { a: typeof assets.$inferSelect; inputs: Record<string, unknown> | null }): SoundItem {
   const text = typeof inputs?.text === "string" ? inputs.text.trim() : "";
+  const effect = effectFromKey(a.storageKey);
+  if (effect) return { id: a.id, url: publicUrl(a.storageKey), label: effect.title, durationS: a.durationS, credit: effectCredit(effect) };
   return { id: a.id, url: publicUrl(a.storageKey), label: (text ? `Voice: ${text}` : a.storageKey.split("/").pop() || "Audio").slice(0, 60), durationS: a.durationS };
 }
 
@@ -511,6 +515,7 @@ export async function studioProjectSummary(user: User, id: string) {
   if (!p) throw new InputError("Project not found");
   const t = p.timeline;
   const starts = sceneStarts(t);
+  const credits = new Map((await studioAudioByIds(user, t.sounds.flatMap((x) => (x.assetId ? [x.assetId] : [])))).map((x) => [x.id, x.credit]));
   return {
     id: p.id,
     name: p.name,
@@ -533,7 +538,9 @@ export async function studioProjectSummary(user: User, id: string) {
       ...(s.type === "gen" ? { status: "being generated" } : {}),
     })),
     transitions: t.transitions.map((x, i) => `${i}→${i + 1}: ${x.name}${x.name === "Cut" ? "" : ` ${x.d}s`}`),
-    sounds: t.sounds.map((x, index) => ({ index, kind: x.kind, name: x.name, startS: x.start, lengthS: x.d, startInTrackS: x.inS, volume: x.volume, fadeInS: x.fadeIn, fadeOutS: x.fadeOut, ready: Boolean(x.assetId) })),
+    // Sound tracks added to the project; sounds without a trackId are on their kind's own track.
+    tracks: t.tracks,
+    sounds: t.sounds.map((x, index) => ({ index, kind: x.kind, ...(x.trackId ? { trackId: x.trackId } : {}), name: x.name, startS: x.start, lengthS: x.d, startInTrackS: x.inS, volume: x.volume, fadeInS: x.fadeIn, fadeOutS: x.fadeOut, ready: Boolean(x.assetId), ...(x.assetId && credits.get(x.assetId) ? { credit: credits.get(x.assetId) } : {}) })),
     overlays: t.overlays.map((x, i) => ({ index: i, name: x.name, startS: x.start, lengthS: x.d, description: x.prompt })),
   };
 }
@@ -719,7 +726,10 @@ export async function generateProjectScene(user: User, id: string, raw: unknown)
 
 const soundInput = z.object({
   assetId: z.string().uuid(),
-  kind: z.enum(["voice", "music"]),
+  kind: z.enum(SOUND_KINDS),
+  /** An added sound track of that kind; its kind's own track when left out. */
+  trackId: z.string().max(64).optional(),
+  name: z.string().trim().min(1).max(80).optional(),
   startS: z.number().min(0).max(3600).default(0),
   lengthS: z.number().min(0.1).max(3600).optional(),
   volume: z.number().min(0).max(2).optional(),
@@ -727,7 +737,14 @@ const soundInput = z.object({
   fadeOutS: z.number().min(0).max(10).optional(),
 });
 
-/** Puts library audio on the voice-over or music lane. Free. */
+/** Checks an added track exists and holds that kind of sound. */
+function checkTrack(t: Timeline, trackId: string, kind: Sound["kind"]) {
+  const track = t.tracks.find((x) => x.id === trackId);
+  if (!track) throw new InputError("There's no such sound track in this project");
+  if (track.kind !== kind) throw new InputError(`“${track.name}” is a track for ${soundLanes(t).find((l) => l.key === track.kind)!.name.toLowerCase()}`);
+}
+
+/** Puts library audio on a voice-over, music or sound effects track. Free. */
 export async function addLibrarySound(user: User, id: string, raw: unknown): Promise<StudioProject> {
   const parsed = soundInput.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
@@ -736,11 +753,13 @@ export async function addLibrarySound(user: User, id: string, raw: unknown): Pro
   if (p.timeline.sounds.length >= MAX_SOUNDS) throw new InputError(`A video can have at most ${MAX_SOUNDS} sounds`);
   const [asset] = await db().select().from(assets).where(eq(assets.id, a.assetId));
   if (!asset || asset.type !== "audio") throw new InputError("That isn't library audio");
+  if (a.trackId) checkTrack(p.timeline, a.trackId, a.kind);
   const music = a.kind === "music";
   const sound: Sound = {
     id: sceneId(),
     kind: a.kind,
-    name: (music ? "Music" : "Voice-over").slice(0, 80),
+    ...(a.trackId ? { trackId: a.trackId } : {}),
+    name: a.name ?? (music ? "Music" : a.kind === "effect" ? (effectFromKey(asset.storageKey)?.title ?? "Sound effect") : "Voice-over"),
     assetId: asset.id,
     start: a.startS,
     inS: 0,
@@ -752,8 +771,50 @@ export async function addLibrarySound(user: User, id: string, raw: unknown): Pro
   return writeTimeline(p, { ...p.timeline, sounds: [...p.timeline.sounds, sound] });
 }
 
+const effectInput = z.object({ effectId: z.string().uuid("Give the id of a sound effect from search_sound_effects") });
+
+/** Copies a sound effect from a search into the library and puts it on a sound effects track. Free. */
+export async function addEffectSound(user: User, id: string, raw: unknown): Promise<StudioProject> {
+  const parsed = effectInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  // Check the project is theirs, and has room, before copying anything.
+  const p = view(await ownProject(user, id));
+  if (p.timeline.sounds.length >= MAX_SOUNDS) throw new InputError(`A video can have at most ${MAX_SOUNDS} sounds`);
+  const item = await importEffect(user, parsed.data.effectId);
+  return addLibrarySound(user, id, { ...(item.durationS ? { lengthS: item.durationS } : {}), ...(raw as object), assetId: item.id, kind: "effect" });
+}
+
+const trackInput = z.object({
+  trackId: z.string().max(64).optional(),
+  kind: z.enum(SOUND_KINDS).optional(),
+  name: trackSchema.shape.name.optional(),
+  remove: z.boolean().optional(),
+});
+
+/** Adds a sound track (no trackId), or renames or removes an added one; a removed track's sounds move to their kind's own track. Free. */
+export async function setProjectTrack(user: User, id: string, raw: unknown): Promise<StudioProject> {
+  const parsed = trackInput.safeParse(raw);
+  if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
+  const a = parsed.data;
+  const p = view(await ownProject(user, id));
+  const t = p.timeline;
+  if (!a.trackId) {
+    if (!a.kind || !a.name) throw new InputError("A new sound track needs a kind (voice, music or effect) and a name");
+    if (t.tracks.length >= MAX_TRACKS) throw new InputError(`A video can have at most ${MAX_TRACKS} added sound tracks`);
+    return writeTimeline(p, { ...t, tracks: [...t.tracks, { id: sceneId(), kind: a.kind, name: a.name }] });
+  }
+  const track = t.tracks.find((x) => x.id === a.trackId);
+  if (!track) throw new InputError("There's no such sound track in this project");
+  if (a.remove) return writeTimeline(p, withoutTrack(t, track.id));
+  if (a.kind && a.kind !== track.kind) throw new InputError("A track's kind can't change. Add another track instead");
+  return writeTimeline(p, { ...t, tracks: t.tracks.map((x) => (x.id === track.id ? { ...x, name: a.name ?? x.name } : x)) });
+}
+
 const soundChange = z.object({
   index: z.number().int().min(0),
+  /** Moves it to an added track (it takes that track's kind), or with `kind` alone to that kind's own track. */
+  trackId: z.string().max(64).optional(),
+  kind: z.enum(SOUND_KINDS).optional(),
   name: z.string().trim().min(1).max(80).optional(),
   startS: z.number().min(0).max(3600).optional(),
   lengthS: z.number().min(0.1).max(3600).optional(),
@@ -765,7 +826,7 @@ const soundChange = z.object({
   remove: z.boolean().optional(),
 });
 
-/** Moves, retimes, trims, sets the volume or fades of sound `index` (voice-over or music), or removes it. Free. */
+/** Moves (in time or to another track), retimes, trims, sets the volume or fades of sound `index`, or removes it. Free. */
 export async function updateProjectSound(user: User, id: string, raw: unknown): Promise<StudioProject> {
   const parsed = soundChange.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
@@ -777,6 +838,15 @@ export async function updateProjectSound(user: User, id: string, raw: unknown): 
   if (a.remove) {
     t.sounds.splice(a.index, 1);
     return writeTimeline(p, t);
+  }
+  if (a.trackId) {
+    const kind = a.kind ?? t.tracks.find((y) => y.id === a.trackId)?.kind ?? x.kind;
+    checkTrack(t, a.trackId, kind);
+    x.kind = kind;
+    x.trackId = a.trackId;
+  } else if (a.kind) {
+    x.kind = a.kind;
+    x.trackId = undefined;
   }
   if (a.name) x.name = a.name;
   if (a.startS != null) x.start = a.startS;

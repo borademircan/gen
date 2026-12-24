@@ -109,16 +109,24 @@ export const sceneSchema = z.discriminatedUnion("type", [
 export type Scene = z.infer<typeof sceneSchema>;
 
 export const MAX_SOUNDS = 50;
-export const SOUND_KINDS = ["voice", "music"] as const;
+export const SOUND_KINDS = ["voice", "music", "effect"] as const;
+export type SoundKind = (typeof SOUND_KINDS)[number];
+
+export const MAX_TRACKS = 10;
+/** A sound track added to the project, on top of the three every project has (one per kind). */
+export const trackSchema = z.object({ id: z.string().min(1).max(64), kind: z.enum(SOUND_KINDS), name: z.string().trim().min(1, "Give the track a name").max(40) });
+export type Track = z.infer<typeof trackSchema>;
 
 /**
- * A sound under the scenes: a voice-over or music placed at `start` seconds into the video, playing
+ * A sound under the scenes: a voice-over, music or a sound effect placed at `start` seconds into the video, playing
  * `d` seconds of its audio from `inS`. A generated voice has only `generationId` until it's made.
+ * `trackId`: the added track it's on; without one it's on its kind's own track.
  */
 export const soundSchema = z
   .object({
     id: z.string().min(1).max(64),
     kind: z.enum(SOUND_KINDS),
+    trackId: z.string().max(64).optional(),
     name: z.string().max(80),
     assetId: z.string().uuid().optional(),
     generationId: z.string().uuid().optional(),
@@ -166,6 +174,7 @@ export const timelineSchema = z
     scenes: z.array(sceneSchema).max(MAX_SCENES, `A video can have at most ${MAX_SCENES} scenes`),
     transitions: z.array(transitionSchema),
     sounds: z.array(soundSchema).max(MAX_SOUNDS, `A video can have at most ${MAX_SOUNDS} sounds`).default([]),
+    tracks: z.array(trackSchema).max(MAX_TRACKS, `A video can have at most ${MAX_TRACKS} added sound tracks`).default([]),
     overlays: z.array(overlaySchema).max(MAX_OVERLAYS, `A video can have at most ${MAX_OVERLAYS} overlays`).default([]),
     /** Older projects: one level per lane for the whole video. Moved into the scenes' own levels below. */
     mix: z.object({ video: level, voice: level, music: level }).optional(),
@@ -174,7 +183,32 @@ export const timelineSchema = z
   .transform(({ mix, ...t }) => (mix ? { ...t, scenes: t.scenes.map((s) => withMix(s, mix)) } : t));
 export type Timeline = z.infer<typeof timelineSchema>;
 
-export const emptyTimeline = (): Timeline => ({ ratio: "16:9", resolution: "1080p", scenes: [], transitions: [], sounds: [], overlays: [] });
+export const emptyTimeline = (): Timeline => ({ ratio: "16:9", resolution: "1080p", scenes: [], transitions: [], sounds: [], tracks: [], overlays: [] });
+
+const LANE_NAMES: Record<SoundKind, string> = { voice: "Voice-over", music: "Music", effect: "Sound effects" };
+export type SoundLane = { key: string; kind: SoundKind; name: string; trackId?: string };
+
+/** The sound tracks from top to bottom: each kind's own one, then the ones added for that kind. */
+export function soundLanes(t: Pick<Timeline, "tracks">): SoundLane[] {
+  return SOUND_KINDS.flatMap((kind): SoundLane[] => [
+    { key: kind, kind, name: LANE_NAMES[kind] },
+    ...t.tracks.filter((x) => x.kind === kind).map((x) => ({ key: `track:${x.id}`, kind, name: x.name, trackId: x.id })),
+  ]);
+}
+
+/** The key of the lane a sound is on. One whose track is gone is on its kind's own track. */
+export function laneKeyOf(s: Pick<Sound, "kind" | "trackId">, t: Pick<Timeline, "tracks">): string {
+  return s.trackId && t.tracks.some((x) => x.id === s.trackId && x.kind === s.kind) ? `track:${s.trackId}` : s.kind;
+}
+
+/** Removes an added track; its sounds move to their kind's own track. */
+export function withoutTrack<T extends Pick<Timeline, "tracks" | "sounds">>(t: T, trackId: string): T {
+  return {
+    ...t,
+    tracks: t.tracks.filter((x) => x.id !== trackId),
+    sounds: t.sounds.map((s) => (s.trackId === trackId ? { ...s, trackId: undefined } : s)),
+  };
+}
 
 export function outputSize(t: Pick<Timeline, "ratio" | "resolution">): [number, number] {
   return SIZES[t.resolution][t.ratio];

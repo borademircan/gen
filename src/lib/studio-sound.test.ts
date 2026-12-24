@@ -28,6 +28,10 @@ describe("lane levels per scene", () => {
     expect([1, 5, 9].map((s) => laneLevelAt(voice, s))).toEqual([1, 0, 1]);
   });
 
+  it("leaves sound effects at their own volume", () => {
+    expect(laneVolumeFilter(laneLevels(t, "effect"), 0, 0.8)).toBe("volume=0.800");
+  });
+
   it("is a plain volume when no scene changes it", () => {
     const plain = { ...t, scenes: t.scenes.map((s) => ({ ...s, levels: undefined })) };
     expect(laneVolumeFilter(laneLevels(plain, "music"), 2, 0.4)).toBe("volume=0.400");
