@@ -196,9 +196,14 @@ export default function LandingPage() {
             <RibbonLogo className="size-5" />
             Gen · MIT license
           </span>
-          <a href={REPO} className="hover:text-ink">
-            github.com/borademircan/gen
-          </a>
+          <span className="flex gap-4">
+            <a href="/landing/privacy" className="hover:text-ink">
+              Privacy
+            </a>
+            <a href={REPO} className="hover:text-ink">
+              github.com/borademircan/gen
+            </a>
+          </span>
         </div>
       </footer>
     </div>

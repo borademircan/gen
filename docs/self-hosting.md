@@ -66,7 +66,7 @@ What you need: Gen on a public `https` address (Meta downloads each file from it
 **YouTube** needs your own Google Cloud project (Google's docs, December 2026):
 
 1. On [console.cloud.google.com](https://console.cloud.google.com/), make a project. Under *APIs & Services → Library*, enable **YouTube Data API v3** and **YouTube Analytics API**.
-2. Open *Google Auth Platform* and fill in the app's name and your email, with *External* as the audience. Then, under *Audience*, press **Publish app**: while the app is in *Testing*, Google ends each sign-in after 7 days. You don't need Google's verification for your own use; you'll see a warning that the app isn't verified, and can go on past it.
+2. Open *Google Auth Platform* and fill in the app's name and your email, with *External* as the audience. Under *Branding*, set the home page to `https://<your-domain>/landing` and the privacy policy to `https://<your-domain>/landing/privacy` (read it first: it's published in your name). Then, under *Audience*, press **Publish app**: while the app is in *Testing*, Google ends each sign-in after 7 days. You don't need Google's verification for your own use; you'll see a warning that the app isn't verified, and can go on past it.
 3. Under *Clients*, make one of type *Web application* with the redirect address `https://<your address>/api/social/youtube/callback`. Copy the client ID and the client secret.
 4. In Gen, on the Keys page, save *YouTube app* as `id:secret`, press **Connect** next to YouTube, pick your channel, and tick every permission.
 
