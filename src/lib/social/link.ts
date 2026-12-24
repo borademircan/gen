@@ -28,3 +28,21 @@ export function openMediaLink(parts: string[], now = Date.now()): string | null 
   const got = Buffer.from(sig);
   return want.length === got.length && timingSafeEqual(want, got) ? key : null;
 }
+
+// The link an agent sends LinkedIn's analytics export to. It opens nothing else, and only for one person.
+const UPLOAD_TTL_MS = 15 * 60_000;
+const signUpload = (userId: string, until: number) => createHmac("sha256", env().SESSION_SECRET).update(`social-analytics\n${until}\n${userId}`).digest("base64url");
+
+export function analyticsUploadLink(userId: string, now = Date.now()): string {
+  const until = now + UPLOAD_TTL_MS;
+  return `${env().APP_URL.replace(/\/$/, "")}/api/social/analytics/${userId}.${until}.${signUpload(userId, until)}`;
+}
+
+/** Whose link this is, or null when it has ended or was changed. */
+export function openAnalyticsLink(key: string, now = Date.now()): string | null {
+  const [userId, until, sig] = key.split(".");
+  if (!userId || !/^\d+$/.test(until ?? "") || !sig || Number(until) < now) return null;
+  const want = Buffer.from(signUpload(userId, Number(until)));
+  const got = Buffer.from(sig);
+  return want.length === got.length && timingSafeEqual(want, got) ? userId : null;
+}

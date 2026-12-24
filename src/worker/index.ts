@@ -20,6 +20,7 @@ import { imageDimensions, imageTypeOf } from "@/lib/image-size";
 import type { ImageInputs, StartImage, TalkInputs, TrainingInputs, TtsInputs, VideoInputs } from "@/lib/providers/types";
 import { deleteObject, extForContentType, putObject, readObject } from "@/lib/storage";
 import { startSocial } from "@/lib/social/runner";
+import { startStats } from "@/lib/social/stats";
 import { hasUnfilledWaits, pendingWaits, releaseFrom, waitersOf } from "@/lib/waits";
 
 const { generations, models, assets, spendLedger, characters } = schema;
@@ -488,10 +489,11 @@ worker.on("failed", async (job, err) => {
 
 recover().catch((e) => console.error("[worker] recovery failed", e));
 const stopSocial = startSocial();
+const stopStats = startStats();
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, async () => {
-    await Promise.all([worker.close(), stopSocial()]);
+    await Promise.all([worker.close(), stopSocial(), stopStats()]);
     process.exit(0);
   });
 }

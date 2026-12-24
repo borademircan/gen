@@ -9,6 +9,7 @@ import { listAccounts } from "./accounts";
 import { canServeMeta } from "./link";
 import { dropCopies, episodeMedia, postableMedia } from "./media";
 import { CANCELLABLE, SOCIAL, SOCIAL_PLATFORMS, type AccountView, type MediaView, type PostView, type SocialPlatform } from "./shared";
+import { statsOf } from "./stats";
 
 // Scheduling an episode's posts from its page. The worker sends them (runner.ts).
 
@@ -53,6 +54,7 @@ export async function publishingView(user: User, episodeId: string): Promise<Pub
     episodeMedia(user.id, e.id),
     Promise.all(SOCIAL_PLATFORMS.map(async (p) => [p, await problemOf(user, e, p)] as const)),
   ]);
+  const stats = await statsOf(user.id, rows.map((r) => r.post));
   return {
     accounts,
     posts: rows.map(({ post: p, name }) => ({
@@ -64,6 +66,7 @@ export async function publishingView(user: User, episodeId: string): Promise<Pub
       url: p.url,
       error: p.error,
       commentError: p.commentError,
+      stats: stats.get(p.platform) ?? null,
     })),
     media: media.main ? { url: publicUrl(media.main.storageKey), type: media.main.type as "image" | "video" } : null,
     problems: Object.fromEntries(problems) as PublishingView["problems"],

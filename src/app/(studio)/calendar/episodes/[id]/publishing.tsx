@@ -98,6 +98,14 @@ function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Props & {
             Open the post
           </a>
         )}
+        {post?.stats?.views !== undefined && (
+          <span className="text-caption text-ink-muted">
+            {[
+              `${post.stats.views.toLocaleString("en-US")} ${platform === "linkedin" ? "impressions" : "views"}`,
+              ...(["likes", "comments", "shares", "saves"] as const).flatMap((k) => (post.stats?.[k] ? `${post.stats[k].toLocaleString("en-US")} ${k}` : [])),
+            ].join(" · ")}
+          </span>
+        )}
         {post && (CANCELLABLE.includes(post.status) || post.status === "failed") && (
           <Button size="sm" variant="ghost" className="ml-auto" busy={busy === "cancel"} disabled={busy !== null} onClick={() => void send("cancel", "DELETE", {})}>
             {post.status === "failed" ? "Clear" : "Cancel post"}

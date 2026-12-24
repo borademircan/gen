@@ -37,6 +37,8 @@ export type PostView = {
   url: string | null;
   error: string | null;
   commentError: string | null;
+  /** How it's doing, once Analytics has numbers for it. */
+  stats: PostMetrics | null;
 };
 export type AccountView = { id: string; platform: SocialPlatform; name: string; needsReconnect: boolean; /** When a sign-in that can't renew itself stops working. */ endsAt: string | null };
 /** The file a post would use now, or why there is none. */
@@ -70,6 +72,22 @@ export function mediaProblem(platform: SocialPlatform, f: MediaFile): string | n
   }
   return null;
 }
+
+/** One day's numbers for an account. "views" is what LinkedIn calls impressions. */
+export type DayMetrics = {
+  views?: number;
+  interactions?: number;
+  profileViews?: number;
+  linkTaps?: number;
+  newFollowers?: number;
+  /** All followers at the end of that day. */
+  followers?: number;
+  /** Different people reached in the `reachedDays` days up to this one: days can't be added up for this. */
+  reached?: number;
+  reachedDays?: number;
+};
+/** A post's numbers since it went out. */
+export type PostMetrics = { views?: number; reached?: number; interactions?: number; likes?: number; comments?: number; shares?: number; saves?: number; avgWatchS?: number };
 
 /** How late a post may still go out when the worker was down at its time. */
 export const LATE_MS = 2 * 60 * 60_000;

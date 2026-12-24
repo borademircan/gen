@@ -1,3 +1,4 @@
+import { analyticsUploadLink } from "@/lib/social/link";
 import { createSdkMcpServer, tool, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import sharp from "sharp";
@@ -793,6 +794,11 @@ const TOOLS = {
       off: z.array(z.enum(PLATFORM_KEYS as [string, ...string[]])).optional(),
     },
   },
+  linkedin_analytics_upload: {
+    description:
+      "Brings the person's LinkedIn numbers into Gen's Analytics page. Free. For an agent with a browser and a shell: 1. on https://www.linkedin.com/analytics/creator/content/?timeRange=past_28_days press Export, then Confirm (LinkedIn in English); 2. call this for upload_url, which works for 15 minutes; 3. send the downloaded AggregateAnalytics_….xlsx unchanged as the body of a POST (curl --data-binary @file). The answer says what was saved. Importing the same days again replaces them. Without a browser and a shell, tell the person to use Import on the Analytics page instead.",
+    shape: {},
+  },
   list_skills: { description: "Lists the person's skills (step-by-step instructions started with /command): id, name, command, description and steps with their checkpoints.", shape: {} },
   create_skill: {
     description:
@@ -1525,6 +1531,8 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
       }
       case "set_episode_platforms":
         return json(await setEpisodePlatforms(ctx.user, input));
+      case "linkedin_analytics_upload":
+        return json({ upload_url: analyticsUploadLink(ctx.user.id), method: "POST", expires_in_minutes: 15, link: "/analytics" });
       case "list_skills":
         return json((await listSkills(ctx.user)).map((k) => ({ id: k.id, name: k.name, command: k.command, description: k.description, steps: k.steps, link: `/skills/${k.id}` })));
       case "create_skill": {

@@ -53,6 +53,7 @@ export const ICON_PATHS = {
   apps: "M13 3 5 14h6l-1 7 8-11h-6z",
   studio: `${rr(3, 5, 18, 14, 3)} M3 10h18 M8 5v5 M13 5v5 M10.5 13v3.2l2.8-1.6z`,
   library: STACK,
+  chart: "M4 20h16 M7 16v-5 M12 16V5 M17 16V9",
   spend: "M12 3v18 M16 7.5c0-1.9-1.8-3-4-3s-4 1.1-4 3 1.8 2.6 4 3 4 1.1 4 3-1.8 3-4 3-4-1.1-4-3",
   keys: `${c(9, 9, 4.5)} M12.2 12.2 20 20 M17 17l2.2-2.2`,
   sparkles: STAR,

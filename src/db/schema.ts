@@ -13,6 +13,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+import type { DayMetrics, PostMetrics } from "../lib/social/shared";
 
 // Money is stored as integer micro-dollars (1 USD = 1_000_000) to avoid float drift.
 
@@ -585,6 +586,10 @@ export const socialAccounts = pgTable(
     tokenExpiresAt: timestamp("token_expires_at", { withTimezone: true }),
     /** Meta refused the token: posting waits until the person connects again. */
     needsReconnect: boolean("needs_reconnect").notNull().default(false),
+    /** Analytics (Instagram, fetched by the worker): last fetched, why the last try failed, and when to try next. */
+    statsAt: timestamp("stats_at", { withTimezone: true }),
+    statsError: text("stats_error"),
+    statsNextAt: timestamp("stats_next_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("social_accounts_user_remote_idx").on(t.userId, t.platform, t.remoteId)],
@@ -626,6 +631,46 @@ export const socialPosts = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("social_posts_episode_platform_idx").on(t.episodeId, t.platform), index("social_posts_status_next_idx").on(t.status, t.nextAt)],
+);
+
+/**
+ * Analytics: one row per account and day, and one per post with its numbers since it went out. Kept apart
+ * from social_accounts, so the history stays when an account is disconnected. `account` is the
+ * platform's own id, or "me" for LinkedIn, whose numbers come from the file it exports.
+ */
+export const socialDays = pgTable(
+  "social_days",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    platform: text("platform", { enum: ["instagram", "facebook", "linkedin"] }).notNull(),
+    account: text("account").notNull(),
+    /** YYYY-MM-DD, in UTC. */
+    day: text("day").notNull(),
+    metrics: jsonb("metrics").$type<DayMetrics>().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.platform, t.account, t.day] })],
+);
+
+export const socialPostStats = pgTable(
+  "social_post_stats",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    platform: text("platform", { enum: ["instagram", "facebook", "linkedin"] }).notNull(),
+    account: text("account").notNull(),
+    remoteId: text("remote_id").notNull(),
+    url: text("url"),
+    title: text("title").notNull().default(""),
+    kind: text("kind").notNull().default(""),
+    postedAt: timestamp("posted_at", { withTimezone: true }).notNull(),
+    metrics: jsonb("metrics").$type<PostMetrics>().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.platform, t.account, t.remoteId] })],
 );
 
 // Shared team folders in the library.

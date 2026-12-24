@@ -42,7 +42,7 @@ export async function connect(user: User, platform: SocialPlatform, code: string
   const found: Connected[] = await CONNECT[platform](app, redirectUri(platform), code);
   if (!found.length) throw new InputError(platform === "facebook" ? "Facebook gave no Page you can post to. Connect again and pick your Page in Facebook's window." : "Meta gave no Instagram account. Connect again and pick your account in Meta's window; it has to be a business or creator account.");
   for (const c of found) {
-    const row = { name: c.name, tokenCipher: seal(sealName({ userId: user.id, platform, remoteId: c.remoteId }), c.token), tokenAt: new Date(), tokenExpiresAt: c.expiresAt, needsReconnect: false };
+    const row = { name: c.name, tokenCipher: seal(sealName({ userId: user.id, platform, remoteId: c.remoteId }), c.token), tokenAt: new Date(), tokenExpiresAt: c.expiresAt, needsReconnect: false, statsError: null, statsNextAt: new Date() };
     await db()
       .insert(socialAccounts)
       .values({ userId: user.id, platform, remoteId: c.remoteId, ...row })

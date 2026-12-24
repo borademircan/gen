@@ -63,6 +63,14 @@ What you need: Gen on a public `https` address (Meta downloads each file from it
 - LinkedIn ends the sign-in after 60 days and gives apps like this no way to renew it. The Keys page shows the date; connect again before it. A post can't be scheduled past it.
 - LinkedIn drops each version of its API after about a year. Gen uses 202611, which ends on 16 November 2027 (`VERSION` in `src/lib/social/linkedin.ts`).
 
+### Analytics
+
+The Analytics page shows how your posts do, and each episode shows the numbers of its own posts.
+
+- **Instagram** is fetched once a day by the worker and kept, so the history outlives Instagram's own 90 days. It needs one more permission: add `instagram_manage_insights` to the Meta app's configuration (for an older app with Instagram login, `instagram_business_manage_insights`), then press **Connect again** on the Keys page.
+- **LinkedIn** gives analytics by API only to registered companies, so a personal profile's numbers come from its export file: on LinkedIn's [Content analytics](https://www.linkedin.com/analytics/creator/content/) press *Export*, then *Import* on Gen's Analytics page. LinkedIn has to be in English (US).
+- An agent with a browser and a shell can do the LinkedIn part: connected to Gen (Keys page → Connector), it exports the file and sends it to the link the `linkedin_analytics_upload` tool gives, which works for 15 minutes. LinkedIn's user agreement restricts automated access to its site, so whether an agent may press Export for you is your call.
+
 ## Claude (assistant and script writer)
 
 Claude runs through **Claude Code on your own Claude plan**, not the Anthropic API: no API key and no per-token charges, so Claude isn't in the spend totals. This fits Anthropic's terms only because this is a single-person app used by the plan's owner; don't add other people to it.

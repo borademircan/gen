@@ -1,9 +1,11 @@
+import { strToU8, zipSync } from "fflate";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Asset } from "@/db/schema";
-import { canServeMeta, mediaLink, openMediaLink } from "./link";
+import { analyticsUploadLink, canServeMeta, mediaLink, openAnalyticsLink, openMediaLink } from "./link";
+import { linkedinPostId, readLinkedInExport } from "./linkedin-export";
 import { connectLinkedIn, createPost, escapeText, LinkedInError, linkedinLogin, uploadMedia } from "./linkedin";
 import { comment, connectInstagram, fbPhoto, igPublish, loginUrl, MetaError, NoAnswer, parseMeta } from "./meta";
 import { afterPublishError, backoff } from "./runner";
@@ -161,6 +163,60 @@ describe("LinkedIn", () => {
     expect(await uploadMedia({ token: "t" }, "me1", { type: "video", storageKey: "v.mp4" } as Asset)).toBe("urn:li:video:1");
     expect(parts).toEqual([{ size: 6, auth: null }, { size: 4, auth: null }]);
     expect(finalized).toEqual({ finalizeUploadRequest: { video: "urn:li:video:1", uploadToken: "", uploadedPartIds: ["e1", "e2"] } });
+  });
+});
+
+/** A file shaped like LinkedIn's export: text cells through sharedStrings, sheets found by name. */
+function exportFile(sheets: Record<string, string[][]>) {
+  const strings: string[] = [];
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const parts: Record<string, Uint8Array> = {};
+  const names = Object.keys(sheets);
+  names.forEach((name, i) => {
+    const rows = sheets[name].map((r, y) => (r.length ? `<row r="${y + 1}">${r.map((v, x) => `<c r="${String.fromCharCode(65 + x)}${y + 1}" t="s" s="0"><v>${strings.push(v) - 1}</v></c>`).join("")}</row>` : `<row r="${y + 1}"/>`));
+    parts[`xl/worksheets/sheet${i + 1}.xml`] = strToU8(`<worksheet><sheetData>${rows.join("")}</sheetData></worksheet>`);
+  });
+  parts["xl/workbook.xml"] = strToU8(`<workbook><sheets>${names.map((x, i) => `<sheet name="${x}" r:id="rId${i + 3}" sheetId="${i + 1}"/>`).join("")}</sheets></workbook>`);
+  parts["xl/_rels/workbook.xml.rels"] = strToU8(`<Relationships>${names.map((_, i) => `<Relationship Id="rId${i + 3}" Type="x" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}</Relationships>`);
+  parts["xl/sharedStrings.xml"] = strToU8(`<sst>${strings.map((s) => (s ? `<si><t>${esc(s)}</t></si>` : "<si><t/></si>")).join("")}</sst>`);
+  return zipSync(parts);
+}
+const EXPORT = {
+  DISCOVERY: [["Overall Performance", "12/1/2026 - 12/2/2026"], ["Impressions", "1,250"], ["Members reached", "300"]],
+  ENGAGEMENT: [["Date", "Impressions", "Engagements"], ["12/1/2026", "1,200", "7"], ["12/2/2026", "50", "0"]],
+  "MOST RECENT POSTS": [
+    ["Post URL", "Post Publish Date", "Post type", "Impressions", "Members reached", "Avg watch time", "Reactions", "Comments", "Reposts", "Saves"],
+    ["https://www.linkedin.com/posts/me_hello-world-ugcPost-7000000000000000001-aB_c", "12/1/2026", "Video", "62", "40", "1m 30s", "4", "1", "0", ""],
+    ["javascript:alert(1)-share-7000000000000000002", "12/1/2026", "Video", "1", "1", "", "0", "0", "0", "0"],
+  ],
+  FOLLOWERS: [["Total followers on 12/2/2026:", "1,573"], [], ["Date", "New followers"], ["12/1/2026", "2"], ["12/2/2026", "0"]],
+};
+
+describe("LinkedIn's export", () => {
+  it("reads days, followers, reach and posts", () => {
+    const r = readLinkedInExport(exportFile(EXPORT));
+    expect(r.days).toEqual([
+      { day: "2026-12-01", metrics: { views: 1200, interactions: 7, newFollowers: 2 } },
+      { day: "2026-12-02", metrics: { views: 50, interactions: 0, newFollowers: 0, followers: 1573, reached: 300, reachedDays: 2 } },
+    ]);
+    expect(r.posts).toHaveLength(1);
+    expect(r.posts[0]).toMatchObject({ remoteId: "7000000000000000001", title: "hello world", kind: "Video", metrics: { views: 62, reached: 40, likes: 4, comments: 1, shares: 0, avgWatchS: 90 } });
+    expect(r.posts[0].metrics).not.toHaveProperty("saves");
+  });
+  it("refuses other files, and dates it can't be sure of", () => {
+    expect(() => readLinkedInExport(new Uint8Array([1, 2, 3]))).toThrow(/isn't LinkedIn's/);
+    expect(() => readLinkedInExport(exportFile({ Sheet1: [["a"]] }))).toThrow(/isn't LinkedIn's/);
+    expect(() => readLinkedInExport(exportFile({ ...EXPORT, ENGAGEMENT: [["Date", "Impressions", "Engagements"], ["24/12/2026", "1", "1"]] }))).toThrow(/month\/day/);
+  });
+  it("matches a post Gen sent to the same post in the file", () => {
+    expect(linkedinPostId("urn:li:ugcPost:7000000000000000001")).toBe("7000000000000000001");
+    expect(linkedinPostId("urn:li:share:7000000000000000001")).toBe("7000000000000000001");
+  });
+  it("takes a file only through a fresh, unchanged link", () => {
+    const key = analyticsUploadLink("u1", 1000).split("/").pop()!;
+    expect(openAnalyticsLink(key, 2000)).toBe("u1");
+    expect(openAnalyticsLink(key, 1000 + 16 * 60_000)).toBeNull();
+    expect(openAnalyticsLink(key.replace("u1", "u2"), 2000)).toBeNull();
   });
 });
 

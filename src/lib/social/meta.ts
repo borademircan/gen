@@ -10,7 +10,7 @@ const FB = `https://graph.facebook.com/${VERSION}`;
 const IG = `https://graph.instagram.com/${VERSION}`;
 
 export const SCOPES = {
-  instagram: ["instagram_business_basic", "instagram_business_content_publish", "instagram_business_manage_comments"],
+  instagram: ["instagram_business_basic", "instagram_business_content_publish", "instagram_business_manage_comments", "instagram_business_manage_insights"],
   facebook: ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "pages_manage_engagement"],
 };
 
@@ -194,3 +194,37 @@ export async function fbVideoState(a: Auth, videoId: string): Promise<{ state: "
 
 /** A comment as the account itself, under its own post. */
 export const comment = async (platform: "instagram" | "facebook", a: Auth, postId: string, message: string) => idOf(await post(`${platform === "instagram" ? igHost(a) : FB}/${postId}/comments`, { message }, a));
+
+// ---------- Instagram: reading its numbers ----------
+
+const num = (v: unknown): number | undefined => (typeof v === "number" || (typeof v === "string" && /^\d+$/.test(v)) ? Number(v) : undefined);
+
+/** Totals for an account over a stretch of time, by metric name. Ones Instagram leaves out are missing. */
+export async function igTotals(a: Auth, igId: string, metrics: string[], since: Date, until: Date): Promise<Record<string, number | undefined>> {
+  const unix = (d: Date) => String(Math.floor(d.getTime() / 1000));
+  const rows = (await get(`${igHost(a)}/${igId}/insights`, { metric: metrics.join(","), period: "day", metric_type: "total_value", since: unix(since), until: unix(until) }, a)).data;
+  return Object.fromEntries((Array.isArray(rows) ? (rows as Json[]) : []).map((r) => [str(r.name), num((r.total_value as Json | undefined)?.value)]));
+}
+
+export const igFollowers = async (a: Auth, igId: string) => num((await get(`${igHost(a)}/${igId}`, { fields: "followers_count" }, a)).followers_count);
+
+export type IgPost = { id: string; caption: string; url: string | null; at: Date; kind: string; likes?: number; comments?: number };
+/** The account's latest posts, newest first. */
+export async function igPosts(a: Auth, igId: string, limit: number): Promise<IgPost[]> {
+  const rows = (await get(`${igHost(a)}/${igId}/media`, { fields: "id,caption,permalink,timestamp,media_type,media_product_type,like_count,comments_count", limit: String(limit) }, a)).data;
+  return (Array.isArray(rows) ? (rows as Json[]) : []).map((r) => ({
+    id: idOf(r),
+    caption: str(r.caption),
+    url: str(r.permalink) || null,
+    at: new Date(str(r.timestamp).replace(/([+-]\d{2})(\d{2})$/, "$1:$2")),
+    kind: r.media_product_type === "REELS" ? "Reel" : r.media_type === "CAROUSEL_ALBUM" ? "Carousel" : r.media_type === "VIDEO" ? "Video" : "Image",
+    likes: num(r.like_count),
+    comments: num(r.comments_count),
+  }));
+}
+
+/** One post's numbers since it went out, by metric name. */
+export async function igPostStats(a: Auth, mediaId: string, metrics: string[]): Promise<Record<string, number | undefined>> {
+  const rows = (await get(`${igHost(a)}/${mediaId}/insights`, { metric: metrics.join(",") }, a)).data;
+  return Object.fromEntries((Array.isArray(rows) ? (rows as Json[]) : []).map((r) => [str(r.name), num((r.values as Json[] | undefined)?.[0]?.value) ?? num((r.total_value as Json | undefined)?.value)]));
+}
