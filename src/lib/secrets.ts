@@ -47,6 +47,14 @@ export const SECRET_DEFS = {
     label: "Openverse key",
     help: "Optional. More sound effect searches in Studio (a few a day work without it). Free: register at api.openverse.org, confirm the email, then paste client_id:client_secret (with the colon between them).",
   },
+  INSTAGRAM_APP: {
+    label: "Instagram app",
+    help: "Optional. Posts episodes to your Instagram. From your own app on developers.facebook.com → Instagram → API setup with Instagram login: paste the Instagram app ID and secret as id:secret (with the colon between them). Then connect the account under Posting accounts.",
+  },
+  FACEBOOK_APP: {
+    label: "Facebook app",
+    help: "Optional. Posts episodes to your Facebook Page. From your own app on developers.facebook.com → App settings → Basic: paste the app ID and secret as id:secret, or id:secret:configuration if the app uses Facebook Login for Business. Then connect the Page under Posting accounts.",
+  },
   SMTP_URL: {
     label: "Email (SMTP URL)",
     help: "Sends sign-in links. Format: smtps://<user>:<your password>@<smtp host>:465",
@@ -87,6 +95,10 @@ function decrypt(name: string, ciphertext: string): string {
   return Buffer.concat([decipher.update(buf.subarray(28)), decipher.final()]).toString("utf8");
 }
 
+/** Encrypts something other than a Keys page key (a connected account's token), bound to `name`. */
+export const seal = (name: string, plaintext: string) => encrypt(name, plaintext);
+export const unseal = (name: string, ciphertext: string) => decrypt(name, ciphertext);
+
 // ---------- In-memory cache (each process refreshes at most every 15 s) ----------
 
 const TTL_MS = 15_000;
@@ -122,6 +134,9 @@ function validate(name: SecretName, value: string): string {
   if (!v) throw new SecretsError("Enter a value");
   if (v.length > 1000) throw new SecretsError("That's too long to be an API key");
   if (/\s/.test(v)) throw new SecretsError("Keys can't contain spaces or line breaks");
+  if ((name === "INSTAGRAM_APP" && !/^\d+:\w+$/.test(v)) || (name === "FACEBOOK_APP" && !/^\d+:\w+(:\d+)?$/.test(v))) {
+    throw new SecretsError("Paste the app ID and the app secret with a colon between them: id:secret");
+  }
   if (name === "SMTP_URL") {
     let u: URL;
     try {

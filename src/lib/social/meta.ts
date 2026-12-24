@@ -1,0 +1,175 @@
+import { createHmac } from "node:crypto";
+
+// Meta's Graph API, only the calls posting needs. Checked against Meta's docs in December 2026 (v27.0).
+// Instagram goes through "Instagram API with Instagram Login", so it needs no Facebook Page.
+
+const VERSION = "v27.0";
+const FB = `https://graph.facebook.com/${VERSION}`;
+const IG = `https://graph.instagram.com/${VERSION}`;
+
+export const SCOPES = {
+  instagram: ["instagram_business_basic", "instagram_business_content_publish", "instagram_business_manage_comments"],
+  facebook: ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "pages_manage_engagement"],
+};
+
+/** Meta answered, and said no. */
+export class MetaError extends Error {
+  constructor(
+    message: string,
+    public code: number | null,
+    public subcode: number | null,
+    public status: number,
+  ) {
+    super(message);
+  }
+  /** The token no longer works: the person has to connect again. */
+  get badToken() {
+    return this.code === 190;
+  }
+  /** Worth trying again by itself: too many calls, or a passing fault on Meta's side. */
+  get passing() {
+    return this.status >= 500 || [1, 2, 4, 17, 32, 341].includes(this.code ?? -1);
+  }
+}
+
+/** No clear answer (a timeout, a dropped connection): the call may or may not have worked. */
+export class NoAnswer extends Error {}
+
+type Json = Record<string, unknown>;
+
+/** Account ids can be longer than a JavaScript number holds exactly, so long numbers are read as text. */
+export function parseMeta(text: string): Json | null {
+  try {
+    const v: unknown = JSON.parse(text.replace(/(:\s*)(\d{16,})(?=\s*[,}\]])/g, '$1"$2"'));
+    return v && typeof v === "object" ? (v as Json) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function call(url: string, init: RequestInit = {}, timeoutMs = 60_000): Promise<Json> {
+  let status: number;
+  let text: string;
+  try {
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    status = res.status;
+    text = await res.text();
+  } catch (e) {
+    // The address can hold a secret, so only the reason is kept.
+    const cause = (e as { cause?: { code?: string } })?.cause?.code;
+    throw new NoAnswer(cause ?? (e instanceof Error ? e.name : "no answer"));
+  }
+  const body = parseMeta(text);
+  const err = body?.error as { message?: string; error_user_msg?: string; code?: number; error_subcode?: number } | undefined;
+  if (err && typeof err === "object") {
+    throw new MetaError(err.error_user_msg || err.message || `HTTP ${status}`, err.code ?? null, err.error_subcode ?? null, status);
+  }
+  // Instagram's login answers in its own shape.
+  if (body && typeof body.error_message === "string") throw new MetaError(body.error_message, typeof body.code === "number" ? body.code : null, null, status);
+  if (!body) throw new NoAnswer(`HTTP ${status} with no readable answer`);
+  if (status >= 400) throw new MetaError(`HTTP ${status}`, null, null, status);
+  return body;
+}
+
+/** `proof`: the app secret, for Facebook apps set to require it on every call. */
+export type Auth = { token: string; appSecret?: string };
+
+const proofOf = (a: Auth): Record<string, string> => (a.appSecret ? { appsecret_proof: createHmac("sha256", a.appSecret).update(a.token).digest("hex") } : {});
+const get = (url: string, params: Record<string, string>, a: Auth) =>
+  call(`${url}?${new URLSearchParams({ ...params, ...proofOf(a) })}`, { headers: { authorization: `Bearer ${a.token}` } });
+const post = (url: string, params: Record<string, string>, a: Auth, timeoutMs?: number) =>
+  call(url, { method: "POST", headers: { authorization: `Bearer ${a.token}` }, body: new URLSearchParams({ ...params, ...proofOf(a) }) }, timeoutMs);
+
+const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
+function idOf(body: Json, field = "id"): string {
+  const id = str(body[field]);
+  // It said yes without saying to what: treat it as unclear rather than as a failure.
+  if (!id) throw new NoAnswer(`no ${field} in the answer`);
+  return id;
+}
+/** Some Instagram answers come wrapped as { data: [ … ] }. */
+const unwrap = (b: Json): Json => (Array.isArray(b.data) && b.data[0] && typeof b.data[0] === "object" ? (b.data[0] as Json) : b);
+const until = (expiresIn: unknown): Date | null => (Number(expiresIn) > 0 ? new Date(Date.now() + Number(expiresIn) * 1000) : null);
+
+/** `configId`: a Facebook Login for Business configuration, which business apps use in place of a list of permissions. */
+export type App = { id: string; secret: string; configId?: string };
+export type Connected = { remoteId: string; name: string; token: string; expiresAt: Date | null };
+
+export function loginUrl(platform: "instagram" | "facebook", app: App, redirectUri: string, state: string): string {
+  const q = new URLSearchParams({ client_id: app.id, redirect_uri: redirectUri, response_type: "code", ...(app.configId ? { config_id: app.configId } : { scope: SCOPES[platform].join(",") }), state });
+  return platform === "instagram" ? `https://www.instagram.com/oauth/authorize?${q}` : `https://www.facebook.com/${VERSION}/dialog/oauth?${q}`;
+}
+
+/** Swaps Instagram's one-time code for a 60-day token, and names the account. */
+export async function connectInstagram(app: App, redirectUri: string, code: string): Promise<Connected[]> {
+  const short = unwrap(
+    await call("https://api.instagram.com/oauth/access_token", {
+      method: "POST",
+      body: new URLSearchParams({ client_id: app.id, client_secret: app.secret, grant_type: "authorization_code", redirect_uri: redirectUri, code }),
+    }),
+  );
+  const granted = Array.isArray(short.permissions) ? short.permissions.map(str) : str(short.permissions).split(",");
+  if (!granted.map((x) => x.trim()).includes("instagram_business_content_publish")) throw new MetaError("Permission to publish wasn't given. Connect again and leave every permission on.", 10, null, 403);
+  const long = await call(`https://graph.instagram.com/access_token?${new URLSearchParams({ grant_type: "ig_exchange_token", client_secret: app.secret, access_token: str(short.access_token) })}`);
+  const token = str(long.access_token);
+  const me = unwrap(await get(`${IG}/me`, { fields: "user_id,username" }, { token }));
+  return [{ remoteId: idOf(me, "user_id"), name: `@${str(me.username)}`, token, expiresAt: until(long.expires_in) }];
+}
+
+/** Another 60 days on an Instagram token that is at least a day old and still works. */
+export async function renewInstagram(token: string): Promise<{ token: string; expiresAt: Date | null }> {
+  const r = await call(`https://graph.instagram.com/refresh_access_token?${new URLSearchParams({ grant_type: "ig_refresh_token", access_token: token })}`);
+  return { token: idOf(r, "access_token"), expiresAt: until(r.expires_in) };
+}
+
+/** Swaps Facebook's one-time code for the tokens of the Pages the person picked. Those have no end date. */
+export async function connectFacebook(app: App, redirectUri: string, code: string): Promise<Connected[]> {
+  const token = (q: Record<string, string>) => call(`${FB}/oauth/access_token?${new URLSearchParams({ client_id: app.id, client_secret: app.secret, ...q })}`).then((r) => idOf(r, "access_token"));
+  const long = await token({ grant_type: "fb_exchange_token", fb_exchange_token: await token({ redirect_uri: redirectUri, code }) });
+  const auth = { token: long, appSecret: app.secret };
+  const perms = (await get(`${FB}/me/permissions`, {}, auth)).data as { permission?: string; status?: string }[] | undefined;
+  if (!perms?.some((p) => p.permission === "pages_manage_posts" && p.status === "granted")) throw new MetaError("Permission to post to your Page wasn't given. Connect again and leave every permission on.", 10, null, 403);
+  const pages = ((await get(`${FB}/me/accounts`, { fields: "id,name,access_token,tasks", limit: "100" }, auth)).data ?? []) as { id?: unknown; name?: unknown; access_token?: unknown; tasks?: string[] }[];
+  return pages
+    .filter((p) => p.access_token && (!p.tasks || p.tasks.includes("CREATE_CONTENT")))
+    .map((p) => ({ remoteId: str(p.id), name: str(p.name), token: str(p.access_token), expiresAt: null }));
+}
+
+// ---------- Instagram: make a container, wait until it's ready, publish it ----------
+
+export type OutFile = { type: "image" | "video"; url: string; coverUrl?: string };
+
+/** Nothing is public yet after this: Instagram only fetches and prepares the file. */
+export async function igContainer(a: Auth, igId: string, file: OutFile, caption: string): Promise<string> {
+  const media: Record<string, string> = file.type === "video" ? { media_type: "REELS", video_url: file.url, ...(file.coverUrl ? { cover_url: file.coverUrl } : {}) } : { image_url: file.url };
+  return idOf(await post(`${IG}/${igId}/media`, { ...media, caption }, a));
+}
+
+export type ContainerState = "IN_PROGRESS" | "FINISHED" | "ERROR" | "EXPIRED" | "PUBLISHED";
+export async function igContainerState(a: Auth, containerId: string): Promise<{ state: ContainerState; detail: string }> {
+  const r = await get(`${IG}/${containerId}`, { fields: "status_code,status" }, a);
+  return { state: str(r.status_code) as ContainerState, detail: str(r.status) };
+}
+
+export const igPublish = async (a: Auth, igId: string, containerId: string) => idOf(await post(`${IG}/${igId}/media_publish`, { creation_id: containerId }, a, 120_000));
+export const igLink = async (a: Auth, mediaId: string) => str((await get(`${IG}/${mediaId}`, { fields: "permalink" }, a)).permalink) || null;
+
+// ---------- Facebook Page: one call makes the post public ----------
+
+export async function fbPhoto(a: Auth, pageId: string, url: string, caption: string): Promise<string> {
+  const r = await post(`${FB}/${pageId}/photos`, { url, caption }, a, 120_000);
+  return str(r.post_id) || idOf(r);
+}
+export const fbVideo = async (a: Auth, pageId: string, url: string, description: string) => idOf(await post(`${FB}/${pageId}/videos`, { file_url: url, description }, a, 5 * 60_000));
+
+/** Facebook prepares a video after taking it: "ready" once people can see it. */
+export async function fbVideoState(a: Auth, videoId: string): Promise<{ state: "ready" | "error" | "working"; detail: string }> {
+  const s = (await get(`${FB}/${videoId}`, { fields: "status" }, a)).status as { video_status?: string; processing_phase?: { error?: { message?: string } } } | undefined;
+  const v = s?.video_status ?? "";
+  if (v === "ready") return { state: "ready", detail: "" };
+  if (["error", "expired", "upload_failed"].includes(v)) return { state: "error", detail: s?.processing_phase?.error?.message ?? v };
+  return { state: "working", detail: v };
+}
+
+/** A comment as the account itself, under its own post. */
+export const comment = async (platform: "instagram" | "facebook", a: Auth, postId: string, message: string) => idOf(await post(`${platform === "instagram" ? IG : FB}/${postId}/comments`, { message }, a));

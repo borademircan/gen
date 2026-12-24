@@ -6,6 +6,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Badge, Button, Field, IconButton, IconLink, Input, Select, Textarea, cn } from "@/components/ui";
 import type { EpisodeView } from "@/lib/calendar";
 import { CAPTION_PLATFORMS, EPISODE_STATUSES, fieldProblem, hashtagCount, monthOf, platformOf, statusOf, tagList, type Captions } from "@/lib/calendar-shared";
+import type { PublishingView } from "@/lib/social/posts";
+import { Publishing } from "./publishing";
 
 type Fields = Pick<EpisodeView, "seriesId" | "number" | "title" | "status" | "publishOn" | "mainIdea" | "script" | "publishedUrl" | "platforms" | "captions">;
 
@@ -29,11 +31,13 @@ export function EpisodeForm({
   episode,
   series,
   content,
+  publishing,
 }: {
   episode: EpisodeView;
   series: { id: string; name: string; color: string }[];
   /** What is linked to the episode (rendered on the server). */
   content: ReactNode;
+  publishing: PublishingView;
 }) {
   const router = useRouter();
   const [saved, setSaved] = useState<Fields>(() => pick(episode));
@@ -48,6 +52,13 @@ export function EpisodeForm({
     setF((x) => ({ ...x, [k]: v }));
     setNote(null);
   };
+  // Going out changes the episode on the server (its status and link): shown here unless you're mid-edit.
+  const [seen, setSeen] = useState(episode.updatedAt);
+  if (episode.updatedAt !== seen && !dirty) {
+    setSeen(episode.updatedAt);
+    setSaved(pick(episode));
+    setF(pick(episode));
+  }
   const s = series.find((x) => x.id === f.seriesId);
   const back = f.publishOn ? `/calendar?month=${monthOf(f.publishOn)}` : "/calendar?view=series";
 
@@ -267,6 +278,8 @@ export function EpisodeForm({
           </div>
         ))}
       </section>
+
+      <Publishing episodeId={episode.id} publishOn={saved.publishOn} platforms={saved.platforms} dirty={dirty} view={publishing} />
 
       <Field label="Published at" hint="The link once it's out">
         <Input type="url" value={f.publishedUrl} onChange={(e) => set("publishedUrl", e.target.value)} placeholder="https://youtube.com/watch?v=…" />

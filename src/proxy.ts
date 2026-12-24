@@ -5,8 +5,9 @@ const SESSION_COOKIE = "mf_session"; // keep in sync with src/lib/session.ts
 // /api/mcp signs in with a connector key instead of the cookie, and checks it itself. The OAuth
 // pages are for apps connecting to it (/oauth/authorize sends signed-out people to sign in itself).
 // /vendor/three/ is the public three.js that sandboxed 3D pages load without cookies. /s/ is share
-// links (a 3D page someone shared, checked by its own page: lib/three/share.ts).
-const PUBLIC_PREFIXES = ["/vendor/three/", "/s/", "/login", "/setup", "/auth/", "/api/webhooks/", "/landing", "/api/mcp", "/api/oauth/", "/oauth/", "/.well-known/"];
+// links (a 3D page someone shared, checked by its own page: lib/three/share.ts). /api/social/media/ is
+// where Meta fetches a post's file, with a signed link that ends (lib/social/link.ts).
+const PUBLIC_PREFIXES = ["/vendor/three/", "/s/", "/login", "/setup", "/auth/", "/api/webhooks/", "/api/social/media/", "/landing", "/api/mcp", "/api/oauth/", "/oauth/", "/.well-known/"];
 
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;

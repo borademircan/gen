@@ -8,6 +8,9 @@ import { AlertsSetting } from "./alerts-setting";
 import { ConnectorSetting } from "./connector-setting";
 import { listConnectorKeys } from "@/lib/connector-keys";
 import { env } from "@/lib/env";
+import { appFor, listAccounts, redirectUri } from "@/lib/social/accounts";
+import { SOCIAL_PLATFORMS } from "@/lib/social/shared";
+import { PostingAccounts } from "./posting-accounts";
 
 function one(v: string | string[] | undefined) {
   return typeof v === "string" ? v : undefined;
@@ -82,10 +85,16 @@ export default async function KeysPage({ searchParams }: PageProps<"/keys">) {
   const { recent, minutesLeft } = await recentSignIn();
   const canEncrypt = encryptionConfigured();
   const [statuses, events, settings, connectorKeys] = await Promise.all([secretStatus(), recentSecretEvents(), appSettings(), listConnectorKeys(user)]);
+  const [accounts, apps] = await Promise.all([
+    listAccounts(user),
+    Promise.all(SOCIAL_PLATFORMS.map(async (platform) => ({ platform, ready: (await appFor(platform)) !== null, redirect: redirectUri(platform) }))),
+  ]);
   const canEdit = recent && canEncrypt;
 
   const error = one(sp.error);
-  const notice = one(sp.saved)
+  const notice = one(sp.connected)
+    ? `Connected ${one(sp.connected)}. Schedule posts from an episode's page.`
+    : one(sp.saved)
     ? `Saved ${one(sp.saved)}. It's in use within about 15 seconds.`
     : one(sp.removed)
       ? `Removed ${one(sp.removed)}.`
@@ -146,6 +155,8 @@ export default async function KeysPage({ searchParams }: PageProps<"/keys">) {
         <AlertsSetting />
 
         <ConnectorSetting url={`${env().APP_URL.replace(/\/$/, "")}/api/mcp`} keys={connectorKeys} canEdit={recent} />
+
+        <PostingAccounts accounts={accounts} apps={apps} canEncrypt={canEncrypt} />
 
         <ul className="space-y-3">
           {statuses.map((s) => (

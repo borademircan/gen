@@ -107,6 +107,19 @@ export async function checkKey(name: SecretName, value: string): Promise<CheckRe
       if (res.status === 400 || res.status === 401) return { ok: false, message: "Openverse refused this key." };
       return { ok: null, message: `Openverse answered HTTP ${res.status}, so the key couldn't be confirmed. Saved anyway.` };
     }
+    case "FACEBOOK_APP": {
+      if (!/^\d+:\w+(:\d+)?$/.test(v)) return { ok: false, message: "Paste the app ID and the app secret with a colon between them: id:secret, or id:secret:configuration." };
+      const [id, appSecret] = v.split(":");
+      // The app's own token: Facebook answers 400 when the ID or the secret is wrong.
+      const res = await fetch(`https://graph.facebook.com/oauth/access_token?${new URLSearchParams({ client_id: id, client_secret: appSecret, grant_type: "client_credentials" })}`, { signal: AbortSignal.timeout(TIMEOUT_MS) }).catch(() => null);
+      if (!res) return { ok: null, message: "Couldn't reach Facebook to test the key. Saved anyway." };
+      if (res.ok) return { ok: true, message: "Facebook accepted the app ID and secret." };
+      if (res.status === 400 || res.status === 401) return { ok: false, message: "Facebook refused this app ID and secret." };
+      return { ok: null, message: `Facebook answered HTTP ${res.status}, so the key couldn't be confirmed. Saved anyway.` };
+    }
+    case "INSTAGRAM_APP":
+      if (!/^\d+:\w+$/.test(v)) return { ok: false, message: "Paste the Instagram app ID and secret with a colon between them: id:secret." };
+      return { ok: null, message: "Saved. Instagram has no way to test it on its own: connecting your account will." };
     case "SMTP_URL":
       try {
         await nodemailer.createTransport(v).verify();

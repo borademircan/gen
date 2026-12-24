@@ -1,0 +1,234 @@
+import { and, eq, inArray, lte, ne, or, sql } from "drizzle-orm";
+import { db, schema } from "@/db";
+import { InputError } from "@/lib/generations";
+import { authOf, renewTokens, type SocialAccount } from "./accounts";
+import { dropCopies, outFile, postableMedia } from "./media";
+import { comment, fbPhoto, fbVideo, fbVideoState, igContainer, igContainerState, igLink, igPublish, MetaError, NoAnswer, type Auth } from "./meta";
+import { ACTIVE, LATE_MS, SOCIAL, type PostStatus, type SocialPlatform } from "./shared";
+
+// Sends due posts, one step at a time (worker only). Two rules keep a post from going out twice:
+// a row is claimed before it's worked on, and it's marked "publishing" before the call that makes it
+// public. If that call's outcome is unknown, the post is looked up (Instagram) or left for the person
+// to check (Facebook), never sent again on a guess.
+
+const { socialPosts, socialAccounts, episodes, series } = schema;
+type Post = typeof socialPosts.$inferSelect;
+type Changes = Partial<typeof socialPosts.$inferInsert>;
+
+const MIN = 60_000;
+/** Longer than any single step can take, so a claimed row only comes back if the worker died. */
+const LEASE_MS = 10 * MIN;
+const MAX_TRIES = 5;
+const later = (ms: number) => new Date(Date.now() + ms);
+const reason = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 500);
+
+/** What to do when the call that publishes didn't clearly work. */
+export function afterPublishError(platform: SocialPlatform, e: unknown): "failed" | "retry" | "look" | "check" {
+  if (e instanceof MetaError) {
+    // Refused before anything was made: too many calls.
+    if ([4, 17, 32, 341].includes(e.code ?? -1)) return platform === "instagram" ? "look" : "retry";
+    if (!e.passing) return "failed";
+  }
+  // Instagram's container says whether it went out; Facebook has nothing to ask.
+  return platform === "instagram" ? "look" : "check";
+}
+
+export const backoff = (attempts: number) => Math.min(2 ** attempts, 16) * MIN;
+
+/** Takes the next due row, so no other worker (or tick) works on it at the same time. */
+async function claim(): Promise<Post | null> {
+  const due = db()
+    .select({ id: socialPosts.id })
+    .from(socialPosts)
+    .where(and(lte(socialPosts.nextAt, sql`now()`), or(inArray(socialPosts.status, ACTIVE), and(eq(socialPosts.status, "published"), eq(socialPosts.comment, "pending")))))
+    .orderBy(socialPosts.nextAt)
+    .limit(1)
+    .for("update", { skipLocked: true });
+  const [row] = await db()
+    .update(socialPosts)
+    .set({ nextAt: later(LEASE_MS) })
+    .where(inArray(socialPosts.id, due))
+    .returning();
+  return row ?? null;
+}
+
+/** Changes the row only if it's still where we left it: false when the person cancelled meanwhile. */
+async function move(p: Post, set: Changes): Promise<boolean> {
+  const rows = await db()
+    .update(socialPosts)
+    .set({ ...set, ...(set.status && set.status !== p.status ? { stepAt: new Date() } : {}) })
+    .where(and(eq(socialPosts.id, p.id), eq(socialPosts.status, p.status)))
+    .returning();
+  if (rows[0]) Object.assign(p, rows[0]);
+  return rows.length > 0;
+}
+
+async function finish(p: Post, status: Extract<PostStatus, "failed" | "check">, error: string) {
+  if (await move(p, { status, error })) console.error(`[social] post ${p.id} (${p.platform}) ${status}: ${error}`);
+  await dropCopies(p.id);
+}
+
+async function published(p: Post, remoteId: string | null, url: string | null) {
+  // Without the post's id there is nothing to comment on.
+  const noComment = p.comment === "pending" && !remoteId ? ({ comment: "failed", commentError: "Post the first comment yourself: Instagram didn't say which post it made" } as const) : {};
+  if (!(await move(p, { status: "published", remoteId, url, error: null, attempts: 0, publishedAt: new Date(), nextAt: later(10_000), ...noComment }))) return;
+  console.info(`[social] post ${p.id} (${p.platform}) published`);
+  await dropCopies(p.id);
+  const others = await db()
+    .select({ id: socialPosts.id })
+    .from(socialPosts)
+    .where(and(eq(socialPosts.episodeId, p.episodeId), ne(socialPosts.status, "published")))
+    .limit(1);
+  await db()
+    .update(episodes)
+    .set({
+      ...(others.length ? {} : { status: "published" as const }),
+      ...(url ? { publishedUrl: sql`case when ${episodes.publishedUrl} = '' then ${url} else ${episodes.publishedUrl} end` } : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(episodes.id, p.episodeId));
+}
+
+type Context = { userId: string; text: string; firstComment: string; account: SocialAccount; auth: Auth };
+
+async function contextOf(p: Post): Promise<Context> {
+  const [row] = await db()
+    .select({ captions: episodes.captions, userId: series.userId, account: socialAccounts })
+    .from(episodes)
+    .innerJoin(series, eq(series.id, episodes.seriesId))
+    .leftJoin(socialAccounts, eq(socialAccounts.id, p.accountId ?? sql`null`))
+    .where(eq(episodes.id, p.episodeId));
+  if (!row?.account) throw new InputError("The account was disconnected");
+  const fields = row.captions?.[p.platform] ?? {};
+  return { userId: row.userId, text: fields[SOCIAL[p.platform].textField]?.trim() ?? "", firstComment: fields.firstComment?.trim() ?? "", account: row.account, auth: await authOf(row.account) };
+}
+
+/** Before anything is public: makes Instagram's container, or sends the post to the Page. */
+async function begin(p: Post, c: Context) {
+  if (!c.text) throw new InputError(`The ${SOCIAL[p.platform].label} text is empty`);
+  const media = await postableMedia(c.userId, p.episodeId, p.platform);
+  const comments = c.firstComment ? ("pending" as const) : ("none" as const);
+  if (p.platform === "instagram") {
+    if (!(await move(p, { status: "preparing", comment: comments }))) return;
+    const containerId = await igContainer(c.auth, c.account.remoteId, await outFile(p.id, p.platform, media), c.text);
+    await move(p, { containerId, attempts: 0, nextAt: later(5_000) });
+    return;
+  }
+  const file = await outFile(p.id, p.platform, media);
+  if (!(await move(p, { status: "publishing", comment: comments, nextAt: later(LEASE_MS) }))) return dropCopies(p.id);
+  let id: string;
+  try {
+    id = file.type === "video" ? await fbVideo(c.auth, c.account.remoteId, file.url, c.text) : await fbPhoto(c.auth, c.account.remoteId, file.url, c.text);
+  } catch (e) {
+    return publishFailed(p, c, e);
+  }
+  if (file.type === "video") await move(p, { status: "confirming", remoteId: id, attempts: 0, nextAt: later(15_000) });
+  else await published(p, id, `https://www.facebook.com/${id}`);
+}
+
+async function publishFailed(p: Post, c: Context, e: unknown) {
+  if (e instanceof MetaError && e.badToken) await needsReconnect(c.account);
+  const next = afterPublishError(p.platform, e);
+  if (next === "failed") return finish(p, "failed", reason(e));
+  if (next === "check") return finish(p, "check", `${SOCIAL[p.platform].label} didn't say whether it went out (${reason(e)}). Look at your Page before trying again.`);
+  if (p.attempts + 1 >= MAX_TRIES) return finish(p, next === "look" ? "check" : "failed", reason(e));
+  // "look" stays at publishing (so it can't be cancelled): the next try asks Instagram about the container first.
+  await move(p, { status: next === "look" ? "publishing" : "scheduled", attempts: p.attempts + 1, nextAt: later(backoff(p.attempts + 1)) });
+}
+
+async function publishInstagram(p: Post, c: Context) {
+  const { state, detail } = await igContainerState(c.auth, p.containerId!);
+  if (state === "PUBLISHED") return published(p, null, null);
+  if (state === "ERROR" || state === "EXPIRED") return finish(p, "failed", `Instagram couldn't use the file: ${detail || state.toLowerCase()}`);
+  if (state !== "FINISHED") {
+    if (Date.now() - p.stepAt.getTime() > 45 * MIN) return finish(p, "failed", "Instagram was still processing the file after 45 minutes");
+    await move(p, { nextAt: later(15_000) });
+    return;
+  }
+  if (!(await move(p, { status: "publishing", nextAt: later(LEASE_MS) }))) return;
+  let id: string;
+  try {
+    id = await igPublish(c.auth, c.account.remoteId, p.containerId!);
+  } catch (e) {
+    return publishFailed(p, c, e);
+  }
+  await published(p, id, await igLink(c.auth, id).catch(() => null));
+}
+
+async function confirmFacebook(p: Post, c: Context) {
+  const { state, detail } = await fbVideoState(c.auth, p.remoteId!);
+  if (state === "ready") return published(p, p.remoteId, `https://www.facebook.com/${p.remoteId}`);
+  if (state === "error") return finish(p, "failed", `Facebook couldn't use the video: ${detail}`);
+  if (Date.now() - p.stepAt.getTime() > 60 * MIN) return finish(p, "check", "Facebook took the video but was still processing it after an hour. Look at your Page.");
+  await move(p, { nextAt: later(20_000) });
+}
+
+async function firstComment(p: Post) {
+  // Marked before the call: if the worker stops in between, it isn't posted a second time.
+  if (!(await move(p, { comment: "failed", commentError: "It isn't clear whether the first comment went out" }))) return;
+  try {
+    const c = await contextOf(p);
+    if (c.firstComment) await comment(p.platform, c.auth, p.remoteId!, c.firstComment);
+    await move(p, { comment: c.firstComment ? "done" : "none", commentError: null });
+  } catch (e) {
+    if (!(e instanceof NoAnswer)) await move(p, { commentError: `The first comment didn't go out: ${reason(e)}` });
+    console.error(`[social] first comment of post ${p.id} failed: ${reason(e)}`);
+  }
+}
+
+const needsReconnect = (a: SocialAccount) => db().update(socialAccounts).set({ needsReconnect: true }).where(eq(socialAccounts.id, a.id));
+
+async function step(p: Post) {
+  if (p.status === "published") return firstComment(p);
+  // Claimed again while publishing: the worker stopped during the call. Instagram can be asked, below.
+  if (p.status === "publishing" && p.platform === "facebook") return finish(p, "check", "Gen stopped while posting. Look at your Page before trying again.");
+  if (p.status === "scheduled" && Date.now() - p.scheduledAt.getTime() > LATE_MS) {
+    return finish(p, "failed", "Gen wasn't running at its time, and it's now over 2 hours late. Pick a new time.");
+  }
+  let c: Context | undefined;
+  try {
+    c = await contextOf(p);
+    if (p.status === "confirming") await confirmFacebook(p, c);
+    else if (p.containerId) await publishInstagram(p, c);
+    else await begin(p, c);
+  } catch (e) {
+    // Only steps before (or after) the publishing call land here, so trying again is safe.
+    if (c && e instanceof MetaError && e.badToken) await needsReconnect(c.account);
+    const tryAgain = !(e instanceof InputError) && !(e instanceof MetaError && !e.passing) && p.attempts + 1 < MAX_TRIES;
+    if (tryAgain) await move(p, { attempts: p.attempts + 1, nextAt: later(backoff(p.attempts + 1)) });
+    // Once the publishing call was made, it may well be out.
+    else await finish(p, p.status === "confirming" || p.status === "publishing" ? "check" : "failed", reason(e));
+  }
+}
+
+/** Works through everything due now. */
+export async function runDue(stopped: () => boolean = () => false): Promise<void> {
+  for (let p = await claim(); p; p = stopped() ? null : await claim()) await step(p);
+}
+
+/** Looks for due posts every 10 seconds, and renews tokens every hour. Returns how to stop. */
+export function startSocial(): () => Promise<void> {
+  let stop = false;
+  let renewAt = 0;
+  let timer: NodeJS.Timeout | undefined;
+  let current: Promise<void> = Promise.resolve();
+  const tick = async () => {
+    try {
+      if (Date.now() >= renewAt) {
+        renewAt = Date.now() + 60 * MIN;
+        await renewTokens();
+      }
+      await runDue(() => stop);
+    } catch (e) {
+      console.error(`[social] ${reason(e)}`);
+    }
+    if (!stop) timer = setTimeout(run, 10_000);
+  };
+  const run = () => void (current = tick());
+  run();
+  return async () => {
+    stop = true;
+    clearTimeout(timer);
+    await current;
+  };
+}

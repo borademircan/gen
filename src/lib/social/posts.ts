@@ -1,0 +1,136 @@
+import "server-only";
+import { and, eq, inArray } from "drizzle-orm";
+import { z } from "zod";
+import { db, schema } from "@/db";
+import type { User } from "@/db/schema";
+import { InputError } from "@/lib/generations";
+import { publicUrl } from "@/lib/storage";
+import { listAccounts } from "./accounts";
+import { canServeMeta } from "./link";
+import { dropCopies, episodeMedia, postableMedia } from "./media";
+import { CANCELLABLE, SOCIAL, SOCIAL_PLATFORMS, type AccountView, type MediaView, type PostView, type SocialPlatform } from "./shared";
+
+// Scheduling an episode's posts from its page. The worker sends them (runner.ts).
+
+const { socialPosts, socialAccounts, episodes, series } = schema;
+
+async function ownEpisode(user: User, id: unknown) {
+  const parsed = z.string().uuid().safeParse(id);
+  const [row] = parsed.success
+    ? await db().select({ episode: episodes }).from(episodes).innerJoin(series, eq(series.id, episodes.seriesId)).where(and(eq(episodes.id, parsed.data), eq(series.userId, user.id)))
+    : [];
+  if (!row) throw new InputError("Episode not found");
+  return row.episode;
+}
+
+export type PublishingView = {
+  accounts: AccountView[];
+  posts: PostView[];
+  media: MediaView;
+  /** Why each platform can't be posted to now, or null. */
+  problems: Record<SocialPlatform, string | null>;
+};
+
+async function problemOf(user: User, e: typeof episodes.$inferSelect, platform: SocialPlatform): Promise<string | null> {
+  if (!canServeMeta()) return "Posting needs Gen on a public https address: Meta downloads the file from here";
+  if (!e.platforms?.includes(platform)) return `${SOCIAL[platform].label} isn't on this episode`;
+  if (!e.captions?.[platform]?.[SOCIAL[platform].textField]?.trim()) return `Write the ${SOCIAL[platform].label} ${SOCIAL[platform].textField} first`;
+  try {
+    await postableMedia(user.id, e.id, platform);
+    return null;
+  } catch (err) {
+    if (err instanceof InputError) return err.message;
+    throw err;
+  }
+}
+
+/** Everything the episode page's Publishing section shows. */
+export async function publishingView(user: User, episodeId: string): Promise<PublishingView> {
+  const e = await ownEpisode(user, episodeId);
+  const [accounts, rows, media, problems] = await Promise.all([
+    listAccounts(user),
+    db().select({ post: socialPosts, name: socialAccounts.name }).from(socialPosts).leftJoin(socialAccounts, eq(socialAccounts.id, socialPosts.accountId)).where(eq(socialPosts.episodeId, e.id)),
+    episodeMedia(user.id, e.id),
+    Promise.all(SOCIAL_PLATFORMS.map(async (p) => [p, await problemOf(user, e, p)] as const)),
+  ]);
+  return {
+    accounts,
+    posts: rows.map(({ post: p, name }) => ({
+      platform: p.platform,
+      accountId: p.accountId,
+      accountName: name,
+      scheduledAt: p.scheduledAt.toISOString(),
+      status: p.status,
+      url: p.url,
+      error: p.error,
+      commentError: p.commentError,
+    })),
+    media: media.main ? { url: publicUrl(media.main.storageKey), type: media.main.type as "image" | "video" } : null,
+    problems: Object.fromEntries(problems) as PublishingView["problems"],
+  };
+}
+
+const platform = z.enum(SOCIAL_PLATFORMS);
+const YEAR_MS = 366 * 24 * 60 * 60_000;
+
+/** Puts a post on the schedule, or moves it; without a time it goes out now. */
+export async function schedulePost(user: User, episodeId: string, body: unknown): Promise<void> {
+  const parsed = z.object({ platform, accountId: z.string().uuid(), at: z.iso.datetime().optional() }).safeParse(body);
+  if (!parsed.success) throw new InputError("Pick an account and a time");
+  const f = parsed.data;
+  const e = await ownEpisode(user, episodeId);
+  const now = Date.now();
+  const at = f.at ? new Date(f.at) : new Date(now);
+  if (f.at && at.getTime() < now) throw new InputError("That time has passed. Pick a later one, or Post now.");
+  if (at.getTime() > now + YEAR_MS) throw new InputError("Pick a time within a year");
+  const account = (await listAccounts(user)).find((a) => a.id === f.accountId && a.platform === f.platform);
+  if (!account) throw new InputError("Account not found");
+  if (account.needsReconnect) throw new InputError(`Connect ${account.name} again on the Keys page first`);
+  const problem = await problemOf(user, e, f.platform);
+  if (problem) throw new InputError(problem);
+  const fresh = {
+    accountId: account.id,
+    scheduledAt: at,
+    nextAt: at,
+    status: "scheduled" as const,
+    attempts: 0,
+    stepAt: new Date(),
+    containerId: null,
+    remoteId: null,
+    url: null,
+    error: null,
+    comment: "none" as const,
+    commentError: null,
+  };
+  const saved = await db()
+    .insert(socialPosts)
+    .values({ episodeId: e.id, platform: f.platform, ...fresh })
+    // One on its way, out already or waiting to be checked is never started over.
+    .onConflictDoUpdate({ target: [socialPosts.episodeId, socialPosts.platform], set: fresh, setWhere: inArray(socialPosts.status, ["scheduled", "failed"]) })
+    .returning({ id: socialPosts.id });
+  if (!saved.length) throw new InputError(`This episode is already going out on ${SOCIAL[f.platform].label}, or it's out`);
+}
+
+/** Takes a post off the schedule (or clears one that failed). Too late once it's being published. */
+export async function cancelPost(user: User, episodeId: string, body: unknown): Promise<void> {
+  const f = z.object({ platform }).safeParse(body);
+  if (!f.success) throw new InputError("Unknown platform");
+  const e = await ownEpisode(user, episodeId);
+  const gone = await db()
+    .delete(socialPosts)
+    .where(and(eq(socialPosts.episodeId, e.id), eq(socialPosts.platform, f.data.platform), inArray(socialPosts.status, [...CANCELLABLE, "failed"])))
+    .returning({ id: socialPosts.id });
+  for (const p of gone) await dropCopies(p.id);
+  if (!gone.length) throw new InputError("It's too late to cancel: it's being published or already out");
+}
+
+/** The person looked at a post nobody could confirm: it's out, or it isn't and can be sent again. */
+export async function settlePost(user: User, episodeId: string, body: unknown): Promise<void> {
+  const f = z.object({ platform, wentOut: z.boolean() }).safeParse(body);
+  if (!f.success) throw new InputError("Say whether it went out");
+  const e = await ownEpisode(user, episodeId);
+  await db()
+    .update(socialPosts)
+    .set(f.data.wentOut ? { status: "published", error: null, comment: "none", publishedAt: new Date() } : { status: "failed", error: "It didn't go out. Schedule it again when you're ready." })
+    .where(and(eq(socialPosts.episodeId, e.id), eq(socialPosts.platform, f.data.platform), eq(socialPosts.status, "check")));
+}

@@ -9,10 +9,11 @@ import { designImageUrls, designsByIds, type Design } from "@/lib/design";
 import { listGenerations, type GenerationView } from "@/lib/generations";
 import { studioCovers, studioProjectsByIds, type StudioCover } from "@/lib/studio";
 import { InputError } from "@/lib/generations";
+import { ACTIVE, isSocialPlatform } from "@/lib/social/shared";
 
 // The content calendar: your series and their episodes. Each person sees and edits their own.
 
-const { series, episodes, episodeItems, generations } = schema;
+const { series, episodes, episodeItems, generations, socialPosts } = schema;
 
 export type EpisodeView = {
   id: string;
@@ -217,6 +218,11 @@ export async function updateEpisode(user: User, id: unknown, body: unknown): Pro
     const current = e.platforms ?? [];
     const added = Object.keys(captions).filter((k) => !current.includes(k) && Object.values(captions[k] ?? {}).some((v) => v.trim()));
     if (added.length) rest.platforms = [...current, ...added];
+  }
+  const off = rest.platforms ? (e.platforms ?? []).filter((k) => isSocialPlatform(k) && !rest.platforms!.includes(k)) : [];
+  if (off.length) {
+    const [going] = await db().select({ platform: socialPosts.platform }).from(socialPosts).where(and(eq(socialPosts.episodeId, e.id), inArray(socialPosts.platform, off.filter(isSocialPlatform)), inArray(socialPosts.status, ACTIVE)));
+    if (going) throw new InputError(`Cancel the ${platformOf(going.platform)?.label} post under Publishing first`);
   }
   const [next] = await db()
     .update(episodes)

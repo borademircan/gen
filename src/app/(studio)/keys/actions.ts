@@ -10,6 +10,8 @@ import { checkKey } from "@/lib/key-checks";
 import { removeSecret, SECRET_DEFS, SECRET_NAMES, SecretsError, setSecret, type SecretName } from "@/lib/secrets";
 import { forgetCheck, recordCheck } from "@/lib/setup";
 import { getSession, RECENT_SIGN_IN_MS } from "@/lib/session";
+import { InputError } from "@/lib/generations";
+import { disconnect } from "@/lib/social/accounts";
 
 const back = (params: Record<string, string>) => `/keys?${new URLSearchParams(params)}`;
 
@@ -55,6 +57,18 @@ export async function removeKeyAction(formData: FormData) {
   await forgetCheck(name === "CLAUDE_CODE_OAUTH_TOKEN" ? "CLAUDE" : name);
   revalidatePath("/", "layout");
   redirect(back({ removed: name }));
+}
+
+/** Forgets a connected Instagram account or Facebook Page, and cancels the posts waiting on it. */
+export async function disconnectAccountAction(formData: FormData) {
+  const user = await requireUser();
+  const id = String(formData.get("id") ?? "");
+  try {
+    if (/^[0-9a-f-]{36}$/i.test(id)) await disconnect(user, id);
+  } catch (e) {
+    if (!(e instanceof InputError)) throw e; // already gone
+  }
+  revalidatePath("/keys");
 }
 
 /** Emails you a fresh sign-in link that comes back to /keys. */

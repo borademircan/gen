@@ -22,6 +22,8 @@ const schema = z.object({
   ELEVENLABS_API_KEY: z.string().optional(),
   PEXELS_API_KEY: z.string().optional(),
   OPENVERSE_KEY: z.string().optional(),
+  INSTAGRAM_APP: z.string().optional(),
+  FACEBOOK_APP: z.string().optional(),
   ELEVENLABS_BASE_URL: z.string().url().default("https://api.elevenlabs.io"),
   SUNO_API_KEY: z.string().optional(),
   SUNO_BASE_URL: z.string().url().default("https://api.sunoapi.org"),

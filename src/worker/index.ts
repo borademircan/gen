@@ -19,6 +19,7 @@ import { levelSpeech } from "@/lib/loudness";
 import { imageDimensions, imageTypeOf } from "@/lib/image-size";
 import type { ImageInputs, StartImage, TalkInputs, TrainingInputs, TtsInputs, VideoInputs } from "@/lib/providers/types";
 import { deleteObject, extForContentType, putObject, readObject } from "@/lib/storage";
+import { startSocial } from "@/lib/social/runner";
 import { hasUnfilledWaits, pendingWaits, releaseFrom, waitersOf } from "@/lib/waits";
 
 const { generations, models, assets, spendLedger, characters } = schema;
@@ -486,10 +487,11 @@ worker.on("failed", async (job, err) => {
 });
 
 recover().catch((e) => console.error("[worker] recovery failed", e));
+const stopSocial = startSocial();
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, async () => {
-    await worker.close();
+    await Promise.all([worker.close(), stopSocial()]);
     process.exit(0);
   });
 }

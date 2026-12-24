@@ -564,6 +564,70 @@ export const episodeItems = pgTable(
   (t) => [primaryKey({ columns: [t.episodeId, t.kind, t.itemId] }), index("episode_items_item_idx").on(t.kind, t.itemId)],
 );
 
+/**
+ * Instagram accounts and Facebook Pages a person connected, to post their episodes to. The token is
+ * encrypted like the keys on the Keys page (lib/secrets.ts seal) and never leaves the server.
+ */
+export const socialAccounts = pgTable(
+  "social_accounts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    platform: text("platform", { enum: ["instagram", "facebook"] }).notNull(),
+    /** The platform's own id: the Instagram professional account, or the Page. */
+    remoteId: text("remote_id").notNull(),
+    name: text("name").notNull(),
+    tokenCipher: text("token_cipher").notNull(),
+    /** When the token was last issued or renewed; and when it stops working (null: no set date). */
+    tokenAt: timestamp("token_at", { withTimezone: true }).notNull().defaultNow(),
+    tokenExpiresAt: timestamp("token_expires_at", { withTimezone: true }),
+    /** Meta refused the token: posting waits until the person connects again. */
+    needsReconnect: boolean("needs_reconnect").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("social_accounts_user_remote_idx").on(t.userId, t.platform, t.remoteId)],
+);
+
+/**
+ * An episode going out on one platform, at most one per platform. The text and files are read from the
+ * episode when it goes out. The worker moves it along (lib/social/runner.ts); this row is the only
+ * record of what is due, so nothing is lost if the worker restarts.
+ */
+export const socialPosts = pgTable(
+  "social_posts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    episodeId: uuid("episode_id")
+      .notNull()
+      .references(() => episodes.id, { onDelete: "cascade" }),
+    platform: text("platform", { enum: ["instagram", "facebook"] }).notNull(),
+    // Kept without its account when that is disconnected, so what went out stays on record.
+    accountId: uuid("account_id").references(() => socialAccounts.id, { onDelete: "set null" }),
+    scheduledAt: timestamp("scheduled_at", { withTimezone: true }).notNull(),
+    // What each one means: lib/social/shared.ts POST_STATUSES.
+    status: text("status", { enum: ["scheduled", "preparing", "publishing", "confirming", "published", "failed", "check"] }).notNull().default("scheduled"),
+    /** When the worker looks at it next, and how often this step has been tried. */
+    nextAt: timestamp("next_at", { withTimezone: true }).notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    /** When the current step began, to give up on one that never ends. */
+    stepAt: timestamp("step_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Instagram's container: the uploaded post before it's published. */
+    containerId: text("container_id"),
+    /** The post's id on the platform, once it's out. */
+    remoteId: text("remote_id"),
+    url: text("url"),
+    error: text("error"),
+    /** The first comment, posted after the post itself. */
+    comment: text("comment", { enum: ["none", "pending", "done", "failed"] }).notNull().default("none"),
+    commentError: text("comment_error"),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("social_posts_episode_platform_idx").on(t.episodeId, t.platform), index("social_posts_status_next_idx").on(t.status, t.nextAt)],
+);
+
 // Shared team folders in the library.
 // A folder with no parent is a project; a folder with a parent sits inside that project.
 export const folders = pgTable("folders", {

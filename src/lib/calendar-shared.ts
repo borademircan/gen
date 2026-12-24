@@ -113,7 +113,7 @@ export const CAPTION_PLATFORMS: CaptionPlatformSpec[] = [
     label: "Instagram",
     fields: [
       { key: "caption", label: "Caption", max: 2200, long: true, maxHashtags: 5, hint: "Up to 2,200 characters, hashtags included (at most 5, Instagram's current cap); about the first 125 show before “more”" },
-      firstComment(2200, { maxHashtags: 5 }),
+      firstComment(2200, { hint: "Goes up by itself when Gen publishes the post (Publishing, below); up to 2,200 characters", maxHashtags: 5 }),
     ],
     guide: "Caption, ready to paste as one: a hook in the first 125 characters, then 2–4 short lines on the point, a call to save or share, line breaks between ideas, a few emojis at most, and on the last line 3–5 specific hashtags with # (never more than 5). First comment: one or two lines that start a conversation (a question or an extra tip), no hashtags.",
   },
@@ -122,7 +122,7 @@ export const CAPTION_PLATFORMS: CaptionPlatformSpec[] = [
     label: "Facebook",
     fields: [
       { key: "text", label: "Post", max: 5000, long: true, hint: "Up to 5,000 here (Facebook allows far more, but short posts read better)" },
-      firstComment(8000),
+      firstComment(8000, { hint: "Goes up by itself when Gen publishes the post (Publishing, below); up to 8,000 characters" }),
     ],
     guide: "Post: conversational, 2–4 short paragraphs, a question at the end to start comments, at most 2 hashtags. First comment: one or two lines with an extra tip or question, and the published link if there is one.",
   },

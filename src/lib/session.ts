@@ -11,6 +11,8 @@ export type SessionData = {
   setupCodeOkAt?: number;
   /** This session created the account in the setup wizard. */
   setupOwner?: boolean;
+  /** A sign-in at Instagram or Facebook under way: must come back with it, to this browser. */
+  social?: { state: string; platform: string; at: number };
 };
 
 /** How recent a sign-in must be to change API keys. */
