@@ -521,7 +521,7 @@ function DoneStep({ settings, statuses }: { settings: AppSettings; statuses: Sec
           </li>
         ))}
       </ul>
-      <p className={lead}>Anything that&apos;s off can be added later on the Keys page, which keeps this list, or by running the setup again from there.</p>
+      <p className={lead}>Anything that&apos;s off can be added later in Settings, or by running the setup again from there.</p>
       <form action={completeSetupAction}>
         <SubmitButton pendingText="Opening…" className={buttonClass({ variant: "flare", size: "lg" })}>
           Open Gen

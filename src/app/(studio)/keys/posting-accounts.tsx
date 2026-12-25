@@ -1,68 +1,91 @@
-"use client";
-
-import { useState } from "react";
-import { IconButton, Panel, buttonClass } from "@/components/ui";
+import { Badge, buttonClass, Section, StatusDot } from "@/components/ui";
+import type { SecretStatus } from "@/lib/secrets";
+import type { AppSettings } from "@/lib/setup";
 import { SOCIAL, type AccountPlatform, type AccountView } from "@/lib/social/shared";
-import { disconnectAccountAction } from "./actions";
+import { CopyField } from "./copy-field";
+import { DisconnectAccount } from "./disconnect-account";
+import { KeyRow, type Access } from "./key-row";
+import { accountState, APP_KEYS } from "./settings";
 
-/** The Instagram accounts, Facebook Pages, LinkedIn profiles and YouTube channels episodes are posted to. */
-export function PostingAccounts({ accounts, apps, canEncrypt }: { accounts: AccountView[]; apps: { platform: AccountPlatform; ready: boolean; redirect: string }[]; canEncrypt: boolean }) {
-  const [copied, setCopied] = useState<string | null>(null);
-  const copy = (text: string) =>
-    void navigator.clipboard.writeText(text).then(() => {
-      setCopied(text);
-      setTimeout(() => setCopied(null), 1500);
-    });
+export type PostingApp = { platform: AccountPlatform; ready: boolean; redirect: string };
+const TEXT = { success: "text-ink-muted", warning: "text-warning", danger: "text-danger", neutral: "text-ink-muted" };
+
+/** The Instagram accounts, Facebook Pages, LinkedIn profiles and YouTube channels episodes are posted to: a card per platform, with its app. */
+export function PostingAccounts({
+  accounts,
+  apps,
+  statuses,
+  checks,
+  access,
+  openKey,
+}: {
+  accounts: AccountView[];
+  apps: PostingApp[];
+  statuses: SecretStatus[];
+  checks: AppSettings["checks"];
+  access: Access;
+  openKey?: string;
+}) {
+  // Platforms whose sign-in ended come first.
+  const broken = (p: AccountPlatform) => accounts.some((a) => a.platform === p && a.needsReconnect);
+  const sorted = [...apps].sort((a, b) => Number(broken(b.platform)) - Number(broken(a.platform)));
   return (
-    <div id="posting" className="scroll-mt-4">
-      <Panel title="Posting accounts" bodyClassName="space-y-4 pt-2 text-body">
-        <p className="text-ink-muted">
-          Where episodes can be posted from their Posts tab. Each needs your own app (Instagram and Facebook: developers.facebook.com;
-          LinkedIn: linkedin.com/developers; YouTube: console.cloud.google.com), with its ID and secret saved below and this redirect address added to it.
-        </p>
-        <ul className="divide-y divide-line">
-          {apps.map(({ platform, ready, redirect }) => {
-            const own = accounts.filter((a) => a.platform === platform);
-            const { label } = SOCIAL[platform];
-            return (
-              <li key={platform} className="space-y-2 py-3">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="font-medium text-ink">{label}</span>
-                  {ready && canEncrypt ? (
-                    // A plain link: it leaves for the platform.
-                    <a href={`/api/social/${platform}/connect`} className={buttonClass({ variant: own.length ? "glass" : "primary", size: "sm" })}>
-                      {own.length ? "Connect again" : "Connect"}
-                    </a>
-                  ) : (
-                    <span className="text-caption text-ink-muted">{canEncrypt ? `Save the ${label} app below first` : "Needs KEYS_ENCRYPTION_KEY"}</span>
-                  )}
+    <Section title="Posting accounts">
+      <p className="max-w-2xl text-body text-ink-muted">Where episodes can be posted from their Posts tab. Each platform needs your own app, made once: save its ID and secret, then connect.</p>
+      <ul className="space-y-4">
+        {sorted.map(({ platform, ready, redirect }) => {
+          const own = accounts.filter((a) => a.platform === platform);
+          const { label, account } = SOCIAL[platform];
+          const app = statuses.find((s) => s.name === APP_KEYS[platform])!;
+          return (
+            <li key={platform} className="overflow-hidden rounded-card border border-line bg-surface-2 shadow-card">
+              <div className="flex items-center justify-between gap-3 p-(--space-card)">
+                <div className="min-w-0">
+                  <h3 className="text-lead font-medium text-ink">{label}</h3>
+                  {!own.length && <p className="text-caption text-ink-muted">{!access.canEncrypt ? "Needs KEYS_ENCRYPTION_KEY" : ready ? `No ${account} connected` : "Save the app below first"}</p>}
                 </div>
-                {own.map((a) => (
-                  <div key={a.id} className="flex items-center justify-between gap-3">
-                    <span className={a.needsReconnect ? "text-warning" : "text-success"}>
-                      {a.name}
-                      {a.needsReconnect ? " · sign-in ended, connect again" : a.endsAt && ` · connect again by ${a.endsAt.slice(0, 10)}`}
-                    </span>
-                    <form
-                      action={disconnectAccountAction}
-                      onSubmit={(e) => {
-                        if (!confirm(`Disconnect ${a.name}? Posts scheduled on it are cancelled.`)) e.preventDefault();
-                      }}
-                    >
-                      <input type="hidden" name="id" value={a.id} />
-                      <IconButton type="submit" icon="trash" label={`Disconnect ${a.name}`} variant="danger" size="sm" tip="end" />
-                    </form>
+                {ready && access.canEncrypt ? (
+                  // A plain link: it leaves for the platform.
+                  <a
+                    href={`/api/social/${platform}/connect`}
+                    aria-label={`${own.length ? "Connect again" : "Connect"}: ${label}`}
+                    className={buttonClass({ variant: own.length && !broken(platform) ? "glass" : "primary", size: "sm" })}
+                  >
+                    {own.length ? "Connect again" : "Connect"}
+                  </a>
+                ) : (
+                  <Badge>Not set up</Badge>
+                )}
+              </div>
+              {own.length > 0 && (
+                <ul className="space-y-3 px-(--space-card) pb-(--space-card)">
+                  {own.map((a) => {
+                    const state = accountState(a);
+                    return (
+                      <li key={a.id} className="flex items-center gap-3">
+                        <StatusDot tone={state.tone} />
+                        <span className="min-w-0 flex-1 text-body">
+                          <span className="block truncate text-ink">{a.name}</span>
+                          <span className={`block text-caption ${TEXT[state.tone]}`}>{state.label}</span>
+                        </span>
+                        <DisconnectAccount id={a.id} name={a.name} />
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <div className="border-t border-line">
+                <KeyRow s={app} check={checks[app.name]} access={access} open={openKey === app.name}>
+                  <div className="space-y-1.5">
+                    <p className="text-caption text-ink-muted">Redirect address, to add to your app</p>
+                    <CopyField value={redirect} label={`Copy the ${label} redirect address`} />
                   </div>
-                ))}
-                <div className="flex items-center gap-2">
-                  <code className="min-w-0 flex-1 truncate font-mono text-caption text-ink-muted">{redirect}</code>
-                  <IconButton icon={copied === redirect ? "check" : "copy"} label={copied === redirect ? "Copied" : `Copy the ${label} redirect address`} size="sm" variant="ghost" tip="end" onClick={() => copy(redirect)} />
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      </Panel>
-    </div>
+                </KeyRow>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
   );
 }

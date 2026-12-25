@@ -12,32 +12,35 @@ import { forgetCheck, recordCheck } from "@/lib/setup";
 import { getSession, RECENT_SIGN_IN_MS } from "@/lib/session";
 import { InputError } from "@/lib/generations";
 import { disconnect } from "@/lib/social/accounts";
+import { checkOf, tabOf, tabOfKey, type SettingsTab } from "./settings";
 
-const back = (params: Record<string, string>) => `/keys?${new URLSearchParams(params)}`;
+/** Back to the tab the person was on. `key` opens that key's row. */
+const back = (tab: SettingsTab, params: Record<string, string>) => `/keys?${new URLSearchParams({ tab, ...params })}`;
 
 /** Every key change re-checks, on the server: signed in, and signed in within the last 15 minutes. */
-async function requireRecentSignIn() {
+async function requireRecentSignIn(name: SecretName) {
   const user = await requireUser();
   const s = await getSession();
   if (!s.signedInAt || Date.now() - s.signedInAt > RECENT_SIGN_IN_MS) {
-    redirect(back({ error: "For security, sign in again (link below) before changing keys." }));
+    redirect(back(tabOfKey(name), { error: "For security, sign in again (button below) before changing keys.", key: name }));
   }
   return user;
 }
 
 function keyName(formData: FormData): SecretName {
   const name = String(formData.get("name") ?? "");
-  if (!SECRET_NAMES.includes(name as SecretName)) redirect(back({ error: "Unknown key" }));
+  if (!SECRET_NAMES.includes(name as SecretName)) redirect(back("keys", { error: "Unknown key" }));
   return name as SecretName;
 }
 
 export async function saveKeyAction(formData: FormData) {
-  const user = await requireRecentSignIn();
   const name = keyName(formData);
+  const user = await requireRecentSignIn(name);
+  const tab = tabOfKey(name);
   const value = String(formData.get("value") ?? "").trim();
   // Tested before it's saved: a key the provider refuses isn't stored (see src/lib/key-checks.ts).
   const result = !value ? null : name === "CLAUDE_CODE_OAUTH_TOKEN" ? await testClaude(value) : await checkKey(name, value);
-  if (result?.ok === false) redirect(back({ error: `${SECRET_DEFS[name].label}: ${result.message} It wasn't saved.` }));
+  if (result?.ok === false) redirect(back(tab, { error: `${SECRET_DEFS[name].label}: ${result.message} It wasn't saved.`, key: name }));
   let error: string | null = null;
   try {
     await setSecret(user, name, value);
@@ -45,18 +48,18 @@ export async function saveKeyAction(formData: FormData) {
     if (!(e instanceof SecretsError)) throw e;
     error = e.message;
   }
-  if (!error && result) await recordCheck(name === "CLAUDE_CODE_OAUTH_TOKEN" ? "CLAUDE" : name, result);
+  if (!error && result) await recordCheck(checkOf(name), result);
   revalidatePath("/", "layout"); // model lists depend on which keys are set
-  redirect(error ? back({ error }) : back({ saved: name }));
+  redirect(back(tab, error ? { error, key: name } : { saved: name }));
 }
 
 export async function removeKeyAction(formData: FormData) {
-  const user = await requireRecentSignIn();
   const name = keyName(formData);
+  const user = await requireRecentSignIn(name);
   await removeSecret(user, name);
-  await forgetCheck(name === "CLAUDE_CODE_OAUTH_TOKEN" ? "CLAUDE" : name);
+  await forgetCheck(checkOf(name));
   revalidatePath("/", "layout");
-  redirect(back({ removed: name }));
+  redirect(back(tabOfKey(name), { removed: name }));
 }
 
 /** Forgets a connected Instagram account or Facebook Page, and cancels the posts waiting on it. */
@@ -71,12 +74,13 @@ export async function disconnectAccountAction(formData: FormData) {
   revalidatePath("/keys");
 }
 
-/** Emails you a fresh sign-in link that comes back to /keys. */
-export async function sendKeysSignInLinkAction() {
+/** Emails you a fresh sign-in link that comes back to the same tab. */
+export async function sendKeysSignInLinkAction(formData: FormData) {
+  const tab = tabOf(formData.get("tab"));
   const user = await requireUser();
   const token = await createLoginToken(user.id);
-  if (!token) redirect(back({ error: "Too many sign-in links are still open. Use one, or wait 15 minutes." }));
-  const link = `${env().APP_URL.replace(/\/$/, "")}/auth/verify?token=${encodeURIComponent(token)}&next=/keys`;
+  if (!token) redirect(back(tab, { error: "Too many sign-in links are still open. Use one, or wait 15 minutes." }));
+  const link = `${env().APP_URL.replace(/\/$/, "")}/auth/verify?token=${encodeURIComponent(token)}&next=${encodeURIComponent(back(tab, {}))}`;
   let error: string | null = null;
   try {
     await sendMagicLink(user.email, link);
@@ -84,5 +88,5 @@ export async function sendKeysSignInLinkAction() {
     console.error("[keys] sending sign-in link failed", e);
     error = "Couldn't send the email. Try again in a minute.";
   }
-  redirect(error ? back({ error }) : back({ sent: "1" }));
+  redirect(back(tab, error ? { error } : { sent: "1" }));
 }

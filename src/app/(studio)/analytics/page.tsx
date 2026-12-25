@@ -99,7 +99,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
 }
 
 const KeysLink = ({ children }: { children: string }) => (
-  <Link href="/keys#posting" className="text-accent-strong hover:underline">
+  <Link href="/keys?tab=accounts#posting" className="text-accent-strong hover:underline">
     {children}
   </Link>
 );

@@ -17,7 +17,7 @@ async function recentUser() {
 
 export async function createConnectorKeyAction(_prev: NewKeyState, formData: FormData): Promise<NewKeyState> {
   const user = await recentUser();
-  if (!user) return { error: "For security, sign in again (link above) before making a key." };
+  if (!user) return { error: "For security, sign in again (button above) before making a key." };
   try {
     const key = await createConnectorKey(user, String(formData.get("name") ?? ""));
     revalidatePath("/keys");

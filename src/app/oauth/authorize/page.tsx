@@ -4,7 +4,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { approve, checkAuthorize, deny } from "@/lib/oauth";
 
 // Where an app (ChatGPT, Claude) asks to use Gen for you. Signed in, you allow or deny it; allowing
-// gives it a connector key, removable in Settings → API keys.
+// gives it a connector key, removable in Settings → Connector.
 
 async function decide(formData: FormData) {
   "use server";
@@ -43,7 +43,7 @@ export default async function AuthorizePage({ searchParams }: PageProps<"/oauth/
               </p>
               <p>Nothing paid starts from it: each job comes with a link where you approve it here in Gen.</p>
               <p className="text-caption text-ink-muted">
-                It returns to <code className="font-mono">{new URL(req.redirectUri).host}</code>. You can remove its access any time in API keys → Connector for ChatGPT and Claude.
+                It returns to <code className="font-mono">{new URL(req.redirectUri).host}</code>. You can remove its access any time in Settings → Connector.
               </p>
             </div>
             <form action={decide} className="flex justify-end gap-2">
