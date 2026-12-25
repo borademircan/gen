@@ -8,7 +8,7 @@ export { AppIcon, BrandDefs, Logo, LogoMark } from "./brand";
 export { Button, ButtonGroup, IconButton, IconLink, buttonClass, iconButtonClass, type ButtonSize, type ButtonVariant, type TipPos } from "./button";
 export { Badge, Chip, DeltaBadge, Pill, StatusDot, type Tone } from "./chip";
 export { Card, EmptyState, Gauge, Notice, PageHeader, Panel, Section, StatTile, type Surface } from "./surface";
-export { Field, Input, Select, Slider, Textarea, fieldClass } from "./field";
+export { Field, Input, Select, Slider, Switch, Textarea, fieldClass } from "./field";
 export { SubTabs, Tabs, type TabItem } from "./tabs";
 export { COVER_GRADIENTS, ListRow, MediaCard, Thumb, coverFor } from "./media";
 export { Dock, DockDivider, DockItem, PlayerBar, PromptDock, promptFieldClass } from "./dock";

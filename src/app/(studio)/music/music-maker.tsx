@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Chip, EmptyState, Field, Icon, IconButton, iconButtonClass, Input, Notice, PageHeader, Pill, Select, SubTabs, Textarea } from "@/components/ui";
+import { Chip, EmptyState, Field, Icon, IconButton, iconButtonClass, Input, Notice, PageHeader, Pill, Select, SubTabs, Switch, Textarea } from "@/components/ui";
 import type { GenerationView } from "@/lib/generations";
 import { formatUsd, SUNO_EST_MICROS } from "@/lib/pricing";
 import { postGeneration, useGenerationStreams } from "../use-generation-streams";
@@ -17,17 +17,6 @@ type Music = { brief?: string; description?: string; lyrics?: string; title?: st
 function minutes(s: number | null | undefined) {
   if (!s) return "";
   return `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
-}
-
-function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
-  return (
-    <button type="button" role="switch" aria-checked={on} onClick={() => onChange(!on)} className="flex items-center gap-2.5 text-body text-ink-soft hover:text-ink">
-      <span className={`relative h-5 w-9 rounded-full transition-colors duration-(--dur-fast) ${on ? "bg-accent" : "bg-surface-4"}`}>
-        <span className={`absolute top-0.5 size-4 rounded-full bg-ink shadow-card transition-[left] duration-(--dur-fast) ${on ? "left-[18px]" : "left-0.5"}`} />
-      </span>
-      {label}
-    </button>
-  );
 }
 
 export function MusicMaker({ initial, hasKey }: { initial: GenerationView[]; hasKey: boolean }) {
@@ -126,7 +115,7 @@ export function MusicMaker({ initial, hasKey }: { initial: GenerationView[]; has
             </>
           )}
 
-          <Toggle on={instrumental} onChange={setInstrumental} label="Instrumental" />
+          <Switch on={instrumental} onChange={setInstrumental} label="Instrumental" />
 
           {!hasKey && (
             <Notice tone="warning">

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { JobActivity } from "@/lib/generations";
+import { jobChanges, type SeenJobs } from "./job-changes";
 
 const WHAT: Record<JobActivity["kind"], string> = {
   image: "Image",
@@ -15,7 +16,6 @@ const WHAT: Record<JobActivity["kind"], string> = {
   train: "Character training",
   llm: "Text",
 };
-const PENDING = new Set<JobActivity["status"]>(["queued", "running", "finalizing"]);
 const FAST_MS = 5_000; // while one of your jobs is running
 const SLOW_MS = 30_000; // otherwise
 const TOAST_MS = 10_000;
@@ -23,10 +23,11 @@ const TOAST_MS = 10_000;
 type Toast = { id: string; text: string; detail: string; href: string | null; failed: boolean };
 
 const ASKED_KEY = "gen-alerts-asked";
+const OFF_KEY = "gen-alerts-off"; // switched off in Settings, though the browser allows them
 const noSubscribe = () => () => {};
 type Permission = NotificationPermission | "unsupported";
 
-// Desktop-alert permission and whether we've asked once, shared by the load prompt and Settings.
+// Desktop-alert permission, the switch, and whether we've asked once, shared by the load prompt and Settings.
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => {
@@ -35,16 +36,46 @@ const subscribe = (l: () => void) => {
 };
 const readPermission = (): Permission => (typeof Notification === "undefined" ? "unsupported" : Notification.permission);
 const readAsked = () => window.localStorage.getItem(ASKED_KEY) === "1";
+const readOn = () => readPermission() === "granted" && window.localStorage.getItem(OFF_KEY) !== "1";
+/** You aren't looking at Gen: its tab is hidden, or you're in another window or app. */
+const away = () => document.hidden || !document.hasFocus();
+
+function notify(title: string, body: string, tag: string, onClick?: () => void) {
+  try {
+    const n = new Notification(title, { body, tag });
+    n.onclick = () => {
+      window.focus();
+      onClick?.();
+      n.close();
+    };
+  } catch {
+    // Android's Chrome has Notification but won't let a page make one. The note in the page still shows.
+  }
+}
 
 /** The browser's answer for desktop alerts ("unsupported" on the server and in browsers without them). */
 export function useAlertPermission(): Permission {
   return useSyncExternalStore(subscribe, readPermission, () => "unsupported" as const);
 }
 
-/** Asks the browser for desktop alerts (needs a click), and updates everything showing the state. */
-export async function requestAlerts() {
+/** Whether desktop alerts are on in this browser: allowed by it, and not switched off here. */
+export function useAlertsOn(): boolean {
+  return useSyncExternalStore(subscribe, readOn, () => false);
+}
+
+/**
+ * Switches desktop alerts on or off in this browser. Turning them on asks the browser the first time
+ * (needs a click), then shows one, so you see right away whether your computer lets them through.
+ */
+export async function setAlerts(on: boolean) {
   if (typeof Notification === "undefined") return;
-  await Notification.requestPermission();
+  if (on) {
+    window.localStorage.removeItem(OFF_KEY);
+    if (Notification.permission === "default") await Notification.requestPermission();
+    if (readOn()) notify("Gen: desktop alerts are on", "You'll get one like this when a job finishes while you're away from Gen.", "gen-alerts-on");
+  } else {
+    window.localStorage.setItem(OFF_KEY, "1");
+  }
   changed();
 }
 
@@ -61,7 +92,7 @@ function hrefFor(j: JobActivity): string | null {
 
 /**
  * Tells you when a job you started finishes: a note in the corner of the page, and a desktop
- * notification when the tab is in the background (once allowed: asked once on load, or in Settings).
+ * notification when you're in another tab, window or app (asked once on load; the switch is in Settings).
  * Polls your own jobs: every 5 s while one is running, every 30 s otherwise. When one starts or
  * finishes, the page is refreshed so its lists show it.
  */
@@ -74,7 +105,7 @@ export function JobAlerts() {
   // Asked once per browser: shown on load only while alerts are off and you haven't answered.
   const asked = useSyncExternalStore(subscribe, readAsked, () => true);
   const prompt = permission === "default" && !asked;
-  const watching = useRef<Set<string> | null>(null);
+  const seen = useRef<SeenJobs | null>(null);
   const unseen = useRef(0);
   const baseTitle = useRef<string | null>(null);
 
@@ -89,18 +120,11 @@ export function JobAlerts() {
       const href = hrefFor(j);
       setToasts((prev) => [...prev.slice(-3), { id: j.id, text, detail, href, failed }]);
       setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== j.id)), TOAST_MS);
-      if (!document.hidden) return;
+      if (!away()) return;
       unseen.current += 1;
       baseTitle.current ??= document.title;
       document.title = `(${unseen.current}) ${baseTitle.current}`;
-      if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-        const n = new Notification(`Gen: ${text}`, { body: detail, tag: j.id });
-        n.onclick = () => {
-          window.focus();
-          if (href) window.location.assign(href);
-          n.close();
-        };
-      }
+      if (readOn()) notify(`Gen: ${text}`, detail, j.id, () => href && window.location.assign(href));
     }
 
     async function poll() {
@@ -113,48 +137,36 @@ export function JobAlerts() {
       }
       if (stopped) return;
       if (jobs) {
-        const first = watching.current === null;
-        const was = watching.current ?? new Set<string>();
-        const now = new Set<string>();
-        let moved = false;
-        for (const j of jobs) {
-          if (PENDING.has(j.status)) {
-            now.add(j.id);
-            // Started since the last check (from anywhere: a chat, another tab, a board).
-            if (!first && !was.has(j.id)) moved = true;
-          }
-          // Only jobs seen running in this tab: nothing is announced for what finished before it opened.
-          else if (!first && was.has(j.id)) {
-            announce(j);
-            moved = true;
-          }
-        }
-        watching.current = now;
+        const { finished, moved, next } = jobChanges(jobs, seen.current);
+        seen.current = next;
+        finished.forEach(announce);
         // The page's lists (All work, the library, projects, episodes…) show the job that started or finished.
         if (moved) router.refresh();
       }
-      timer = setTimeout(poll, watching.current?.size ? FAST_MS : SLOW_MS);
+      timer = setTimeout(poll, seen.current?.running.size ? FAST_MS : SLOW_MS);
     }
 
-    function onVisible() {
-      if (document.hidden) return;
+    function onBack() {
+      if (away()) return;
       unseen.current = 0;
       if (baseTitle.current !== null) document.title = baseTitle.current;
       baseTitle.current = null;
     }
 
     void poll();
-    document.addEventListener("visibilitychange", onVisible);
+    document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("focus", onBack);
     return () => {
       stopped = true;
       clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
+      document.removeEventListener("visibilitychange", onBack);
+      window.removeEventListener("focus", onBack);
     };
   }, [router]);
 
   async function turnOn() {
     setAsked();
-    await requestAlerts();
+    await setAlerts(true);
   }
 
   // Drawn at the page's top level: inside the sidebar (where this is mounted) the notes would be
@@ -165,7 +177,7 @@ export function JobAlerts() {
       {prompt && (
         <div role="dialog" aria-label="Desktop alerts" className="glass-3 fixed bottom-4 left-4 z-50 w-80 max-w-[calc(100vw-2rem)] animate-rise rounded-card p-3.5 text-body">
           <p className="font-medium text-ink">Get an alert when a job finishes?</p>
-          <p className="mt-1 text-caption text-ink-muted">A desktop notification when an image or video is ready while Gen is in the background. You can change this later in Settings.</p>
+          <p className="mt-1 text-caption text-ink-muted">A desktop notification when an image or video is ready while you&apos;re away from Gen. You can change this later in Settings.</p>
           <div className="mt-3 flex justify-end gap-2">
             <Button size="sm" variant="ghost" onClick={setAsked}>
               Not now

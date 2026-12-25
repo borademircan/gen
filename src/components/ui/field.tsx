@@ -80,3 +80,23 @@ export function Slider({ className, style, value, min = 0, max = 100, ...rest }:
     />
   );
 }
+
+/** An on/off switch. `label` is written beside it, or only read out when `hideLabel` is set. */
+export function Switch({ on, onChange, label, hideLabel, disabled }: { on: boolean; onChange: (on: boolean) => void; label: string; hideLabel?: boolean; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={hideLabel ? label : undefined}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+      className="flex shrink-0 items-center gap-2.5 text-body text-ink-soft hover:text-ink disabled:opacity-40"
+    >
+      <span className={cn("relative h-5 w-9 rounded-full transition-colors duration-(--dur-fast)", on ? "bg-accent" : "bg-surface-4")}>
+        <span className={cn("absolute top-0.5 size-4 rounded-full bg-ink shadow-card transition-[left] duration-(--dur-fast)", on ? "left-[18px]" : "left-0.5")} />
+      </span>
+      {!hideLabel && label}
+    </button>
+  );
+}
