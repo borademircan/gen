@@ -281,7 +281,7 @@ async function appGraph(recipe: Recipe, values: Record<string, string>) {
     if (generating(n.type)) {
       const hasImages = recipe.graph.edges.some((e) => e.target === n.id && e.targetHandle === "images" && !dropped.has(e.source));
       const r = resolveNode(n, pools, hasImages);
-      if (!r) throw new InputError(`This app needs a model that isn't set up (node "${n.id}"). Check the Keys page.`);
+      if (!r) throw new InputError(`This app needs a model that isn't set up (node "${n.id}"). Check Settings.`);
       data = r.data;
     }
     nodes.push({ id: n.id, type: n.type, data });

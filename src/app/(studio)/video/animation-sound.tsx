@@ -152,7 +152,7 @@ export function AnimationSound({
                 </span>
               </div>
             ) : (
-              <Notice tone="warning">No voice model is set up. Add an ElevenLabs or fal key on the Keys page.</Notice>
+              <Notice tone="warning">No voice model is set up. Add an ElevenLabs or fal key in Settings.</Notice>
             )
           ) : (
             <>
@@ -184,7 +184,7 @@ export function AnimationSound({
             {sourceButtons(s.musicSource, (v) => set({ musicSource: v }), ["generate", "suno", "upload"], ["ElevenLabs ($0.60/min)", "Suno (≈ $0.06)", "My track"])}
           </div>
           {s.musicSource === "suno" && (
-            <p className="text-caption text-ink-faint">Suno V6 through sunoapi.org (needs its key on the Keys page). The price is an estimate: you&apos;re charged what your credits actually drop.</p>
+            <p className="text-caption text-ink-faint">Suno V6 through sunoapi.org (needs its key in Settings). The price is an estimate: you&apos;re charged what your credits actually drop.</p>
           )}
           {s.musicSource === "upload" && (
             <>

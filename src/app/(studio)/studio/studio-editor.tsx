@@ -2218,7 +2218,7 @@ function SoundPicker({
         <EffectSearch onPicked={onEffect} />
       ) : tab === "voice" ? (
         voiceModels.length === 0 ? (
-          <p className="text-body text-ink-muted">No voice models are switched on. Add an ElevenLabs or fal key on the Keys page.</p>
+          <p className="text-body text-ink-muted">No voice models are switched on. Add an ElevenLabs or fal key in Settings.</p>
         ) : (
           <div className="space-y-3">
             <textarea
@@ -2520,7 +2520,7 @@ function MusicForm({ engines, videoS, onMusic }: { engines: MusicEngines; videoS
         <p className="text-body text-warning">
           {suno ? "Suno needs a sunoapi.org API key." : "ElevenLabs Music needs a fal key."}{" "}
           <a href="/keys" className="underline hover:text-ink">
-            Add it on the Keys page
+            Add it in Settings
           </a>
           .
         </p>

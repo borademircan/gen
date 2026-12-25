@@ -31,7 +31,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     // not JSON; the status line is the message
   }
   if (!res.ok) {
-    if (res.status === 401 || res.status === 403) throw new Error("Replicate rejected the API token. Check it on the Keys page.");
+    if (res.status === 401 || res.status === 403) throw new Error("Replicate rejected the API token. Check it in Settings.");
     if (res.status === 402) throw new Error("Replicate needs billing set up or more credit on the account.");
     throw new Error(`Replicate: ${body.detail ?? body.title ?? `${res.status} ${res.statusText}`}`);
   }

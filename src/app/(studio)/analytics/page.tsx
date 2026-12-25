@@ -92,7 +92,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
           ))}
         </div>
       ) : (
-        <EmptyState icon="chart" title={`${SOCIAL[tab].label} isn't connected`} action={<KeysLink>Connect it on the Keys page</KeysLink>} />
+        <EmptyState icon="chart" title={`${SOCIAL[tab].label} isn't connected`} action={<KeysLink>Connect it in Settings</KeysLink>} />
       )}
     </div>
   );
@@ -200,7 +200,7 @@ function Account({ stats: a, platform, range, metric }: { stats: AccountStats; p
       {a.error && (
         <Notice tone="warning" title={a.error}>
           {a.error.includes("allowed") ? "Add the permission instagram_manage_insights to your Meta app's configuration, then press Connect again " : "Gen tries again by itself. If it stays, press Connect again "}
-          <KeysLink>on the Keys page</KeysLink>.
+          <KeysLink>in Settings</KeysLink>.
         </Notice>
       )}
 

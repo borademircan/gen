@@ -44,7 +44,7 @@ const SECTIONS: { title: string; items: React.ReactNode[] }[] = [
   {
     title: "How to stop",
     items: [
-      "Disconnect the account on Gen's Keys page. That deletes the stored sign-in and cancels its scheduled posts.",
+      "Disconnect the account in Gen's Settings. That deletes the stored sign-in and cancels its scheduled posts.",
       "Numbers already fetched stay in the database until you ask the owner to delete them.",
       <>
         You can also take back Gen&apos;s access to YouTube in{" "}

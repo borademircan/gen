@@ -132,7 +132,7 @@ export function MusicMaker({ initial, hasKey }: { initial: GenerationView[]; has
             <Notice tone="warning">
               Suno needs a sunoapi.org API key.{" "}
               <Link href="/keys" className="text-ink underline">
-                Add it on the Keys page
+                Add it in Settings
               </Link>
               .
             </Notice>

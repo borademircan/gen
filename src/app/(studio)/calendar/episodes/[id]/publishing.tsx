@@ -62,7 +62,7 @@ export function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Pr
 
   const status = post && POST_STATUSES[post.status];
   const editable = !post || post.status === "scheduled" || post.status === "failed";
-  const blocked = dirty ? "Save your changes first: posts use what's saved" : account?.needsReconnect ? `The sign-in of ${account.name} ended: connect it again on the Keys page` : problem;
+  const blocked = dirty ? "Save your changes first: posts use what's saved" : account?.needsReconnect ? `The sign-in of ${account.name} ended: connect it again in Settings` : problem;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   return (

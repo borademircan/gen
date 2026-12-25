@@ -182,7 +182,7 @@ export function AppRunner({
               disabled={!ready || busy !== null || missingRequired}
             />
           </div>
-          {!ready && <Notice tone="warning">A model this app needs isn&apos;t set up. Check the Keys page.</Notice>}
+          {!ready && <Notice tone="warning">A model this app needs isn&apos;t set up. Check Settings.</Notice>}
           {error && <Notice tone="danger">{error}</Notice>}
         </form>
       </Card>

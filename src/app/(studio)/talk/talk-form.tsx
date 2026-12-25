@@ -132,7 +132,7 @@ export function TalkForm({
   if (talkModels.length === 0) {
     return (
       <Notice tone="warning">
-        No talking-clip model is available. Add a fal key on the Keys page (or ENABLE_MOCK_PROVIDER=1 for development).
+        No talking-clip model is available. Add a fal key in Settings (or ENABLE_MOCK_PROVIDER=1 for development).
       </Notice>
     );
   }

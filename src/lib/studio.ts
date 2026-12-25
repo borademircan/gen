@@ -901,8 +901,8 @@ export async function addMusicSound(user: User, id: string, raw: unknown): Promi
   if (p.timeline.sounds.length >= MAX_SOUNDS) throw new InputError(`A video can have at most ${MAX_SOUNDS} sounds`);
   if (!suno && vocals) throw new InputError("Songs with vocals need Suno");
   if (!suno && lengthS > 300) throw new InputError("ElevenLabs music is at most 300 seconds");
-  if (suno && !secret("SUNO_API_KEY")) throw new InputError("Suno needs a sunoapi.org key (Keys page)");
-  if (!suno && !secret("FAL_KEY")) throw new InputError("Making music needs a fal key (Keys page)");
+  if (suno && !secret("SUNO_API_KEY")) throw new InputError("Suno needs a sunoapi.org key (Settings)");
+  if (!suno && !secret("FAL_KEY")) throw new InputError("Making music needs a fal key (Settings)");
   const modelId = suno ? "studio-suno" : "studio-music";
   const [model] = await db()
     .select()

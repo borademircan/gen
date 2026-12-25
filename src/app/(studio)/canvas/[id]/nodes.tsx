@@ -949,7 +949,7 @@ export function MusicNode({ id, data }: P) {
         <p className="rounded-control border border-warning/30 bg-warning-soft px-2 py-1 text-micro text-warning">
           Suno needs a sunoapi.org key.{" "}
           <Link href="/keys" className="nodrag underline">
-            Add it on the Keys page
+            Add it in Settings
           </Link>
         </p>
       )}
@@ -1218,7 +1218,7 @@ export function InpaintNode({ id, data }: P) {
         <p className="rounded-control border border-warning/30 bg-warning-soft px-2 py-1 text-micro text-warning">
           Inpainting needs a fal or Replicate key.{" "}
           <Link href="/keys" className="nodrag underline">
-            Add one on the Keys page
+            Add one in Settings
           </Link>
         </p>
       )}

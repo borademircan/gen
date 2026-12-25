@@ -283,7 +283,7 @@ export function falErrorMessage(e: unknown): string {
   }
   if (first?.msg) return `${first.msg}${first.type ? ` (${first.type})` : ""}`;
   if (typeof detail === "string") return detail;
-  if (err?.status === 401 || err?.status === 403) return "fal rejected the API key. Check it on the Keys page.";
+  if (err?.status === 401 || err?.status === 403) return "fal rejected the API key. Check it in Settings.";
   return err?.message ?? String(e);
 }
 

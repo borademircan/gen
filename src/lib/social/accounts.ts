@@ -30,7 +30,7 @@ const sealName = (a: { userId: string; platform: string; remoteId: string }) => 
 export async function authOf(a: SocialAccount): Promise<Auth> {
   const app = await appFor(a.platform);
   if (a.platform === "youtube") {
-    if (!app) throw new InputError("Save your YouTube app on the Keys page first");
+    if (!app) throw new InputError("Save your YouTube app in Settings first");
     try {
       return { token: await accessToken(app, unseal(sealName(a), a.tokenCipher)) };
     } catch (e) {

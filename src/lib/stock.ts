@@ -37,14 +37,14 @@ type PexelsVideo = { id: number; width: number; height: number; url: string; ima
 
 function key(): string {
   const k = secret("PEXELS_API_KEY");
-  if (!k) throw new InputError("Add your Pexels API key on the Keys page to search stock photos and videos.");
+  if (!k) throw new InputError("Add your Pexels API key in Settings to search stock photos and videos.");
   return k;
 }
 
 async function pexels<T>(path: string): Promise<T> {
   const res = await fetch(`${API}${path}`, { headers: { Authorization: key() }, signal: AbortSignal.timeout(20_000) }).catch(() => null);
   if (!res) throw new InputError("Pexels didn't answer. Try again.");
-  if (res.status === 401 || res.status === 403) throw new InputError("Pexels refused the API key. Check it on the Keys page.");
+  if (res.status === 401 || res.status === 403) throw new InputError("Pexels refused the API key. Check it in Settings.");
   if (res.status === 404) throw new InputError("That item is no longer on Pexels.");
   if (res.status === 429) throw new InputError("Pexels' hourly limit is used up. Try again later.");
   if (!res.ok) throw new InputError(`Pexels search failed (HTTP ${res.status}).`);

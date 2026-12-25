@@ -121,7 +121,7 @@ export function VoiceForm({ models, initial }: { models: VoiceModel[]; initial: 
   if (models.length === 0) {
     return (
       <Notice tone="warning">
-        No voice model is available. Add an ElevenLabs or fal key on the Keys page (or ENABLE_MOCK_PROVIDER=1 for development).
+        No voice model is available. Add an ElevenLabs or fal key in Settings (or ENABLE_MOCK_PROVIDER=1 for development).
       </Notice>
     );
   }

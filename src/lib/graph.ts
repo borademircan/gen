@@ -568,7 +568,7 @@ export async function runGraph(
           if (node.data.maskFor !== image.value.assetId) throw new InputError("The image has changed since the area was painted. Paint it again");
           const models = await inpaintModels();
           const model = models.find((m) => m.id === node.data.modelId) ?? models[0];
-          if (!model) throw new InputError("Inpainting needs a fal or Replicate key. Add one on the Keys page");
+          if (!model) throw new InputError("Inpainting needs a fal or Replicate key. Add one in Settings");
           const gen = await createImageGeneration(
             user,
             { modelId: model.id, prompt: joinText(node.data.prompt, ...texts("prompt")), numImages: 1, inputImageAssetIds: [image.value.assetId], maskAssetId: node.data.maskAssetId },
@@ -858,7 +858,7 @@ async function createTraining(user: User, node: Extract<GraphNode, { type: "trai
     throw new InputError("Training photos must be PNG, JPEG or WebP images");
   }
   const model = await trainingModel();
-  if (!model) throw new InputError("No training model is set up. Add a fal API key on the Keys page.");
+  if (!model) throw new InputError("No training model is set up. Add a fal API key in Settings.");
   if (!(model.capabilities.trainingSteps ?? []).includes(node.data.steps)) throw new InputError(`Pick ${(model.capabilities.trainingSteps ?? []).join(", ")} steps`);
   const estCostMicros = trainingCostMicros(model, node.data.steps);
   const inputs = { characterName: name, steps: node.data.steps, triggerWord: makeTriggerWord(name), photoCount: ids.length, ...meta };

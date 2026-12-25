@@ -136,7 +136,7 @@ const usdMicros = (credits: number) => Math.max(0, Math.round(credits * SUNO_USD
  * what the credits dropped by (the estimate if the balance can't be read), or why it failed.
  */
 export async function makeSunoSong(brief: string, seconds: number, signal?: AbortSignal): Promise<{ audio: Buffer; contentType: string; costMicros: number } | { error: string }> {
-  if (!secret("SUNO_API_KEY")) return { error: "there's no Suno key (Keys page)" };
+  if (!secret("SUNO_API_KEY")) return { error: "there's no Suno key (Settings)" };
   try {
     const start = await credits();
     const taskId = await startSong({ brief, seconds, instrumental: true }, "V6");

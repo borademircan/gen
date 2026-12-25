@@ -35,7 +35,7 @@ export async function createSong(user: User, raw: unknown, opts: { enqueue?: boo
   const parsed = songInput.safeParse(raw);
   if (!parsed.success) throw new InputError(parsed.error.issues[0]?.message ?? "Invalid input");
   const s = parsed.data;
-  if (!secret("SUNO_API_KEY")) throw new InputError("Suno needs a sunoapi.org key (Keys page)");
+  if (!secret("SUNO_API_KEY")) throw new InputError("Suno needs a sunoapi.org key (Settings)");
   const [model] = await db()
     .select()
     .from(schema.models)

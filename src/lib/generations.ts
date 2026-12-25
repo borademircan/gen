@@ -378,7 +378,7 @@ async function startImageEdit(user: User, assetId: string, d: z.infer<typeof ima
   if (d.mode === "upscale" || d.mode === "remove-background") {
     const models = await toolModels(d.mode);
     const model = models.find((m) => m.id === d.modelId) ?? models[0];
-    if (!model) throw new InputError(`${d.mode === "upscale" ? "Upscaling" : "Removing the background"} needs a fal key. Add one on the Keys page.`);
+    if (!model) throw new InputError(`${d.mode === "upscale" ? "Upscaling" : "Removing the background"} needs a fal key. Add one in Settings.`);
     const prompt = d.mode === "upscale" ? "Upscaled" : "Background removed";
     return createImageGeneration(user, { modelId: model.id, prompt, numImages: 1, inputImageAssetIds: [assetId] }, opts);
   }
@@ -386,7 +386,7 @@ async function startImageEdit(user: User, assetId: string, d: z.infer<typeof ima
     if (!d.shape) throw new InputError("Pick a shape to extend the image to");
     const models = await inpaintModels();
     const model = models.find((m) => m.id === d.modelId) ?? models[0];
-    if (!model) throw new InputError("Extending an image needs a fal or Replicate key. Add one on the Keys page.");
+    if (!model) throw new InputError("Extending an image needs a fal or Replicate key. Add one in Settings.");
     const [image] = await db().select().from(assets).where(eq(assets.id, assetId));
     if (!image || image.type !== "image") throw new InputError("That image can't be found");
     const { prepareOutpaint } = await import("@/lib/outpaint");
@@ -403,19 +403,19 @@ async function startImageEdit(user: User, assetId: string, d: z.infer<typeof ima
     if (d.faceAssetId === assetId) throw new InputError("Pick a different image for the face");
     const models = await faceSwapModels();
     const model = models.find((m) => m.id === d.modelId) ?? models[0];
-    if (!model) throw new InputError("Face swap needs a fal key (Nano Banana). Add one on the Keys page.");
+    if (!model) throw new InputError("Face swap needs a fal key (Nano Banana). Add one in Settings.");
     const prompt = d.instruction ? `${FACE_SWAP_PROMPT} ${d.instruction}` : FACE_SWAP_PROMPT;
     return createImageGeneration(user, { modelId: model.id, prompt, aspectRatio: "auto", numImages: 1, inputImageAssetIds: [assetId, d.faceAssetId] }, opts);
   }
   if (d.mode === "inpaint") {
     const models = await inpaintModels();
     const model = models.find((m) => m.id === d.modelId) ?? models[0];
-    if (!model) throw new InputError("Inpainting needs a fal or Replicate key. Add one on the Keys page.");
+    if (!model) throw new InputError("Inpainting needs a fal or Replicate key. Add one in Settings.");
     return createImageGeneration(user, { modelId: model.id, prompt: d.instruction, numImages: 1, inputImageAssetIds: [assetId], maskAssetId: d.maskAssetId }, opts);
   }
   const models = await reviseModels();
   const model = models.find((m) => m.id === d.modelId) ?? models[0];
-  if (!model) throw new InputError("Revising needs a fal key. Add one on the Keys page.");
+  if (!model) throw new InputError("Revising needs a fal key. Add one in Settings.");
   return createImageGeneration(
     user,
     { modelId: model.id, prompt: d.instruction, ...(model.capabilities.editOnly ? {} : { aspectRatio: "auto" }), numImages: 1, inputImageAssetIds: [assetId] },
@@ -621,7 +621,7 @@ export async function createVideoGeneration(
   const ownVoice = Boolean(sound.voiceAssetId || opts.voiceFrom);
   const ownMusic = Boolean(sound.musicAssetId || opts.musicFrom);
   const sunoMusic = music && !ownMusic && parsed.data.musicEngine === "suno";
-  if (sunoMusic && !secret("SUNO_API_KEY")) throw new InputError("Suno music needs a sunoapi.org key (Keys page)");
+  if (sunoMusic && !secret("SUNO_API_KEY")) throw new InputError("Suno music needs a sunoapi.org key (Settings)");
 
   const estCostMicros = estimateVideoMicros(model.pricing, caps, {
     resolution,

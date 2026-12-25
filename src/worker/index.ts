@@ -190,7 +190,7 @@ async function rehostedLora(url: string): Promise<string> {
   const type = res.headers.get("content-type") ?? "";
   if (res.status === 401 || res.status === 403 || type.includes("text/html")) {
     throw new Error(
-      token ? "Civitai refused the download (the LoRA may be removed or limited to some accounts)" : "Civitai needs an account to download this LoRA. Add a Civitai API key on the Keys page.",
+      token ? "Civitai refused the download (the LoRA may be removed or limited to some accounts)" : "Civitai needs an account to download this LoRA. Add a Civitai API key in Settings.",
     );
   }
   if (!res.ok) throw new Error(`Civitai download failed: HTTP ${res.status}`);
@@ -269,7 +269,7 @@ async function handleSubmit(job: Job<SubmitJob>) {
     await refreshSecrets(true);
   }
   if (!provider.configured()) {
-    await markFailed(gen.id, `No ${provider.name} API key is set. An owner can add one on the Keys page.`);
+    await markFailed(gen.id, `No ${provider.name} API key is set. An owner can add one in Settings.`);
     return;
   }
   const inputs = model.kind === "image" ? await withHostedLoras(gen.inputs) : gen.inputs;

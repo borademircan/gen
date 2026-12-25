@@ -124,7 +124,7 @@ export function TrainingPanel({ id, name, photoCount, minPhotos, options, traine
           )}
         </div>
       )}
-      {options.length === 0 && <p className="text-caption text-ink-faint">No training model is set up. Add a fal key on the Keys page.</p>}
+      {options.length === 0 && <p className="text-caption text-ink-faint">No training model is set up. Add a fal key in Settings.</p>}
       {error && <Notice tone="danger">{error}</Notice>}
     </Panel>
   );

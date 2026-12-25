@@ -46,7 +46,7 @@ export async function startTraining(user: User, characterId: string, steps: numb
   if (running) throw new InputError(`${c.name} is already training`);
 
   const model = await trainingModel();
-  if (!model) throw new InputError("No training model is set up. Add a fal API key on the Keys page.");
+  if (!model) throw new InputError("No training model is set up. Add a fal API key in Settings.");
   if (!(model.capabilities.trainingSteps ?? []).includes(steps)) throw new InputError("Pick one of the offered step counts");
 
   const gen = await reserveAndCreateGeneration({

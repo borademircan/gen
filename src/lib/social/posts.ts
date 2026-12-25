@@ -91,8 +91,8 @@ export async function schedulePost(user: User, episodeId: string, body: unknown)
   if (at.getTime() > now + YEAR_MS) throw new InputError("Pick a time within a year");
   const account = (await listAccounts(user)).find((a) => a.id === f.accountId && a.platform === accountPlatform(f.platform));
   if (!account) throw new InputError("Account not found");
-  if (account.needsReconnect) throw new InputError(`Connect ${account.name} again on the Keys page first`);
-  if (account.endsAt && account.endsAt < at.toISOString()) throw new InputError(`The ${SOCIAL[account.platform].label} sign-in ends before that time. Connect ${account.name} again on the Keys page, or pick an earlier time.`);
+  if (account.needsReconnect) throw new InputError(`Connect ${account.name} again in Settings first`);
+  if (account.endsAt && account.endsAt < at.toISOString()) throw new InputError(`The ${SOCIAL[account.platform].label} sign-in ends before that time. Connect ${account.name} again in Settings, or pick an earlier time.`);
   const problem = await problemOf(user, e, f.platform);
   if (problem) throw new InputError(problem);
   const fresh = {

@@ -67,7 +67,7 @@ async function authorization(): Promise<Record<string, string>> {
   if (cached?.key === key && cached.expires > Date.now()) return { Authorization: `Bearer ${cached.value}` };
   const res = await openverseToken(key).catch(() => null);
   if (!res) throw new InputError("Openverse didn't answer. Try again.");
-  if ([400, 401, 403].includes(res.status)) throw new InputError("Openverse refused the key. Check it on the Keys page.");
+  if ([400, 401, 403].includes(res.status)) throw new InputError("Openverse refused the key. Check it in Settings.");
   const body = (await res.json().catch(() => null)) as { access_token?: string; expires_in?: number } | null;
   if (!res.ok || !body?.access_token) throw new InputError(`Openverse sign-in failed (HTTP ${res.status}). Try again.`);
   g.__openverseToken = { key, value: body.access_token, expires: Date.now() + Math.max(60, (body.expires_in ?? 3600) - 300) * 1000 };
@@ -80,11 +80,11 @@ async function openverse<T>(path: string): Promise<T> {
   if (!res) throw new InputError("Openverse didn't answer. Try again.");
   if (res.status === 401) {
     g.__openverseToken = undefined;
-    throw new InputError("Openverse refused the request. Try again, or check the key on the Keys page.");
+    throw new InputError("Openverse refused the request. Try again, or check the key in Settings.");
   }
   if (res.status === 404) throw new InputError("That sound is no longer on Openverse.");
   if (res.status === 429)
-    throw new InputError(headers.Authorization ? "Openverse's limit is used up for now. Try again later." : "Openverse's free daily searches are used up. Add a free Openverse key on the Keys page, or try again tomorrow.");
+    throw new InputError(headers.Authorization ? "Openverse's limit is used up for now. Try again later." : "Openverse's free daily searches are used up. Add a free Openverse key in Settings, or try again tomorrow.");
   if (!res.ok) throw new InputError(`Openverse failed (HTTP ${res.status}). Try again.`);
   return (await res.json()) as T;
 }

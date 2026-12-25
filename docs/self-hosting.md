@@ -23,21 +23,21 @@ pnpm dev               # http://localhost:3200 opens the setup wizard
 pnpm worker            # in a second terminal
 ```
 
-- The **setup wizard** (`/setup`) creates your account and signs you in, checks Claude, and takes and tests each provider key and your email settings. Every step after the account can be skipped; the Keys page shows what's on and can open the wizard again (*General*).
+- The **setup wizard** (`/setup`) creates your account and signs you in, checks Claude, and takes and tests each provider key and your email settings. Every step after the account can be skipped; Settings shows what's on and can open the wizard again (*General*).
 - Without email set up, sign-in links are printed in the app's output.
 - `ENABLE_MOCK_PROVIDER=1` adds a free "Mock image" model, so you can test without spending. A prompt containing the word "fail" simulates a provider failure.
 
-## API keys (Keys page)
+## API keys (Settings)
 
-The Keys page is **Settings** in the menu (`/keys`). Its tabs are *API keys*, *Accounts* (posting accounts, each with its app), *Connector* (ChatGPT and Claude) and *General* (desktop alerts, the setup wizard). A red dot on a tab means something there stopped working.
+**Settings** in the menu opens `/keys`. Its tabs are *API keys*, *Accounts* (posting accounts, each with its app), *Connector* (ChatGPT and Claude) and *General* (desktop alerts, the setup wizard). A red dot on a tab means something there stopped working.
 
-Provider keys, the Claude sign-in token and the SMTP URL can be saved in the setup wizard or on the **Keys** page instead of `.env`:
+Provider keys, the Claude sign-in token and the SMTP URL can be saved in the setup wizard or in **Settings** instead of `.env`:
 
 - Keys are encrypted (AES-256-GCM) with `KEYS_ENCRYPTION_KEY` from `.env`, and only the last 4 characters are ever shown again.
 - Changing a key needs a sign-in from the last 15 minutes; the page can email a fresh link.
 - Every save and removal is logged (which key, when — never the value).
 - A key saved there replaces the same variable in `.env`. The app and worker pick changes up within about 15 seconds.
-- Each key is tested with a free call to its provider before it's saved; a key the provider refuses isn't stored. The last result shows when you open the key on the Keys page.
+- Each key is tested with a free call to its provider before it's saved; a key the provider refuses isn't stored. The last result shows when you open the key in Settings.
 
 ## Posting to Instagram, Facebook, LinkedIn and YouTube
 
@@ -46,13 +46,13 @@ An episode's **Posts** tab posts it to your own Instagram account, Facebook Page
 What you need: Gen on a public `https` address (Meta downloads each file from it, through a signed link that ends after two hours), an Instagram **professional** account (business or creator, public), and a Facebook **Page** (Meta has no way to post to a personal profile).
 
 1. **Make the app.** On [developers.facebook.com/apps](https://developers.facebook.com/apps/), press Create app and pick the use cases *Manage messaging & content on Instagram* and *Manage everything on your Page*. The app has to belong to a business portfolio. If Meta won't put both in one app, make two: Gen keeps them apart.
-2. **Instagram.** Open the Instagram use case, then *API setup with Unified login*. Press *Create new configuration*, and save the redirect address shown on Gen's Keys page (`https://<your address>/api/social/instagram/callback`) under *Redirect URL*. Copy the configuration's ID, and the app ID and secret from *App settings → Basic*. (An older app may have *API setup with Instagram login* instead: add the same redirect address there and copy the **Instagram** app ID and secret from that page. It has no configuration.)
+2. **Instagram.** Open the Instagram use case, then *API setup with Unified login*. Press *Create new configuration*, and save the redirect address shown in Gen's Settings (`https://<your address>/api/social/instagram/callback`) under *Redirect URL*. Copy the configuration's ID, and the app ID and secret from *App settings → Basic*. (An older app may have *API setup with Instagram login* instead: add the same redirect address there and copy the **Instagram** app ID and secret from that page. It has no configuration.)
 3. **Facebook.** In the Facebook Login settings, add `https://<your address>/api/social/facebook/callback` as a valid OAuth redirect address. Copy the app ID and secret from *App settings → Basic*. If the app has *Facebook Login for Business*, also make a configuration there (user access token, with `pages_show_list`, `pages_read_engagement`, `pages_manage_posts` and `pages_manage_engagement`) and copy its ID.
-4. **In Gen**, on the Keys page's *Accounts* tab, save *Instagram app* and *Facebook app* as `id:secret:configuration` (or `id:secret` for an app without a configuration). Then press **Connect** for each, and leave every permission on.
+4. **In Gen**, in the *Accounts* tab of Settings, save *Instagram app* and *Facebook app* as `id:secret:configuration` (or `id:secret` for an app without a configuration). Then press **Connect** for each, and leave every permission on.
 
 - While the app is in Development mode, Meta shows its test posts only to people with a role on the app. Switch it to Live for everyone to see them.
 - Meta's access-levels page says an app used only by people with a role on it needs no App Review; its Instagram guide is less clear, so it may still ask.
-- A sign-in through Unified login lasts as long as its configuration says (Meta's default is without end). One through Instagram login lasts 60 days and the worker renews it. When one ends anyway, the Keys page says so: connect again.
+- A sign-in through Unified login lasts as long as its configuration says (Meta's default is without end). One through Instagram login lasts 60 days and the worker renews it. When one ends anyway, Settings says so: connect again.
 - Posts go out only while the worker runs. One that is more than two hours late isn't sent. If Facebook doesn't answer, Gen asks you to look before anything is sent again.
 
 **LinkedIn** needs your own LinkedIn app instead (steps from LinkedIn's docs, December 2026). It posts to your personal profile, not to a company page:
@@ -60,9 +60,9 @@ What you need: Gen on a public `https` address (Meta downloads each file from it
 1. On [linkedin.com/developers/apps](https://www.linkedin.com/developers/apps), create an app. The form asks for a LinkedIn Page to publish the app under, and can make a new one; the app can't move to another Page later.
 2. Under *Products*, add *Share on LinkedIn* and *Sign In with LinkedIn using OpenID Connect*. LinkedIn gives both without a review.
 3. Under *Auth*, add the redirect address `https://<your address>/api/social/linkedin/callback`, and copy the Client ID and Client Secret.
-4. In Gen, on the Keys page's *Accounts* tab, save *LinkedIn app* as `id:secret`, then press **Connect** next to LinkedIn.
+4. In Gen, in the *Accounts* tab of Settings, save *LinkedIn app* as `id:secret`, then press **Connect** next to LinkedIn.
 
-- LinkedIn ends the sign-in after 60 days and gives apps like this no way to renew it. The Keys page shows the date; connect again before it. A post can't be scheduled past it.
+- LinkedIn ends the sign-in after 60 days and gives apps like this no way to renew it. Settings shows the date; connect again before it. A post can't be scheduled past it.
 - A video goes out with the episode's thumbnail when both are tall or both are wide. If LinkedIn doesn't take it, the video goes out without it.
 - LinkedIn drops each version of its API after about a year. Gen uses 202611, which ends on 16 November 2027 (`VERSION` in `src/lib/social/linkedin.ts`).
 
@@ -71,7 +71,7 @@ What you need: Gen on a public `https` address (Meta downloads each file from it
 1. On [console.cloud.google.com](https://console.cloud.google.com/), make a project. Under *APIs & Services → Library*, enable **YouTube Data API v3** and **YouTube Analytics API**.
 2. Open *Google Auth Platform* and fill in the app's name and your email, with *External* as the audience. Under *Branding*, set the home page to `https://<your-domain>/landing` and the privacy policy to `https://<your-domain>/landing/privacy` (read it first: it's published in your name). Then, under *Audience*, press **Publish app**: while the app is in *Testing*, Google ends each sign-in after 7 days. You don't need Google's verification for your own use; you'll see a warning that the app isn't verified, and can go on past it.
 3. Under *Clients*, make one of type *Web application* with the redirect address `https://<your address>/api/social/youtube/callback`. Copy the client ID and the client secret.
-4. In Gen, on the Keys page's *Accounts* tab, save *YouTube app* as `id:secret`, press **Connect** next to YouTube, pick your channel, and tick every permission.
+4. In Gen, in the *Accounts* tab of Settings, save *YouTube app* as `id:secret`, press **Connect** next to YouTube, pick your channel, and tick every permission.
 
 - Each video is uploaded as private and made public once YouTube has processed it, so it goes out some minutes after its time. A post cancelled during that wait stays on the channel as a private video: delete it in YouTube Studio.
 - The episode's thumbnail is used when its shape fits (wide for a video, tall for a Short). YouTube makes a video a Short by itself when it's square or tall and up to 3 minutes.
@@ -83,10 +83,10 @@ What you need: Gen on a public `https` address (Meta downloads each file from it
 
 The Analytics page shows how your posts do, and each episode shows the numbers of its own posts.
 
-- **Instagram** is fetched once a day by the worker and kept, so the history outlives Instagram's own 90 days. It needs one more permission: add `instagram_manage_insights` to the Meta app's configuration (for an older app with Instagram login, `instagram_business_manage_insights`), then press **Connect again** on the Keys page.
+- **Instagram** is fetched once a day by the worker and kept, so the history outlives Instagram's own 90 days. It needs one more permission: add `instagram_manage_insights` to the Meta app's configuration (for an older app with Instagram login, `instagram_business_manage_insights`), then press **Connect again** in Settings.
 - **YouTube** is fetched once a day too, with nothing more to set up. YouTube splits its numbers by day a few days late; until then the newest views come from the videos' own counters.
 - **LinkedIn** gives analytics by API only to registered companies, so a personal profile's numbers come from its export file: on LinkedIn's [Content analytics](https://www.linkedin.com/analytics/creator/content/) press *Export*, then *Import* on Gen's Analytics page. LinkedIn has to be in English (US).
-- An agent with a browser and a shell can do the LinkedIn part: connected to Gen (Keys page → Connector), it exports the file and sends it to the link the `linkedin_analytics_upload` tool gives, which works for 15 minutes. LinkedIn's user agreement restricts automated access to its site, so whether an agent may press Export for you is your call.
+- An agent with a browser and a shell can do the LinkedIn part: connected to Gen (Settings → Connector), it exports the file and sends it to the link the `linkedin_analytics_upload` tool gives, which works for 15 minutes. LinkedIn's user agreement restricts automated access to its site, so whether an agent may press Export for you is your call.
 - Gen's assistant, and any agent connected to Gen, can read the same numbers with the `get_analytics` tool. They then go to the AI service behind that agent.
 
 ## Claude (assistant and script writer)
@@ -94,7 +94,7 @@ The Analytics page shows how your posts do, and each episode shows the numbers o
 Claude runs through **Claude Code on your own Claude plan**, not the Anthropic API: no API key and no per-token charges, so Claude isn't in the spend totals. This fits Anthropic's terms only because this is a single-person app used by the plan's owner; don't add other people to it.
 
 - **Locally:** install Claude Code and sign in once (`claude`, then `/login`).
-- **On the server:** run `claude setup-token` on your own computer and paste the token in the setup wizard (or on the Keys page). It's tested with a one-line Claude call, then stored encrypted. `CLAUDE_CODE_OAUTH_TOKEN` in `.env` still works.
+- **On the server:** run `claude setup-token` on your own computer and paste the token in the setup wizard (or in Settings). It's tested with a one-line Claude call, then stored encrypted. `CLAUDE_CODE_OAUTH_TOKEN` in `.env` still works.
 - Claude Code runs locked down: no file, shell or web tools, none of your own Claude Code settings, plugins or MCP servers; only the app's tools. Paid jobs are quoted first and run only after you approve them in the chat.
 
 ## Spend tracking
@@ -122,7 +122,7 @@ Jobs still running show at their estimated cost. Finished jobs are recorded in `
 |---|---|
 | `db/<stamp>.dump` | The database, pg_dump custom format, checked with `pg_restore --list` |
 | `media/current/`, `media/snapshots/<stamp>/` | The `media` volume; snapshots are hard links, so unchanged files cost no extra space |
-| `settings/<stamp>.env` | `.env`, which holds `KEYS_ENCRYPTION_KEY` (needed to decrypt the keys saved on the Keys page) |
+| `settings/<stamp>.env` | `.env`, which holds `KEYS_ENCRYPTION_KEY` (needed to decrypt the keys saved in Settings) |
 
 Install on a new server: `cp /opt/gen/infra/gen-backup.cron /etc/cron.d/gen-backup`. Run one now: `/opt/gen/infra/backup.sh`.
 

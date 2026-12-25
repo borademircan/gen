@@ -236,7 +236,7 @@ export function ImageEditor({
   const needsKey = (what: string, key: string) => (
     <span className="inline-flex items-center gap-1.5 text-caption text-warning">
       <Icon name="warning" className="size-3.5" />
-      {what} needs a {key} key on the Keys page.
+      {what} needs a {key} key in Settings.
     </span>
   );
 

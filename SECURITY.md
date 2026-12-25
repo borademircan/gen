@@ -22,7 +22,7 @@ Reports are most useful when they hold under the intended setup:
 
 - One owner account per install. Sign-in is by single-use email link; there are no passwords.
 - A fresh server can only be claimed with a one-time setup code printed in the server's log.
-- Provider keys saved on the Keys page are encrypted with AES-256-GCM using `KEYS_ENCRYPTION_KEY`.
+- Provider keys saved in Settings are encrypted with AES-256-GCM using `KEYS_ENCRYPTION_KEY`.
 - Postgres, Redis and the app listen on `127.0.0.1` only, behind a reverse proxy with HTTPS.
 - The assistant (Claude Code) has no built-in file, shell or web tools, only Gen's own. Paid jobs and
   deletes only run after the owner presses the button on the quote card.

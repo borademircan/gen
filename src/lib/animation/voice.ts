@@ -88,7 +88,7 @@ function musicFailure(message: string): string {
 /** Instrumental music the length of the video (ElevenLabs Music through fal), or why it couldn't be made. */
 export async function makeMusic(brief: string, seconds: number): Promise<MadeMusic | { error: string }> {
   const key = secret("FAL_KEY");
-  if (!key) return { error: "there's no fal key (Keys page)" };
+  if (!key) return { error: "there's no fal key (Settings)" };
   try {
     const res = await fetch("https://fal.run/fal-ai/elevenlabs/music", {
       method: "POST",
@@ -136,7 +136,7 @@ async function narrator(picked?: { voiceModelId?: string; voice?: string }): Pro
   }
   const viaFal = rows.find((m) => m.id === "elevenlabs-turbo" && m.enabled);
   if (viaFal && getProvider("fal").configured()) return { model: viaFal, voice: "George" };
-  throw new Error("Voice-over needs an ElevenLabs or fal API key. An owner can add one on the Keys page, or turn sound off.");
+  throw new Error("Voice-over needs an ElevenLabs or fal API key. An owner can add one in Settings, or turn sound off.");
 }
 
 async function speak(model: Model, voice: string, text: string): Promise<{ audio: Buffer; contentType: string; seconds: number }> {
