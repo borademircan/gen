@@ -39,7 +39,7 @@ Provider keys, the Claude sign-in token and the SMTP URL can be saved in the set
 
 ## Posting to Instagram, Facebook, LinkedIn and YouTube
 
-An episode's **Publishing** section posts it to your own Instagram account, Facebook Page, LinkedIn profile and YouTube channel, now or at a set time. Instagram and Facebook need your own Meta app, made once. The steps below follow Meta's docs of December 2026; its menus change often.
+An episode's **Posts** tab posts it to your own Instagram account, Facebook Page, LinkedIn profile and YouTube channel, now or at a set time. Instagram and Facebook need your own Meta app, made once. The steps below follow Meta's docs of December 2026; its menus change often.
 
 What you need: Gen on a public `https` address (Meta downloads each file from it, through a signed link that ends after two hours), an Instagram **professional** account (business or creator, public), and a Facebook **Page** (Meta has no way to post to a personal profile).
 

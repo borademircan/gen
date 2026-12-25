@@ -222,7 +222,7 @@ export async function updateEpisode(user: User, id: unknown, body: unknown): Pro
   const off = rest.platforms ? (e.platforms ?? []).filter((k) => isPostPlatform(k) && !rest.platforms!.includes(k)) : [];
   if (off.length) {
     const [going] = await db().select({ platform: socialPosts.platform }).from(socialPosts).where(and(eq(socialPosts.episodeId, e.id), inArray(socialPosts.platform, off.filter(isPostPlatform)), inArray(socialPosts.status, ACTIVE)));
-    if (going) throw new InputError(`Cancel the ${platformOf(going.platform)?.label} post under Publishing first`);
+    if (going) throw new InputError(`Cancel the ${platformOf(going.platform)?.label} post in its Posts tab first`);
   }
   const [next] = await db()
     .update(episodes)

@@ -48,7 +48,7 @@ export async function episodeMedia(userId: string, episodeId: string): Promise<E
 /** The file to post, checked against the platform's rules; the reason is shown to the person. */
 export async function postableMedia(userId: string, episodeId: string, platform: SocialPlatform): Promise<{ main: Asset; cover: Asset | null }> {
   const { main, cover } = await episodeMedia(userId, episodeId);
-  if (!main) throw new InputError("Add a finished video or image under Content first (a Studio video has to be rendered, a design exported)");
+  if (!main) throw new InputError("Add a finished video or image in the Media tab first (a Studio video has to be rendered, a design exported)");
   const bytes = env().STORAGE_DRIVER === "local" ? ((await statLocal(main.storageKey))?.size ?? null) : null;
   if (env().STORAGE_DRIVER === "local" && bytes === null) throw new InputError("The file to post is missing from storage");
   const problem = mediaProblem(platform, { type: main.type as "image" | "video", contentType: main.contentType, width: main.width, height: main.height, durationS: main.durationS, bytes });

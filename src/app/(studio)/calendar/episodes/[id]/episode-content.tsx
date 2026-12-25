@@ -16,7 +16,7 @@ type Out = { label: string; result?: string; file?: string | null; missing?: str
 const preview = (url: string) => (url.startsWith("/media/") ? `${url}?w=800` : url);
 
 /**
- * What the episode is made of, grouped by role: each item links to where it lives, and the cross
+ * What the episode is made of, the video first: each item links to where it lives, and the cross
  * takes it off the episode (the item itself stays).
  */
 export function EpisodeContent({ episodeId, content }: { episodeId: string; content: Content }) {
@@ -58,7 +58,7 @@ export function EpisodeContent({ episodeId, content }: { episodeId: string; cont
       return {
         href: `/studio/${id}`,
         name: p.name,
-        picture: p.cover ? <StudioCover cover={p.cover} /> : <Icon name="studio" className="m-auto size-8 text-ink-faint" />,
+        picture: p.cover ? <StudioCover cover={p.cover} className="object-contain!" /> : <Icon name="studio" className="m-auto size-8 text-ink-faint" />,
         out: m ? { label: "Rendered video", result: `/library/${m.id}`, file: m.url } : { label: "Rendered video", missing: "Not rendered yet" },
       };
     }
@@ -68,7 +68,7 @@ export function EpisodeContent({ episodeId, content }: { episodeId: string; cont
     const picture =
       a && (a.type === "image" || (a.type === "video" && a.url.startsWith("/media/"))) ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={preview(a.url)} alt="" loading="lazy" className="size-full object-cover" />
+        <img src={preview(a.url)} alt="" loading="lazy" className="size-full object-contain" />
       ) : (
         <Icon name={g.kind === "tts" ? "voice" : g.kind === "image" ? "image" : "video"} className="m-auto size-8 text-ink-faint" />
       );
@@ -88,45 +88,40 @@ export function EpisodeContent({ episodeId, content }: { episodeId: string; cont
     );
   }
 
+  const items = ITEM_ROLES.flatMap((role) => content.items.filter((i) => i.role === role));
   return (
-    <div className="space-y-4">
-      {ITEM_ROLES.map((role) => {
-        const items = content.items.filter((i) => i.role === role);
-        if (!items.length) return null;
+    <ul className="grid grid-cols-1 gap-5 @md:grid-cols-2 @2xl:grid-cols-3">
+      {items.map((i) => {
+        const t = tile(i.kind, i.id);
+        if (!t) return null;
         return (
-          <div key={role} className="space-y-2">
-            <h3 className="text-caption font-medium text-ink-muted">{ROLE_LABEL[role]}</h3>
-            <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {items.map((i) => {
-                const t = tile(i.kind, i.id);
-                if (!t) return null;
-                return (
-                  <li key={`${i.kind}:${i.id}`} className="group relative min-w-0">
-                    <Link href={t.href} className="block space-y-1.5">
-                      <div className="relative flex aspect-video overflow-hidden rounded-control border border-line bg-black">{t.picture}</div>
-                      <p className="truncate text-body text-ink-soft" title={t.name}>
-                        {t.name}
-                      </p>
-                    </Link>
-                    <OutLinks out={t.out} />
-                    <IconButton
-                      icon="x"
-                      label="Take off this episode"
-                      tip="bottom"
-                      variant="glass"
-                      size="sm"
-                      busy={busy === `${i.kind}:${i.id}`}
-                      onClick={() => void remove(i.kind, i.id)}
-                      className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                    />
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+          <li key={`${i.kind}:${i.id}`} className="group relative min-w-0">
+            <Link href={t.href} className="block space-y-2">
+              <div className="relative flex aspect-[4/5] overflow-hidden rounded-card border border-line bg-black group-hover:border-line-strong">
+                {t.picture}
+              </div>
+              <div>
+                <p className="text-caption text-ink-muted">{ROLE_LABEL[i.role]}</p>
+                <p className="truncate text-body text-ink-soft" title={t.name}>
+                  {t.name}
+                </p>
+              </div>
+            </Link>
+            <OutLinks out={t.out} />
+            <IconButton
+              icon="x"
+              label="Take off this episode"
+              tip="bottom"
+              variant="glass"
+              size="sm"
+              busy={busy === `${i.kind}:${i.id}`}
+              onClick={() => void remove(i.kind, i.id)}
+              className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+            />
+          </li>
         );
       })}
-    </div>
+    </ul>
   );
 }
 

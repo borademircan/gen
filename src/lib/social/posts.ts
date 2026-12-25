@@ -47,7 +47,7 @@ async function problemOf(user: User, e: typeof episodes.$inferSelect, platform: 
   }
 }
 
-/** Everything the episode page's Publishing section shows. */
+/** Everything the episode page's Posts tab shows. */
 export async function publishingView(user: User, episodeId: string): Promise<PublishingView> {
   const e = await ownEpisode(user, episodeId);
   const [accounts, rows, media, problems] = await Promise.all([

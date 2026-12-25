@@ -17,7 +17,7 @@ export function PostingAccounts({ accounts, apps, canEncrypt }: { accounts: Acco
     <div id="posting" className="scroll-mt-4">
       <Panel title="Posting accounts" bodyClassName="space-y-4 pt-2 text-body">
         <p className="text-ink-muted">
-          Where episodes can be posted from their Publishing section. Each needs your own app (Instagram and Facebook: developers.facebook.com;
+          Where episodes can be posted from their Posts tab. Each needs your own app (Instagram and Facebook: developers.facebook.com;
           LinkedIn: linkedin.com/developers; YouTube: console.cloud.google.com), with its ID and secret saved below and this redirect address added to it.
         </p>
         <ul className="divide-y divide-line">
