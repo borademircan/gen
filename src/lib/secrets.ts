@@ -53,7 +53,7 @@ export const SECRET_DEFS = {
   },
   LINKEDIN_APP: {
     label: "LinkedIn app",
-    help: "Optional. Posts episodes to your LinkedIn profile. From your own app on linkedin.com/developers → Auth: paste the Client ID and Client Secret as id:secret (with the colon between them). Then connect the profile under Posting accounts.",
+    help: "Optional. Posts episodes to your LinkedIn profile. From your own app on linkedin.com/developers → Auth: paste the Client ID and Client Secret as id:secret (with the colon between them). Then connect the profile under Posting accounts. Once LinkedIn has approved the app for its Community Management API, add :analytics (id:secret:analytics) and connect the profile again: A/B tests then read each post's numbers from LinkedIn instead of its export.",
   },
   YOUTUBE_APP: {
     label: "YouTube app",
@@ -147,7 +147,7 @@ function validate(name: SecretName, value: string): string {
   if ((name === "INSTAGRAM_APP" || name === "FACEBOOK_APP") && !/^\d+:\w+(:\d+)?$/.test(v)) {
     throw new SecretsError("Paste the app ID and the app secret with a colon between them: id:secret, or id:secret:configuration");
   }
-  if (name === "LINKEDIN_APP" && !/^\w+:[^:]+$/.test(v)) throw new SecretsError("Paste the Client ID and the Client Secret with a colon between them: id:secret");
+  if (name === "LINKEDIN_APP" && !/^\w+:[^:]+(:analytics)?$/.test(v)) throw new SecretsError("Paste the Client ID and the Client Secret with a colon between them: id:secret (add :analytics once the app has the Community Management API)");
   if (name === "YOUTUBE_APP" && !YOUTUBE_APP.test(v)) throw new SecretsError("Paste the client ID (it ends in .apps.googleusercontent.com) and the client secret with a colon between them: id:secret");
   if (name === "SMTP_URL") {
     let u: URL;

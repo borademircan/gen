@@ -65,4 +65,31 @@ describe.skipIf(!url)("A/B snapshots in the database", () => {
     expect(t.pairs[0].results.B).toMatchObject({ manual: ["reposts"], metrics: expect.objectContaining({ reposts: 3, views: 1200 }) });
     await expect(mod.enterResult(user, testId, { pairId, side: "B", values: { views: 1 } })).rejects.toThrow(/already read/);
   });
+
+  it("LinkedIn: waits for an export imported after the read age, and never keeps an earlier one", async () => {
+    const { series, episodes, socialAccounts, socialPosts, socialPostStats, abResults } = dbm.schema;
+    const { eq } = await import("drizzle-orm");
+    const d = dbm.db();
+    const [s] = await d.insert(series).values({ userId: user.id, name: "L", color: "#fff" }).returning();
+    const [e1, e2] = await d.insert(episodes).values([{ seriesId: s.id, number: 1, title: "L1" }, { seriesId: s.id, number: 2, title: "L2" }]).returning();
+    const [acc] = await d.insert(socialAccounts).values({ userId: user.id, platform: "linkedin", remoteId: "me", name: "me", tokenCipher: "x" }).returning();
+    const out = new Date(Date.now() - 200 * 3600_000);
+    const ids = ["7325786486870552578", "7325786486870552579"];
+    await d.insert(socialPosts).values([e1, e2].map((e, i) => ({ episodeId: e.id, platform: "linkedin" as const, accountId: acc.id, scheduledAt: out, nextAt: out, status: "published" as const, remoteId: `urn:li:share:${ids[i]}`, publishedAt: out })));
+    // An export imported a day after the posts went out: before their day-7 read age.
+    const early = new Date(out.getTime() + 24 * 3600_000);
+    await d.insert(socialPostStats).values(ids.map((id) => ({ userId: user.id, platform: "linkedin" as const, account: "me", remoteId: id, postedAt: out, metrics: { views: 50 }, updatedAt: early })));
+    const t = await mod.createTest(user, { name: "LinkedIn", platform: "linkedin", kind: "pairs", aLabel: "PDF", bLabel: "Video", metric: "views", pairs: [{ episodeA: e1.id, episodeB: e2.id }] });
+    const pairId = t.pairs[0].id;
+    await mod.abTick();
+    let r = (await mod.getTest(user, t.id))!.pairs[0].results;
+    expect(r.A).toMatchObject({ takenAt: null, error: expect.stringMatching(/imported after the read age/) });
+    // A fresh export (after the read age) is taken, and from then on kept as it is.
+    await d.update(socialPostStats).set({ metrics: { views: 777 }, updatedAt: new Date() }).where(eq(socialPostStats.userId, user.id));
+    await d.update(abResults).set({ nextAt: new Date() }).where(eq(abResults.pairId, pairId));
+    await mod.abTick();
+    r = (await mod.getTest(user, t.id))!.pairs[0].results;
+    expect(r.A?.metrics).toMatchObject({ views: 777, sends: null });
+    expect(r.A?.metrics).not.toHaveProperty("__export");
+  });
 });

@@ -118,7 +118,7 @@ export async function checkKey(name: SecretName, value: string): Promise<CheckRe
       return { ok: null, message: `Facebook answered HTTP ${res.status}, so the key couldn't be confirmed. Saved anyway.` };
     }
     case "LINKEDIN_APP":
-      if (!/^\w+:[^:]+$/.test(v)) return { ok: false, message: "Paste the Client ID and the Client Secret with a colon between them: id:secret." };
+      if (!/^\w+:[^:]+(:analytics)?$/.test(v)) return { ok: false, message: "Paste the Client ID and the Client Secret with a colon between them: id:secret (add :analytics once the app has the Community Management API)." };
       return { ok: null, message: "Saved. LinkedIn has no way to test it on its own: connecting your profile will." };
     case "YOUTUBE_APP":
       if (!YOUTUBE_APP.test(v)) return { ok: false, message: "Paste the client ID (it ends in .apps.googleusercontent.com) and the client secret with a colon between them: id:secret." };

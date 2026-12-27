@@ -13,8 +13,9 @@ import { accountPlatform, mediaProblem, SOCIAL, type SocialPlatform } from "./sh
 
 const { assets, episodeItems, generations } = schema;
 
-/** The most files Instagram's API takes in one carousel (the app itself takes 20). */
-export const IG_CAROUSEL_MAX = 10;
+/** The most files Instagram's API takes in one carousel (its content publishing docs: "up to 20"). */
+export const IG_CAROUSEL_MAX = 20;
+export const igCarouselProblem = (count: number) => (count > IG_CAROUSEL_MAX ? `Instagram takes up to ${IG_CAROUSEL_MAX} files in a carousel, and this one has ${count}. Remove some pages or scenes.` : null);
 
 /**
  * A linked item's newest finished files of this type, in order: one for most things, several for a
@@ -103,8 +104,8 @@ export async function postableMedia(userId: string, episodeId: string, platform:
     // Instagram mixes images and videos; LinkedIn (as a PDF document) and Facebook (as an album post) take images only.
     if (platform !== "instagram" && (main.type !== "image" || accountPlatform(platform) === "youtube"))
       throw new InputError(`This episode's media is a ${kind} of ${items.length} files, which ${label} doesn't take from Gen. Link a single ${main.type === "video" ? "video (render the whole project)" : "image (export one page)"} for ${label}.`);
-    if (platform === "instagram" && items.length > IG_CAROUSEL_MAX)
-      throw new InputError(`Instagram takes up to ${IG_CAROUSEL_MAX} files in a carousel posted from an app, and this one has ${items.length}. Remove some pages or scenes, or post it from the Instagram app (up to 20).`);
+    const tooMany = platform === "instagram" ? igCarouselProblem(items.length) : null;
+    if (tooMany) throw new InputError(tooMany);
   }
   for (const [i, f] of items.entries()) {
     const bytes = env().STORAGE_DRIVER === "local" ? ((await statLocal(f.storageKey))?.size ?? null) : null;

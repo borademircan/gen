@@ -19,7 +19,8 @@ import {
   type Better,
 } from "@/lib/ab-tests-shared";
 import { InputError } from "@/lib/generations";
-import { authOf } from "@/lib/social/accounts";
+import { appFor, authOf } from "@/lib/social/accounts";
+import { hasAnalytics, LINKEDIN_METRICS, linkedinPostNumbers, NoAnalytics } from "@/lib/social/linkedin";
 import { linkedinPostId } from "@/lib/social/linkedin-export";
 import { igValue } from "@/lib/social/ig-values";
 import { igPostStatsEach, MetaError } from "@/lib/social/meta";
@@ -385,12 +386,29 @@ export async function fetchSide(platform: AbPlatform, post: { accountId: string 
     for (const [k, n] of names) out[k] = igValue(k, got[n]);
     return out;
   }
-  // LinkedIn: the numbers imported from its export (until its analytics API is connected).
+  // LinkedIn: from its analytics API when the app has it (Settings: id:secret:analytics), else its export.
+  const live = await linkedinLive(post);
+  if (live) return { ...blank, ...live };
   const id = linkedinPostId(post.remoteId);
   const [row] = id ? await db().select().from(socialPostStats).where(and(eq(socialPostStats.platform, "linkedin"), eq(socialPostStats.remoteId, id))) : [];
   if (!row) throw new Unanswered("No LinkedIn numbers yet: import LinkedIn's export on Analytics");
   const m = row.metrics;
-  return { ...blank, views: m.views ?? null, reached: m.reached ?? null, likes: m.likes ?? null, comments: m.comments ?? null, shares: m.shares ?? null, saves: m.saves ?? null };
+  return { ...blank, views: m.views ?? null, reached: m.reached ?? null, likes: m.likes ?? null, comments: m.comments ?? null, shares: m.shares ?? null, saves: m.saves ?? null, __export: 1 };
+}
+
+/** A LinkedIn post's numbers from LinkedIn's analytics API, or null when Gen can't read them that way. */
+async function linkedinLive(post: { accountId: string | null; remoteId: string | null }): Promise<AbSnapshot | null> {
+  if (!post.accountId || !post.remoteId || !hasAnalytics(await appFor("linkedin"))) return null;
+  const [acc] = await db().select().from(socialAccounts).where(eq(socialAccounts.id, post.accountId));
+  if (!acc) return null;
+  try {
+    const got = await linkedinPostNumbers(await authOf(acc), post.remoteId);
+    return Object.fromEntries(Object.keys(LINKEDIN_METRICS).map((k) => [k, got[k] ?? null]));
+  } catch (e) {
+    // Not approved yet, or the profile wasn't connected again since: the export still works.
+    if (e instanceof NoAnalytics) return null;
+    throw e;
+  }
 }
 
 /** Takes the snapshots that are due: each once, never over one already taken. */
@@ -410,13 +428,15 @@ async function snapshot(): Promise<number> {
     let metrics: AbSnapshot | null = null;
     let error: string | null = null;
     try {
-      metrics = await fetchSide(test.platform, { accountId: post?.accountId ?? null, remoteId: r.remoteId });
-      // LinkedIn's export: only numbers imported after the read age count as read at it.
-      if (test.platform === "linkedin" && r.dueAt) {
+      const got = await fetchSide(test.platform, { accountId: post?.accountId ?? null, remoteId: r.remoteId });
+      // LinkedIn's export (not its API): only numbers imported after the read age count as read at it.
+      if (test.platform === "linkedin" && r.dueAt && got.__export === 1) {
         const id = linkedinPostId(r.remoteId ?? "");
         const [row] = id ? await db().select({ at: socialPostStats.updatedAt }).from(socialPostStats).where(and(eq(socialPostStats.platform, "linkedin"), eq(socialPostStats.remoteId, id))) : [];
         if (!row || row.at.getTime() < r.dueAt.getTime()) throw new Unanswered("Waiting for a LinkedIn export imported after the read age");
       }
+      // Kept only once every check has passed.
+      metrics = Object.fromEntries(Object.entries(got).filter(([k]) => k !== "__export"));
     } catch (e) {
       error = e instanceof MetaError || e instanceof Unanswered ? e.message.slice(0, 300) : "Fetching failed on the server";
       if (!(e instanceof MetaError || e instanceof Unanswered)) console.error("[ab-tests] fetching a side failed:", e);

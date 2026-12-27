@@ -10,6 +10,13 @@ import { MetaError, NoAnswer, type App, type Auth, type Connected } from "./meta
 const VERSION = "202611";
 const API = "https://api.linkedin.com";
 const SCOPES = ["openid", "profile", "w_member_social"];
+/**
+ * Post numbers (memberCreatorPostAnalytics): part of LinkedIn's Community Management API, which an app has
+ * only once LinkedIn approves it. Asked for only when the app in Settings ends in ":analytics", because
+ * asking for a permission the app doesn't have makes LinkedIn's sign-in fail.
+ */
+const ANALYTICS_SCOPE = "r_member_postAnalytics";
+export const hasAnalytics = (app: App | null) => app?.configId === "analytics";
 const PART_TIMEOUT_MS = 2 * 60_000;
 /** For the whole upload. Shorter than the worker's hold on a post (runner.ts). */
 const UPLOAD_MS = 8 * 60_000;
@@ -60,7 +67,7 @@ const rest = (a: Auth, path: string, body?: unknown) =>
 export const person = (id: string) => `urn:li:person:${id}`;
 
 export const linkedinLogin = (app: App, redirectUri: string, state: string) =>
-  `https://www.linkedin.com/oauth/v2/authorization?${new URLSearchParams({ response_type: "code", client_id: app.id, redirect_uri: redirectUri, state, scope: SCOPES.join(" ") }).toString().replaceAll("+", "%20")}`;
+  `https://www.linkedin.com/oauth/v2/authorization?${new URLSearchParams({ response_type: "code", client_id: app.id, redirect_uri: redirectUri, state, scope: [...SCOPES, ...(hasAnalytics(app) ? [ANALYTICS_SCOPE] : [])].join(" ") }).toString().replaceAll("+", "%20")}`;
 
 /** Swaps the one-time code for a 60-day token, and names the profile. */
 export async function connectLinkedIn(app: App, redirectUri: string, code: string): Promise<Connected[]> {
@@ -123,8 +130,12 @@ export async function uploadMedia(a: Auth, personId: string, asset: Asset, cover
   return { id: value.video, note };
 }
 
+/** LinkedIn's limit for a document (its Documents API: 100 MB and 300 pages). */
+export const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024;
+
 /** Uploads a PDF (a carousel's pages) as a document and returns its id there. Nothing is public yet. */
 export async function uploadDocument(a: Auth, personId: string, pdf: Buffer): Promise<string> {
+  if (pdf.length > MAX_DOCUMENT_BYTES) throw new LinkedInError(`The PDF is ${Math.ceil(pdf.length / 1024 / 1024)} MB; LinkedIn takes documents up to 100 MB. Use fewer pages or smaller images.`, 400);
   const { value } = (await rest(a, "documents?action=initializeUpload", { initializeUploadRequest: { owner: person(personId) } })).body as { value?: { uploadUrl?: string; document?: string } };
   if (!value?.uploadUrl || !value.document) throw new NoAnswer("no upload address in the answer");
   if (!/^https:\/\/([\w-]+\.)*linkedin\.com\//.test(value.uploadUrl)) throw new LinkedInError("The upload address isn't on linkedin.com", 400);
@@ -167,3 +178,55 @@ export const postUrl = (urn: string) => `https://www.linkedin.com/feed/update/${
 
 export const commentOn = (a: Auth, personId: string, urn: string, text: string) =>
   rest(a, `socialActions/${encodeURIComponent(urn)}/comments`, { actor: person(personId), object: urn, message: { text } });
+
+// ---------- Post numbers (Community Management API: memberCreatorPostAnalytics) ----------
+
+/** Gen's number → LinkedIn's queryType. One call returns one number. */
+export const LINKEDIN_METRICS: Record<string, string> = {
+  views: "IMPRESSION",
+  reached: "MEMBERS_REACHED",
+  likes: "REACTION",
+  comments: "COMMENT",
+  shares: "RESHARE",
+  saves: "POST_SAVE",
+  sends: "POST_SEND",
+  linkClicks: "LINK_CLICKS",
+};
+
+/** LinkedIn hasn't given Gen the analytics permission (the app isn't approved, or the profile wasn't connected again). */
+export class NoAnalytics extends LinkedInError {}
+
+/** The post as memberCreatorPostAnalytics names it: (share:urn%3Ali%3Ashare%3A…) or (ugc:urn%3Ali%3AugcPost%3A…). */
+export function analyticsEntity(postUrn: string): string | null {
+  const m = /^urn:li:(share|ugcPost):(\d+)$/.exec(postUrn);
+  if (!m) return null;
+  return `(${m[1] === "share" ? "share" : "ugc"}:${encodeURIComponent(postUrn)})`;
+}
+
+/**
+ * One post's numbers over its lifetime, by Gen's metric key; one LinkedIn refuses is left out (missing),
+ * the rest are kept. Throws NoAnalytics when the permission is missing altogether.
+ */
+export async function linkedinPostNumbers(a: Auth, postUrn: string): Promise<Record<string, number | undefined>> {
+  const entity = analyticsEntity(postUrn);
+  if (!entity) throw new LinkedInError(`LinkedIn's numbers aren't available for ${postUrn}`, 400);
+  const out: Record<string, number | undefined> = {};
+  let refusedAll = true;
+  for (const [key, queryType] of Object.entries(LINKEDIN_METRICS)) {
+    try {
+      const { body } = await rest(a, `memberCreatorPostAnalytics?q=entity&entity=${entity}&queryType=${queryType}&aggregation=TOTAL`);
+      const els = Array.isArray(body.elements) ? (body.elements as { count?: unknown; metricType?: unknown }[]) : [];
+      // From version 202605 metricType is a plain string; it was an object before.
+      const el = els.find((e) => (typeof e.metricType === "string" ? e.metricType : Object.values((e.metricType ?? {}) as Record<string, string>)[0]) === queryType) ?? els[0];
+      // No count in the answer stays missing, never 0.
+      out[key] = typeof el?.count === "number" ? el.count : undefined;
+      refusedAll = false;
+    } catch (e) {
+      if (!(e instanceof LinkedInError)) throw e;
+      if (e.status === 401) throw e;
+      if (e.status !== 403) refusedAll = false;
+    }
+  }
+  if (refusedAll) throw new NoAnalytics("LinkedIn hasn't allowed Gen to read post numbers: its app needs the Community Management API (and connect LinkedIn again)", 403);
+  return out;
+}
