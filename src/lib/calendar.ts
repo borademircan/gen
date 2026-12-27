@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import type { User } from "@/db/schema";
-import { CAPTION_PLATFORMS, DAY, DEFAULT_PLATFORMS, EPISODE_STATUSES, PLATFORM_KEYS, SERIES_COLORS, fieldProblem, platformOf, roleFor, tagList, type Captions, type EpisodeItemKind, type ItemRole } from "@/lib/calendar-shared";
+import { CAPTION_PLATFORMS, DAY, DEFAULT_PLATFORMS, EPISODE_STATUSES, PLATFORM_KEYS, SERIES_COLORS, VERSION_CHANNELS, fieldProblem, platformOf, roleFor, tagList, type Captions, type EpisodeItemKind, type ItemRole } from "@/lib/calendar-shared";
 import { runClaude } from "@/lib/claude-cli";
 import { designImageUrls, designsByIds, type Design } from "@/lib/design";
 import { listGenerations, type GenerationView } from "@/lib/generations";
@@ -280,7 +280,7 @@ export async function episodesOf(user: User, kind: EpisodeItemKind, ids: string[
  * item must be one you can see. The role comes from what the item is (roleFor).
  */
 /** A channel an item can be for: a caption platform key, or "" for every channel. */
-const channel = z.union([z.literal(""), z.enum(PLATFORM_KEYS as [string, ...string[]], { message: "Unknown channel" })]);
+const channel = z.union([z.literal(""), z.enum([...PLATFORM_KEYS, ...VERSION_CHANNELS] as string[] as [string, ...string[]], { message: "Unknown channel" })]);
 
 /**
  * Links an item to an episode (for every channel, or one: `platform`), unlinks it (on: false; with a

@@ -17,6 +17,7 @@
     "setup:env": "sh scripts/setup-env.sh",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:db": "vitest run --no-file-parallelism src/lib/ab-tests.db.test.ts src/lib/social/post-versions.db.test.ts",
     "check:graph": "tsx scripts/check-graph-engine.ts"
   },
   "dependencies": {

@@ -615,6 +615,13 @@ export const socialPosts = pgTable(
       .notNull()
       .references(() => episodes.id, { onDelete: "cascade" }),
     platform: text("platform", { enum: ["instagram", "facebook", "linkedin", "youtube", "youtube_shorts"] }).notNull(),
+    /**
+     * "" for the episode's post on this platform (one at most); "A" or "B" for one version of an Instagram
+     * trial (A/B tests), each with its own video (linked for the channel "instagram:A" or "instagram:B").
+     */
+    variant: text("variant", { enum: ["", "A", "B"] }).notNull().default(""),
+    /** Instagram trial reel: shown to non-followers first (trial_params, graduated by hand in the app). */
+    trial: boolean("trial").notNull().default(false),
     // Kept without its account when that is disconnected, so what went out stays on record.
     accountId: uuid("account_id").references(() => socialAccounts.id, { onDelete: "set null" }),
     scheduledAt: timestamp("scheduled_at", { withTimezone: true }).notNull(),
@@ -647,7 +654,8 @@ export const socialPosts = pgTable(
     publishedAt: timestamp("published_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("social_posts_episode_platform_idx").on(t.episodeId, t.platform), index("social_posts_status_next_idx").on(t.status, t.nextAt)],
+  // One post per episode and platform, and one of each version of a trial.
+  (t) => [uniqueIndex("social_posts_episode_platform_variant_idx").on(t.episodeId, t.platform, t.variant), index("social_posts_status_next_idx").on(t.status, t.nextAt)],
 );
 
 /**

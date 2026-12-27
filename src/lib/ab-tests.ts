@@ -21,7 +21,8 @@ import {
 import { InputError } from "@/lib/generations";
 import { authOf } from "@/lib/social/accounts";
 import { linkedinPostId } from "@/lib/social/linkedin-export";
-import { igPostStats, MetaError } from "@/lib/social/meta";
+import { igValue } from "@/lib/social/ig-values";
+import { igPostStatsEach, MetaError } from "@/lib/social/meta";
 
 // A/B tests (see lib/ab-tests-shared.ts for the rules). The worker watches each pair: when a side's post
 // is out, it notes when that side is due; at the read age it takes a snapshot of the side's numbers,
@@ -312,12 +313,12 @@ export async function testBadges(user: User): Promise<Record<string, { test: num
 
 // ---------- The worker ----------
 
-/** The published post a side is read from: its episode's post on the test's platform. */
-async function sidePost(episodeId: string, platform: AbPlatform) {
+/** The published post a side is read from: its episode's post on the test's platform, or in a trial that version's. */
+async function sidePost(episodeId: string, platform: AbPlatform, variant: "" | "A" | "B") {
   const [p] = await db()
     .select()
     .from(socialPosts)
-    .where(and(eq(socialPosts.episodeId, episodeId), eq(socialPosts.platform, platform), eq(socialPosts.status, "published")));
+    .where(and(eq(socialPosts.episodeId, episodeId), eq(socialPosts.platform, platform), eq(socialPosts.variant, variant), eq(socialPosts.status, "published")));
   return p ?? null;
 }
 
@@ -333,7 +334,7 @@ async function discover(): Promise<number> {
     for (const side of ["A", "B"] as const) {
       const ep = side === "A" ? pair.episodeA : pair.episodeB;
       if (!ep) continue;
-      const post = await sidePost(ep, test.platform);
+      const post = await sidePost(ep, test.platform, test.kind === "trial" ? side : "");
       if (!post?.publishedAt) continue;
       const dueAt = new Date(post.publishedAt.getTime() + test.readAfterHours * HOUR);
       const added = await db()
@@ -351,10 +352,21 @@ async function discover(): Promise<number> {
 }
 
 /** Instagram's metric names for each of the test's numbers. */
-const IG_METRICS: Record<string, string> = { views: "views", reached: "reach", likes: "likes", comments: "comments", shares: "shares", saves: "saved", interactions: "total_interactions", avgWatchS: "ig_reels_avg_watch_time" };
+const IG_METRICS: Record<string, string> = {
+  views: "views",
+  reached: "reach",
+  likes: "likes",
+  comments: "comments",
+  shares: "shares",
+  saves: "saved",
+  interactions: "total_interactions",
+  avgWatchS: "ig_reels_avg_watch_time",
+  skipRate: "reels_skip_rate",
+  reposts: "reposts",
+};
+/** Asked for one by one: Reels only, or not offered with every kind of sign-in. */
+const EXTRA = new Set(["avgWatchS", "skipRate", "reposts"]);
 
-/** Numbers Instagram has only for Reels. */
-const REEL_ONLY = new Set(["avgWatchS"]);
 
 export class Unanswered extends Error {}
 
@@ -366,22 +378,11 @@ export async function fetchSide(platform: AbPlatform, post: { accountId: string 
     if (!post.accountId) throw new Unanswered("The Instagram account was disconnected");
     const [acc] = await db().select().from(socialAccounts).where(eq(socialAccounts.id, post.accountId));
     if (!acc) throw new Unanswered("The Instagram account was disconnected");
-    const auth = await authOf(acc);
-    let names = Object.entries(IG_METRICS);
-    let got: Record<string, number | undefined>;
-    try {
-      got = await igPostStats(auth, post.remoteId, names.map(([, n]) => n));
-    } catch (e) {
-      // A photo or carousel has no Reel-only numbers, and Instagram refuses the whole call: ask again without them.
-      if (!(e instanceof MetaError) || e.badToken) throw e;
-      names = names.filter(([k]) => !REEL_ONLY.has(k));
-      got = await igPostStats(auth, post.remoteId, names.map(([, n]) => n));
-    }
+    const names = Object.entries(IG_METRICS);
+    // The usual numbers in one call; the Reel-only ones and reposts each on their own, so a refusal keeps the rest.
+    const got = await igPostStatsEach(await authOf(acc), post.remoteId, names.filter(([k]) => !EXTRA.has(k)).map(([, n]) => n), names.filter(([k]) => EXTRA.has(k)).map(([, n]) => n));
     const out = { ...blank };
-    for (const [k, n] of names) {
-      const v = got[n];
-      out[k] = v === undefined ? null : k === "avgWatchS" ? Math.round(v / 100) / 10 : v;
-    }
+    for (const [k, n] of names) out[k] = igValue(k, got[n]);
     return out;
   }
   // LinkedIn: the numbers imported from its export (until its analytics API is connected).

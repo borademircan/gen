@@ -118,12 +118,20 @@ function outcomeText(o: PairOutcome | undefined, trial: boolean): { text: string
 function PairCard({ test, pair, outcome, onTest }: { test: AbTestView; pair: AbPairView; outcome: PairOutcome | undefined; onTest: (t: AbTestView) => void }) {
   const trial = test.kind === "trial";
   const o = outcomeText(outcome, trial);
+  // A trial read: the winning version, to share from the Instagram app (Gen doesn't share it).
+  const won = trial && outcome?.counted && outcome.winner ? pair.results[outcome.winner] : undefined;
   return (
     <li className="space-y-3 rounded-card border border-line p-3.5">
       <div className="flex items-center justify-between gap-2">
         <p className="text-caption font-medium text-ink-soft">{trial ? `Episode ${pair.position}: ${pair.a.title}` : `Pair ${pair.position}`}</p>
         <p className={cn("text-caption font-medium", o.tone)}>{o.text}</p>
       </div>
+      {won?.url && outcome?.counted && outcome.winner && (
+        <a href={won.url} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-control bg-success/10 px-3 py-2 text-caption text-success hover:underline">
+          <Icon name="share" className="size-4" />
+          Version {outcome.winner} won ({outcome.winner === "A" ? test.aLabel : test.bLabel}): open it, then share it to your followers from the Instagram app
+        </a>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         {(["A", "B"] as const).map((side) => (
           <SideCard key={side} test={test} pair={pair} side={side} result={pair.results[side]} onTest={onTest} />

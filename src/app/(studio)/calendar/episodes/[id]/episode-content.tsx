@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { Icon, IconButton } from "@/components/ui";
 import type { EpisodeContent as Content } from "@/lib/calendar";
-import { ITEM_ROLES, platformOf, type EpisodeItemKind, type ItemRole } from "@/lib/calendar-shared";
+import { channelLabel, ITEM_ROLES, VERSION_CHANNELS, type EpisodeItemKind, type ItemRole } from "@/lib/calendar-shared";
 import { DesignThumb } from "../../../designs/design-thumb";
 import { StudioCover } from "../../../studio/studio-cover";
 
@@ -104,7 +104,7 @@ export function EpisodeContent({ episodeId, content, platforms }: { episodeId: s
               <div>
                 <p className="text-caption text-ink-muted">
                   {ROLE_LABEL[i.role]}
-                  {i.platform && <span className="ml-1.5 rounded-full bg-white/[0.08] px-1.5 py-px text-micro text-ink-soft">{platformOf(i.platform)?.label ?? i.platform}</span>}
+                  {i.platform && <span className="ml-1.5 rounded-full bg-white/[0.08] px-1.5 py-px text-micro text-ink-soft">{channelLabel(i.platform)}</span>}
                 </p>
                 <p className="truncate text-body text-ink-soft" title={t.name}>
                   {t.name}
@@ -124,9 +124,18 @@ export function EpisodeContent({ episodeId, content, platforms }: { episodeId: s
                 <option value="">Every channel</option>
                 {channels.map((k) => (
                   <option key={k} value={k}>
-                    {platformOf(k)?.label ?? k} only
+                    {channelLabel(k)}
+                    {k.includes(":") ? "" : " only"}
                   </option>
                 ))}
+                {/* An Instagram trial's two versions (A/B tests): each version's own video. */}
+                {i.role === "video" &&
+                  channels.includes("instagram") &&
+                  VERSION_CHANNELS.filter((k) => !channels.includes(k)).map((k) => (
+                    <option key={k} value={k}>
+                      {channelLabel(k)} (trial)
+                    </option>
+                  ))}
               </select>
             </label>
             <IconButton

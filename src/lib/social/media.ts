@@ -60,14 +60,23 @@ export type EpisodeMedia = { main: Asset | null; cover: Asset | null; items: Ass
  * with items of its own (a LinkedIn carousel, an Instagram video carousel) uses only those; the
  * others use the episode's general items. Without a channel: the general items.
  */
-export async function episodeMedia(userId: string, episodeId: string, platform?: string): Promise<EpisodeMedia> {
+export async function episodeMedia(userId: string, episodeId: string, platform?: string, variant: "" | "A" | "B" = ""): Promise<EpisodeMedia> {
   const all = await db()
     .select()
     .from(episodeItems)
     .where(and(eq(episodeItems.episodeId, episodeId), inArray(episodeItems.role, ["video", "thumbnail"])))
     .orderBy(desc(episodeItems.addedAt));
+  // One version of a trial (A/B tests): that version's own items ("instagram:B"). Version A without its own
+  // posts the episode's usual video; version B has to have its own.
+  if (platform && variant) {
+    const mine = all.filter((l) => l.platform === `${platform}:${variant}`);
+    if (mine.length || variant === "B") return fromLinks(userId, mine);
+  }
   const own = platform ? all.filter((l) => l.platform === platform) : [];
-  const links = own.length ? own : all.filter((l) => l.platform === "");
+  return fromLinks(userId, own.length ? own : all.filter((l) => l.platform === ""));
+}
+
+async function fromLinks(userId: string, links: (typeof episodeItems.$inferSelect)[]): Promise<EpisodeMedia> {
   // Only the newest link counts: posting an older one because the newest isn't rendered yet would be a surprise.
   const video = links.find((l) => l.role === "video");
   const thumb = links.find((l) => l.role === "thumbnail");
@@ -80,8 +89,13 @@ export async function episodeMedia(userId: string, episodeId: string, platform?:
 }
 
 /** The file to post, checked against the platform's rules; the reason is shown to the person. */
-export async function postableMedia(userId: string, episodeId: string, platform: SocialPlatform): Promise<{ main: Asset; cover: Asset | null; items: Asset[] }> {
-  const { main, cover, items } = await episodeMedia(userId, episodeId, platform);
+export async function postableMedia(userId: string, episodeId: string, platform: SocialPlatform, variant: "" | "A" | "B" = ""): Promise<{ main: Asset; cover: Asset | null; items: Asset[] }> {
+  const { main, cover, items } = await episodeMedia(userId, episodeId, platform, variant);
+  if (variant) {
+    // A trial reel is one video.
+    if (!main || main.type !== "video") throw new InputError(`Version ${variant} needs a video: in the Media tab, link one and set "For" to ${SOCIAL[platform].label} · version ${variant}${variant === "A" ? " (or give the episode a video)" : ""}`);
+    if (items.length > 1) throw new InputError(`Version ${variant} is a trial reel: one video, not a carousel`);
+  }
   if (!main) throw new InputError("Add a finished video or image in the Media tab first (a Studio video has to be rendered, a design exported)");
   const label = SOCIAL[platform].label;
   if (items.length > 1) {

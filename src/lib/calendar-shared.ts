@@ -196,6 +196,17 @@ export const CAPTION_PLATFORMS: CaptionPlatformSpec[] = [
 ];
 
 export const PLATFORM_KEYS = CAPTION_PLATFORMS.map((p) => p.key);
+/**
+ * Channels for one version of an Instagram trial (A/B tests): an item linked "for" one of these is that
+ * version's video. Normal Instagram posts never use them; version A falls back to the episode's own video.
+ */
+export const VERSION_CHANNELS = ["instagram:A", "instagram:B"] as const;
+export type VersionChannel = (typeof VERSION_CHANNELS)[number];
+export const versionChannel = (platform: string, variant: "A" | "B") => `${platform}:${variant}`;
+export const channelLabel = (key: string) => {
+  const v = /^([a-z_]+):([AB])$/.exec(key);
+  return v ? `${CAPTION_PLATFORMS.find((p) => p.key === v[1])?.label ?? v[1]} · version ${v[2]}` : (CAPTION_PLATFORMS.find((p) => p.key === key)?.label ?? key);
+};
 /** Where an episode goes when nothing else says so. */
 export const DEFAULT_PLATFORMS = ["youtube", "linkedin"];
 

@@ -1,5 +1,5 @@
 // Runs against a real, throwaway Postgres only when TEST_DATABASE_URL is set (never the live one):
-//   TEST_DATABASE_URL=postgres://…/scratch pnpm vitest run src/lib/ab-tests.db.test.ts
+//   TEST_DATABASE_URL=postgres://…/scratch pnpm test:db
 // It migrates that database from scratch and checks what only the database can enforce: a side's
 // snapshot is taken once, at its read age, and later totals never write over it.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ if (url) process.env.DATABASE_URL = url;
 const ig = vi.hoisted(() => ({ numbers: { views: 1200, reach: 900, likes: 80, comments: 5, saved: 9, shares: 4, total_interactions: 98, ig_reels_avg_watch_time: 7300 } as Record<string, number | undefined> }));
 vi.mock("@/lib/social/meta", async (orig) => ({
   ...(await orig<typeof import("@/lib/social/meta")>()),
-  igPostStats: vi.fn(async (_a: unknown, _id: string, metrics: string[]) => Object.fromEntries(metrics.map((m) => [m, ig.numbers[m]]))),
+  igPostStatsEach: vi.fn(async (_a: unknown, _id: string, metrics: string[], extras: string[] = []) => Object.fromEntries([...metrics, ...extras].map((m) => [m, ig.numbers[m]]))),
 }));
 vi.mock("@/lib/social/accounts", async (orig) => ({ ...(await orig<typeof import("@/lib/social/accounts")>()), authOf: vi.fn(async () => ({ token: "t", host: "graph.instagram.com" })) }));
 

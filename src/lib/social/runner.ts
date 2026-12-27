@@ -123,7 +123,8 @@ async function contextOf(p: Post): Promise<Context> {
 /** Before anything is public: makes Instagram's container, uploads LinkedIn's or YouTube's file, or sends the post to the Page. */
 async function begin(p: Post, c: Context) {
   if (!c.text) throw new InputError(`The ${SOCIAL[p.platform].label} text is empty`);
-  const media = await postableMedia(c.userId, p.episodeId, p.platform);
+  // A trial's version posts its own video (lib/social/media.ts episodeMedia).
+  const media = await postableMedia(c.userId, p.episodeId, p.platform, p.variant);
   const long = aiLineProblem(p.platform, c.text, p.altered, media.main.type as "image" | "video");
   if (long) throw new InputError(long);
   const comments = c.firstComment ? ("pending" as const) : ("none" as const);
@@ -136,7 +137,7 @@ async function begin(p: Post, c: Context) {
       await move(p, { containerId: `${CAROUSEL}${children.join(",")}`, attempts: 0, nextAt: later(5_000) });
       return;
     }
-    const containerId = await igContainer(c.auth, c.account.remoteId, await outFile(p.id, p.platform, media, p.altered), c.text, p.altered);
+    const containerId = await igContainer(c.auth, c.account.remoteId, await outFile(p.id, p.platform, media, p.altered), c.text, p.altered, p.trial);
     await move(p, { containerId, attempts: 0, nextAt: later(5_000) });
     return;
   }
@@ -333,7 +334,7 @@ async function shareStory(p: Post) {
   }
   try {
     if (p.story === "pending") {
-      const media = await postableMedia(c.userId, p.episodeId, p.platform);
+      const media = await postableMedia(c.userId, p.episodeId, p.platform, p.variant);
       const { files, skipped } = await storyFiles(p.id, media.items, p.altered);
       if (!files.length) return void (await move(p, { story: "failed: The story takes images and videos of 3–60 seconds, and this post has neither" }));
       const ids: string[] = [];

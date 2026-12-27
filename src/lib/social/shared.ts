@@ -70,6 +70,10 @@ export const CANCELLABLE: PostStatus[] = ["scheduled", "preparing"];
 
 export type PostView = {
   platform: SocialPlatform;
+  /** "" for the episode's post; "A" or "B" for a version of an Instagram trial (A/B tests). */
+  variant: "" | "A" | "B";
+  /** An Instagram trial reel (shown to non-followers first). */
+  trial: boolean;
   accountId: string | null;
   accountName: string | null;
   scheduledAt: string;
@@ -158,7 +162,8 @@ export type DayMetrics = {
   reachedDays?: number;
 };
 /** A post's numbers since it went out. */
-export type PostMetrics = { views?: number; reached?: number; interactions?: number; likes?: number; comments?: number; shares?: number; saves?: number; avgWatchS?: number };
+/** `skipRate`: Reels, the percentage of views skipped in the first 3 seconds; `reposts`: Instagram reposts. */
+export type PostMetrics = { views?: number; reached?: number; interactions?: number; likes?: number; comments?: number; shares?: number; saves?: number; avgWatchS?: number; skipRate?: number; reposts?: number };
 
 /** How late a post may still go out when the worker was down at its time. */
 export const LATE_MS = 2 * 60 * 60_000;

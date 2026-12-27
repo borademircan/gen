@@ -173,10 +173,14 @@ async function igMedia(a: Auth, igId: string, params: Record<string, string>, ai
   });
 }
 
-/** Nothing is public yet after this: Instagram only fetches and prepares the file. */
-export async function igContainer(a: Auth, igId: string, file: OutFile, caption: string, ai = false): Promise<string> {
+/**
+ * Nothing is public yet after this: Instagram only fetches and prepares the file. `trial`: a trial reel
+ * (trial_params, graduation_strategy MANUAL): shown to non-followers first, graduated by hand in the app.
+ */
+export async function igContainer(a: Auth, igId: string, file: OutFile, caption: string, ai = false, trial = false): Promise<string> {
+  if (trial && file.type !== "video") throw new MetaError("A trial reel has to be a video", 100, null, 400);
   const media: Record<string, string> = file.type === "video" ? { media_type: "REELS", video_url: file.url, ...(file.coverUrl ? { cover_url: file.coverUrl } : {}) } : { image_url: file.url };
-  return igMedia(a, igId, { ...media, caption }, ai);
+  return igMedia(a, igId, { ...media, caption, ...(trial ? { trial_params: JSON.stringify({ graduation_strategy: "MANUAL" }) } : {}) }, ai);
 }
 
 /** One file of a carousel: prepared like any other, posted only as part of the carousel. */
@@ -273,6 +277,28 @@ export async function igPosts(a: Auth, igId: string, limit: number): Promise<IgP
     likes: num(r.like_count),
     comments: num(r.comments_count),
   }));
+}
+
+/**
+ * A post's numbers, refused ones left out: the usual ones in one call (asked again one by one if Instagram
+ * refuses the call, as it does when one doesn't apply to this kind of post), then each extra on its own
+ * (reels_skip_rate is Reels only; reposts isn't offered with Instagram Login). A bad sign-in still throws.
+ */
+export async function igPostStatsEach(a: Auth, mediaId: string, metrics: string[], extras: string[] = []): Promise<Record<string, number | undefined>> {
+  const one = (names: string[]) =>
+    igPostStats(a, mediaId, names).catch((e: unknown) => {
+      if (e instanceof MetaError && !e.badToken) return {} as Record<string, number | undefined>;
+      throw e;
+    });
+  let got: Record<string, number | undefined>;
+  try {
+    got = metrics.length ? await igPostStats(a, mediaId, metrics) : {};
+  } catch (e) {
+    if (!(e instanceof MetaError) || e.badToken) throw e;
+    got = Object.assign({}, ...(await Promise.all(metrics.map((m) => one([m])))));
+  }
+  for (const m of extras) Object.assign(got, await one([m]));
+  return got;
 }
 
 /** One post's numbers since it went out, by metric name. */

@@ -1,8 +1,9 @@
 import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { authOf, type SocialAccount } from "./accounts";
+import { igValue } from "./ig-values";
 import { linkedinPostId, readLinkedInExport } from "./linkedin-export";
-import { igFollowers, igFollows, igPosts, igPostStats, igTotals, MetaError, NoAnswer, type Auth, type IgPost } from "./meta";
+import { igFollowers, igFollows, igPosts, igPostStatsEach, igTotals, MetaError, NoAnswer, type Auth, type IgPost } from "./meta";
 import { addDays, followerLine, latest, total } from "./numbers";
 import { accountPlatform, SOCIAL, type AccountPlatform, type DayMetrics, type PostMetrics, type SocialPlatform } from "./shared";
 import { channelDays, channelVideos, videoUrl } from "./youtube";
@@ -58,13 +59,15 @@ export async function importLinkedIn(userId: string, file: Uint8Array): Promise<
   return { days: days.length, from: days[0].day, to: days[days.length - 1].day, posts: posts.length };
 }
 
-const REEL = ["views", "reach", "likes", "comments", "saved", "shares", "total_interactions", "ig_reels_avg_watch_time"];
-const FEED = REEL.slice(0, -1);
+const FEED = ["views", "reach", "likes", "comments", "saved", "shares", "total_interactions"];
+/** Asked for one at a time, so a refusal keeps the rest: Reels-only numbers, and reposts (not offered with Instagram Login). */
+const REEL_EXTRAS = ["ig_reels_avg_watch_time", "reels_skip_rate", "reposts"];
+const FEED_EXTRAS = ["reposts"];
 
 async function postRow(auth: Auth, p: IgPost): Promise<PostRow> {
   let s: Record<string, number | undefined> = {};
   try {
-    s = await igPostStats(auth, p.id, p.kind === "Reel" ? REEL : FEED);
+    s = await igPostStatsEach(auth, p.id, FEED, p.kind === "Reel" ? REEL_EXTRAS : FEED_EXTRAS);
   } catch (e) {
     // One post Instagram has no numbers for (too old, or from before the account was professional) doesn't stop the rest.
     if (!(e instanceof MetaError) || e.badToken || e.passing || noPermission(e)) throw e;
@@ -86,6 +89,8 @@ async function postRow(auth: Auth, p: IgPost): Promise<PostRow> {
       saves: s.saved,
       // In milliseconds.
       avgWatchS: watch === undefined ? undefined : Math.round(watch / 100) / 10,
+      skipRate: igValue("skipRate", s.reels_skip_rate) ?? undefined,
+      reposts: s.reposts,
     },
   };
 }
@@ -310,9 +315,10 @@ export async function analyticsForAgent(userId: string, range: number, platform?
 export const statsId = (platform: SocialPlatform, remoteId: string | null) => (platform === "linkedin" && remoteId ? linkedinPostId(remoteId) : remoteId);
 
 /** The numbers of posts Gen sent, by platform and the id it got back. */
-export async function statsOf(userId: string, sent: { platform: SocialPlatform; remoteId: string | null }[]): Promise<Map<SocialPlatform, PostMetrics>> {
+/** Each sent post's numbers, by the post's own id (a trial's two versions are two posts on one platform). */
+export async function statsOf(userId: string, sent: { id: string; platform: SocialPlatform; remoteId: string | null }[]): Promise<Map<string, PostMetrics>> {
   const ids = sent.flatMap((p) => statsId(p.platform, p.remoteId) ?? []);
   if (!ids.length) return new Map();
   const rows = await db().select().from(socialPostStats).where(and(eq(socialPostStats.userId, userId), inArray(socialPostStats.remoteId, ids)));
-  return new Map(sent.flatMap((p) => rows.filter((r) => r.platform === accountPlatform(p.platform) && r.remoteId === statsId(p.platform, p.remoteId)).map((r) => [p.platform, r.metrics] as const)));
+  return new Map(sent.flatMap((p) => rows.filter((r) => r.platform === accountPlatform(p.platform) && r.remoteId === statsId(p.platform, p.remoteId)).map((r) => [p.id, r.metrics] as const)));
 }

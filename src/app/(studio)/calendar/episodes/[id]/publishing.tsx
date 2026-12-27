@@ -39,16 +39,25 @@ function aiLabelNote(platform: SocialPlatform, type: "image" | "video" | undefin
   return "YouTube shows its “Altered or synthetic content” label on the video. YouTube asks for it when AI-made people, places or events look real.";
 }
 
-type Props = { platform: SocialPlatform; episodeId: string; publishOn: string | null; dirty: boolean; view: PublishingView };
+type Props = {
+  platform: SocialPlatform;
+  episodeId: string;
+  publishOn: string | null;
+  dirty: boolean;
+  view: PublishingView;
+  /** One version of an Instagram trial (A/B tests) instead of the episode's post. */
+  variant?: "A" | "B";
+};
 
 /** Posting the episode to one platform, now or at a set time, and how that went. Drawn in the browser only. */
-export function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Props) {
+export function PlatformPost({ platform, episodeId, publishOn, dirty, view, variant }: Props) {
   const router = useRouter();
   const { label } = SOCIAL[platform];
   const accounts = view.accounts.filter((a) => a.platform === accountPlatform(platform));
-  const post = view.posts.find((p) => p.platform === platform);
-  const problem = view.problems[platform];
-  const media = view.media[platform];
+  const post = view.posts.find((p) => p.platform === platform && p.variant === (variant ?? ""));
+  const problem = variant ? view.versionProblems[variant] : view.problems[platform];
+  // A version's video is shown in the Media tab ("For" … version A or B).
+  const media = variant ? null : view.media[platform];
   const [accountId, setAccountId] = useState(post?.accountId ?? "");
   const [at, setAt] = useState(() => localInput(post?.status === "scheduled" ? new Date(post.scheduledAt) : suggestedTime(publishOn)));
   // Everything Gen makes is AI-made, so the label starts on; a post already set keeps its choice.
@@ -62,7 +71,7 @@ export function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Pr
   async function send(what: string, method: "POST" | "PATCH" | "DELETE", body: Record<string, unknown>) {
     setBusy(what);
     setError(null);
-    const res = await fetch(`/api/episodes/${episodeId}/posts`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify({ platform, ...body }) }).catch(() => null);
+    const res = await fetch(`/api/episodes/${episodeId}/posts`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify({ platform, ...(variant ? { variant } : {}), ...body }) }).catch(() => null);
     const data = (await res?.json().catch(() => ({}))) as { error?: string } | undefined;
     setBusy(null);
     if (!res?.ok) setError(data?.error ?? "That didn't work. Try again.");
@@ -74,7 +83,8 @@ export function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Pr
     void send("schedule", "POST", { accountId: account?.id, at: time.toISOString(), altered, story, playlistId: playlistId || null });
   };
   const postNow = () => {
-    if (confirm(`Post this episode to ${account?.name} on ${label} now? Everyone who can see the account will see it.`)) void send("now", "POST", { accountId: account?.id, altered, story, playlistId: playlistId || null });
+    const who = variant ? `version ${variant} as a trial reel (shown to people who don't follow ${account?.name} first)` : "this episode";
+    if (confirm(`Post ${who} to ${account?.name} on ${label} now?${variant ? "" : " Everyone who can see the account will see it."}`)) void send("now", "POST", { accountId: account?.id, altered, story: variant ? false : story, playlistId: playlistId || null });
   };
 
   const status = post && POST_STATUSES[post.status];
@@ -85,7 +95,7 @@ export function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Pr
   return (
     <div className="space-y-4">
       <div className="flex min-h-8 items-center gap-2">
-        <h3 className="text-lead font-medium text-ink">Post</h3>
+        <h3 className="text-lead font-medium text-ink">{variant ? `Version ${variant}` : "Post"}</h3>
         {status && (
           <Badge dot tone={status.tone}>
             {status.label}
@@ -179,7 +189,10 @@ export function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Pr
                 <Input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
               </Field>
             </div>
-            {platform === "instagram" && (
+            {variant && (
+              <p className="text-caption text-ink-muted">A trial reel: Instagram shows it to people who don&apos;t follow you first. You share the winner with your followers from the Instagram app.</p>
+            )}
+            {platform === "instagram" && !variant && (
               <label className="flex items-start gap-2 text-caption text-ink-muted">
                 <input type="checkbox" checked={story} onChange={(e) => setStory(e.target.checked)} className="mt-0.5 accent-accent" />
                 Also share it to my story (right after the post; a carousel becomes one story frame per slide, videos up to 60 s)

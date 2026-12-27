@@ -42,7 +42,7 @@ export function EpisodePosts({ platforms, captions, view, onPlatforms, onCaption
   }
 
   function stateOf(p: CaptionPlatformSpec): { tone: Tone; text: string; when?: string } {
-    const post = view.posts.find((x) => x.platform === p.key);
+    const post = view.posts.find((x) => x.platform === p.key && x.variant === "");
     if (post)
       return { ...POST_STATUSES[post.status], text: POST_STATUSES[post.status].label, when: inBrowser ? new Date(post.scheduledAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : undefined };
     const text = captions[p.key] ?? {};
@@ -97,6 +97,7 @@ export function EpisodePosts({ platforms, captions, view, onPlatforms, onCaption
                 {isPostPlatform(p.key) && inBrowser && (
                   <div className={cn("p-(--space-card)", on && "border-t border-line @3xl:border-t-0 @3xl:border-l")}>
                     <PlatformPost platform={p.key} episodeId={rest.episodeId} publishOn={rest.publishOn} dirty={rest.dirty} view={view} />
+                    {p.key === "instagram" && <TrialReels episodeId={rest.episodeId} publishOn={rest.publishOn} dirty={rest.dirty} view={view} />}
                   </div>
                 )}
               </div>
@@ -179,5 +180,27 @@ function PlatformText({
         );
       })}
     </div>
+  );
+}
+
+/**
+ * Instagram trial reels for an A/B test: two versions of this episode, each with its own video (linked
+ * in the Media tab "For" Instagram · version A or B), each posted once. Open when either is set.
+ */
+function TrialReels({ episodeId, publishOn, dirty, view }: { episodeId: string; publishOn: string | null; dirty: boolean; view: Props["view"] }) {
+  const has = view.posts.some((x) => x.platform === "instagram" && x.variant !== "");
+  return (
+    <details open={has} className="mt-5 rounded-control border border-line">
+      <summary className="cursor-pointer px-3 py-2.5 text-body font-medium text-ink">Trial reels · versions A and B (A/B tests)</summary>
+      <div className="space-y-6 border-t border-line p-3">
+        <p className="text-caption text-ink-muted">
+          Each version goes out once, as a trial reel shown to people who don&apos;t follow you. Give each its video in the Media tab (For: Instagram · version A or B; A can use the
+          episode&apos;s own video). An A/B test of the kind &ldquo;same episode, two versions&rdquo; reads both at 72 hours.
+        </p>
+        {(["A", "B"] as const).map((v) => (
+          <PlatformPost key={v} platform="instagram" variant={v} episodeId={episodeId} publishOn={publishOn} dirty={dirty} view={view} />
+        ))}
+      </div>
+    </details>
   );
 }
