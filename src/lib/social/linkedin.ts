@@ -81,11 +81,11 @@ export const escapeText = (text: string) => text.replace(/[\\|{}@[\]()<>*_~]|#(?
 type Part = { uploadUrl: string; firstByte: number; lastByte: number };
 
 /** Uploads the file, and a video's thumbnail, and returns its id there. Nothing is public yet. The note says why the thumbnail was left out. */
-export async function uploadMedia(a: Auth, personId: string, asset: Asset, cover: Asset | null = null): Promise<{ id: string; note: string | null }> {
+export async function uploadMedia(a: Auth, personId: string, asset: Asset, cover: Asset | null = null, ai = false): Promise<{ id: string; note: string | null }> {
   const ends = Date.now() + UPLOAD_MS;
   const owner = person(personId);
   if (asset.type === "image") {
-    const data = await jpegBytes(asset);
+    const data = await jpegBytes(asset, ai);
     const { value } = (await rest(a, "images?action=initializeUpload", { initializeUploadRequest: { owner } })).body as { value?: { uploadUrl?: string; image?: string } };
     if (!value?.uploadUrl || !value.image) throw new NoAnswer("no upload address in the answer");
     // The token goes along, so only to LinkedIn itself.
@@ -103,7 +103,7 @@ export async function uploadMedia(a: Auth, personId: string, asset: Asset, cover
   if (cover) {
     try {
       if (!value?.thumbnailUploadUrl) throw new NoAnswer("no upload address for it");
-      await send(value.thumbnailUploadUrl, { method: "PUT", headers: { "content-type": "application/octet-stream", "media-type-family": "STILLIMAGE" }, body: new Uint8Array(await jpegBytes(cover)) });
+      await send(value.thumbnailUploadUrl, { method: "PUT", headers: { "content-type": "application/octet-stream", "media-type-family": "STILLIMAGE" }, body: new Uint8Array(await jpegBytes(cover, ai)) });
     } catch (e) {
       // LinkedIn doesn't say what a promised thumbnail that never comes does to the video, so start again without one.
       note = `LinkedIn didn't take the thumbnail, so it picks a frame itself: ${e instanceof Error ? e.message : "no answer"}`;
@@ -123,11 +123,21 @@ export async function uploadMedia(a: Auth, personId: string, asset: Asset, cover
   return { id: value.video, note };
 }
 
+/** Uploads a PDF (a carousel's pages) as a document and returns its id there. Nothing is public yet. */
+export async function uploadDocument(a: Auth, personId: string, pdf: Buffer): Promise<string> {
+  const { value } = (await rest(a, "documents?action=initializeUpload", { initializeUploadRequest: { owner: person(personId) } })).body as { value?: { uploadUrl?: string; document?: string } };
+  if (!value?.uploadUrl || !value.document) throw new NoAnswer("no upload address in the answer");
+  if (!/^https:\/\/([\w-]+\.)*linkedin\.com\//.test(value.uploadUrl)) throw new LinkedInError("The upload address isn't on linkedin.com", 400);
+  await send(value.uploadUrl, { method: "PUT", headers: { authorization: `Bearer ${a.token}`, "content-type": "application/octet-stream" }, body: new Uint8Array(pdf) }, PART_TIMEOUT_MS);
+  return value.document;
+}
+
 /** "unknown": LinkedIn doesn't let this permission look. It never does for images. */
 export async function mediaState(a: Auth, urn: string): Promise<{ state: "ready" | "error" | "working" | "unknown"; detail: string }> {
-  if (!urn.startsWith("urn:li:video:")) return { state: "unknown", detail: "" };
+  const kind = urn.startsWith("urn:li:video:") ? "videos" : urn.startsWith("urn:li:document:") ? "documents" : null;
+  if (!kind) return { state: "unknown", detail: "" };
   try {
-    const { body } = await rest(a, `videos/${encodeURIComponent(urn)}`);
+    const { body } = await rest(a, `${kind}/${encodeURIComponent(urn)}`);
     if (body.status === "AVAILABLE") return { state: "ready", detail: "" };
     if (body.status === "PROCESSING_FAILED") return { state: "error", detail: String(body.processingFailureReason ?? "") };
     return { state: "working", detail: "" };
@@ -137,14 +147,14 @@ export async function mediaState(a: Auth, urn: string): Promise<{ state: "ready"
   }
 }
 
-/** Makes the post public and returns its id (a urn). */
-export async function createPost(a: Auth, personId: string, text: string, mediaUrn: string): Promise<string> {
+/** Makes the post public and returns its id (a urn). A document needs a title (shown on it). */
+export async function createPost(a: Auth, personId: string, text: string, mediaUrn: string, title?: string): Promise<string> {
   const { headers } = await rest(a, "posts", {
     author: person(personId),
     commentary: escapeText(text),
     visibility: "PUBLIC",
     distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
-    content: { media: { id: mediaUrn } },
+    content: { media: { id: mediaUrn, ...(mediaUrn.startsWith("urn:li:document:") ? { title: (title?.trim() || "Carousel").slice(0, 200) } : {}) } },
     lifecycleState: "PUBLISHED",
     isReshareDisabledByAuthor: false,
   });

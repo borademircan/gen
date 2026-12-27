@@ -83,6 +83,8 @@ export const ICON_PATHS = {
   replace: "M4 8h13l-3-3 M20 16H7l3 3",
   upload: "M12 16V4 M7 9l5-5 5 5 M4 16.5v1.5A2 2 0 0 0 6 20h12a2 2 0 0 0 2-2v-1.5",
   download: "M12 4v12 M7 11l5 5 5-5 M4 16.5v1.5A2 2 0 0 0 6 20h12a2 2 0 0 0 2-2v-1.5",
+  /** Download every file: a download arrow on the front one of two stacked sheets. */
+  downloadAll: `${rr(3, 7, 14, 14)} M7 7V5.5A2.5 2.5 0 0 1 9.5 3h9A2.5 2.5 0 0 1 21 5.5v9a2.5 2.5 0 0 1-2.5 2.5H17 M10 10.5v6.5 M7.5 14.5l2.5 2.5 2.5-2.5`,
   refresh: "M19.5 10.5A7.8 7.8 0 0 0 5.6 7.2 M4.5 4v3.8h3.8 M4.5 13.5a7.8 7.8 0 0 0 13.9 3.3 M19.5 20v-3.8h-3.8",
   search: `${c(11, 11, 7)} M20 20l-4-4`,
   filter: "M4.8 5h14.4a.8.8 0 0 1 .6 1.3L14 13v5.5l-4-2V13L4.2 6.3A.8.8 0 0 1 4.8 5z",

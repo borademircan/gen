@@ -21,5 +21,6 @@ export function proxy(req: NextRequest) {
 export const config = {
   // /api/uploads, /api/characters and /api/stt are skipped: proxy buffers request bodies up to
   // 10 MB and would cut larger uploads short. Those routes check the session themselves.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|api/uploads|api/characters|api/stt).*)"],
+  // The service worker, the app manifest and its icons load without a session (phones fetch them on their own).
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|sw.js|manifest.webmanifest|icon-192.png|icon-512.png|apple-touch-icon.png|api/uploads|api/characters|api/stt).*)"],
 };

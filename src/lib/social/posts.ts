@@ -8,7 +8,7 @@ import { publicUrl } from "@/lib/storage";
 import { listAccounts } from "./accounts";
 import { canServeMeta } from "./link";
 import { dropCopies, episodeMedia, postableMedia } from "./media";
-import { accountPlatform, CANCELLABLE, SOCIAL, SOCIAL_PLATFORMS, textProblem, type AccountView, type MediaView, type PostView, type SocialPlatform } from "./shared";
+import { accountPlatform, aiLineProblem, CANCELLABLE, SOCIAL, SOCIAL_PLATFORMS, textProblem, type AccountView, type MediaView, type PostView, type SocialPlatform } from "./shared";
 import { statsOf } from "./stats";
 
 // Scheduling an episode's posts from its page. The worker sends them (runner.ts).
@@ -27,7 +27,8 @@ async function ownEpisode(user: User, id: unknown) {
 export type PublishingView = {
   accounts: AccountView[];
   posts: PostView[];
-  media: MediaView;
+  /** What each channel would post now (its own items, or the episode's general ones). */
+  media: Record<SocialPlatform, MediaView>;
   /** Why each platform can't be posted to now, or null. */
   problems: Record<SocialPlatform, string | null>;
 };
@@ -53,7 +54,7 @@ export async function publishingView(user: User, episodeId: string): Promise<Pub
   const [accounts, rows, media, problems] = await Promise.all([
     listAccounts(user),
     db().select({ post: socialPosts, name: socialAccounts.name }).from(socialPosts).leftJoin(socialAccounts, eq(socialAccounts.id, socialPosts.accountId)).where(eq(socialPosts.episodeId, e.id)),
-    episodeMedia(user.id, e.id),
+    Promise.all(SOCIAL_PLATFORMS.map((p) => episodeMedia(user.id, e.id, p))),
     Promise.all(SOCIAL_PLATFORMS.map(async (p) => [p, await problemOf(user, e, p)] as const)),
   ]);
   const stats = await statsOf(user.id, rows.map((r) => r.post));
@@ -69,9 +70,16 @@ export async function publishingView(user: User, episodeId: string): Promise<Pub
       error: p.error,
       commentError: p.commentError,
       altered: p.altered,
+      playlistId: p.playlistId,
+      story: p.story === null ? null : p.story === "done" ? { state: "done" as const } : p.story.startsWith("failed") ? { state: "failed" as const, error: p.story.replace(/^failed: ?/, "") } : { state: "pending" as const },
       stats: stats.get(p.platform) ?? null,
     })),
-    media: media.main ? { url: publicUrl(media.main.storageKey), type: media.main.type as "image" | "video" } : null,
+    media: Object.fromEntries(
+      SOCIAL_PLATFORMS.map((p, i) => {
+        const m = media[i];
+        return [p, m.main ? { url: publicUrl(m.main.storageKey), type: m.main.type as "image" | "video", count: m.items.length } : null];
+      }),
+    ) as Record<SocialPlatform, MediaView>,
     problems: Object.fromEntries(problems) as PublishingView["problems"],
   };
 }
@@ -81,7 +89,9 @@ const YEAR_MS = 366 * 24 * 60 * 60_000;
 
 /** Puts a post on the schedule, or moves it; without a time it goes out now. */
 export async function schedulePost(user: User, episodeId: string, body: unknown): Promise<void> {
-  const parsed = z.object({ platform, accountId: z.string().uuid(), at: z.iso.datetime().optional(), altered: z.boolean().default(false) }).safeParse(body);
+  const parsed = z
+    .object({ platform, accountId: z.string().uuid(), at: z.iso.datetime().optional(), altered: z.boolean().default(true), story: z.boolean().default(false), playlistId: z.string().trim().max(64).regex(/^[\w-]*$/).nullish() })
+    .safeParse(body);
   if (!parsed.success) throw new InputError("Pick an account and a time");
   const f = parsed.data;
   const e = await ownEpisode(user, episodeId);
@@ -93,7 +103,8 @@ export async function schedulePost(user: User, episodeId: string, body: unknown)
   if (!account) throw new InputError("Account not found");
   if (account.needsReconnect) throw new InputError(`Connect ${account.name} again in Settings first`);
   if (account.endsAt && account.endsAt < at.toISOString()) throw new InputError(`The ${SOCIAL[account.platform].label} sign-in ends before that time. Connect ${account.name} again in Settings, or pick an earlier time.`);
-  const problem = await problemOf(user, e, f.platform);
+  // The file's kind only changes Facebook's label, which has no text limit to reach.
+  const problem = (await problemOf(user, e, f.platform)) ?? aiLineProblem(f.platform, e.captions?.[f.platform]?.[SOCIAL[f.platform].textField] ?? "", f.altered, "image");
   if (problem) throw new InputError(problem);
   const fresh = {
     accountId: account.id,
@@ -104,6 +115,8 @@ export async function schedulePost(user: User, episodeId: string, body: unknown)
     stepAt: new Date(),
     containerId: null,
     altered: f.altered,
+    playlistId: accountPlatform(f.platform) === "youtube" && f.playlistId ? f.playlistId : null,
+    story: f.platform === "instagram" && f.story ? "pending" : null,
     remoteId: null,
     url: null,
     error: null,

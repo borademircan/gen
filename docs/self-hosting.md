@@ -53,6 +53,7 @@ What you need: Gen on a public `https` address (Meta downloads each file from it
 - While the app is in Development mode, Meta shows its test posts only to people with a role on the app. Switch it to Live for everyone to see them.
 - Meta's access-levels page says an app used only by people with a role on it needs no App Review; its Instagram guide is less clear, so it may still ask.
 - A sign-in through Unified login lasts as long as its configuration says (Meta's default is without end). One through Instagram login lasts 60 days and the worker renews it. When one ends anyway, Settings says so: connect again.
+- Carousels: a design with several pages posts to Instagram as a carousel (up to 10 files: the limit for apps; the Instagram app itself takes 20), to LinkedIn as a PDF document (its swipeable post) and to a Facebook Page as an album post. A Studio project rendered as scene clips (a video carousel) posts to Instagram only; link the whole video for the others. The design editor can also download an export as one PDF, for posting by hand.
 - Posts go out only while the worker runs. One that is more than two hours late isn't sent. If Facebook doesn't answer, Gen asks you to look before anything is sent again.
 
 **LinkedIn** needs your own LinkedIn app instead (steps from LinkedIn's docs, December 2026). It posts to your personal profile, not to a company page:

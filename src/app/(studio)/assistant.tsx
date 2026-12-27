@@ -11,6 +11,7 @@ import { ChatMarkdown } from "./chat-markdown";
 import { CANVAS_CHANGED } from "./canvas/canvas-events";
 import { STUDIO_CHANGED } from "./studio/studio-events";
 import { DESIGN_CHANGED } from "./designs/design-events";
+import { OPEN_CHAT } from "@/lib/notifications-shared";
 
 /** The chat open on Home and the other pages without chats of their own. */
 const SHARED_CHAT_KEY = "gen-shared-chat";
@@ -106,16 +107,24 @@ const ACTIVE_LABELS: Record<string, string> = {
   quote_studio_voice: "Pricing a voice-over line",
   quote_studio_music: "Pricing the music",
   render_studio_project: "Starting the render",
+  render_studio_carousel: "Rendering the scenes as clips",
   list_designs: "Looking up designs",
   get_design: "Reading the design",
   create_design: "Making the design",
   update_design: "Changing the design",
   add_design_layers: "Adding layers",
   change_design_layer: "Changing a layer",
-  export_design: "Exporting the PNG",
+  add_design_pages: "Adding pages",
+  change_design_page: "Changing a page",
+  export_design: "Exporting the design",
+  screenshot_web_page: "Taking a screenshot of the page",
+  use_web_page: "Trying out the page",
+  design_with_agents: "Starting a team of agents on the design",
+  studio_with_agents: "Starting a team of agents on the video",
+  screenshot_url: "Opening the site and taking a screenshot",
 };
 /** Tools that change a design; the open editor reloads it after the turn. */
-const DESIGN_EDITS = new Set(["update_design", "add_design_layers", "change_design_layer"]);
+const DESIGN_EDITS = new Set(["update_design", "add_design_layers", "change_design_layer", "add_design_pages", "change_design_page"]);
 /** Tools that change a Studio project; the open editor reloads it after the turn. */
 /** Tools that may change a Studio project: every Studio tool that isn't a lookup, and starting jobs (clips, voice, music). */
 const editsStudio = (name: string) => (/studio/.test(name) && !/^(list_|get_)/.test(name)) || name === "run_quote" || name === "run_quotes" || name === "edit_animation";
@@ -129,7 +138,11 @@ function announceEdits(studio: boolean, board: boolean, design: boolean) {
 
 function resultText(b: AnyBlock): string {
   if (typeof b.content === "string") return b.content;
-  if (Array.isArray(b.content)) return (b.content as AnyBlock[]).map((c) => c.text ?? "").join("");
+  if (Array.isArray(b.content)) {
+    // With a picture, the JSON is one part and a note about the image another: read the JSON.
+    const parts = (b.content as AnyBlock[]).map((c) => c.text ?? "");
+    return parts.find((t) => t.trimStart().startsWith("{")) ?? parts.join("");
+  }
   return "";
 }
 
@@ -487,6 +500,29 @@ function Message({
           />,
         );
       }
+      // A screenshot the Assistant took: shown here too, so the person sees what it saw.
+      const shot = typeof data?.url === "string" && typeof data.asset_id === "string" && (data.screenshot === true || (typeof data.note === "string" && data.note.startsWith("Saved to the library. The picture is attached")));
+      if (shot) {
+        const title = typeof data.page_title === "string" && data.page_title ? data.page_title : "Screenshot";
+        // Several when the Assistant used a page step by step (use_web_page): each, in order.
+        const list = Array.isArray(data.shots)
+          ? (data.shots as { asset_id?: unknown; url?: unknown }[]).flatMap((x) => (typeof x?.url === "string" && typeof x.asset_id === "string" ? [{ id: x.asset_id, url: x.url }] : []))
+          : [{ id: String(data.asset_id), url: String(data.url) }];
+        out.push(
+          <div key={`shot-${i}`} className={cn("grid gap-2", list.length > 1 ? "grid-cols-2" : "grid-cols-1")}>
+            {list.map((x, n) => (
+              <Link key={x.id} href={`/edit/${x.id}`} title="Open in the editor" className="block w-full max-w-sm overflow-hidden rounded-card border border-line bg-surface-1">
+                {/* eslint-disable-next-line @next/next/no-img-element -- a screenshot from our /media route */}
+                <img src={x.url.startsWith("/media/") ? `${x.url}?w=640` : x.url} alt={title} loading="lazy" className="max-h-80 w-full object-cover object-top" />
+                <span className="flex items-center gap-1.5 px-2.5 py-1.5 text-caption text-ink-muted">
+                  <Icon name="image" className="size-3.5 shrink-0" />
+                  <span className="truncate">{list.length > 1 ? `Step ${n + 1} of ${list.length}` : title}</span>
+                </span>
+              </Link>
+            ))}
+          </div>,
+        );
+      }
       if (typeof data?.ask === "string") {
         out.push(<QuestionCard key={i} kind="ask" label={data.multiple === true ? "Question · pick any" : "Question"} message={data.ask} options={optionList(data.options)} multiple={data.multiple === true} reply={reply} />);
       }
@@ -545,6 +581,20 @@ export function useAssistant(open: boolean, page?: { path: string; ownChat: bool
     if (!ownChat) saveShared(s.id);
     showSession(s);
   }
+
+  // A chat notification was clicked: open that chat.
+  const openRef = useRef(openSession);
+  useEffect(() => {
+    openRef.current = openSession;
+  });
+  useEffect(() => {
+    const on = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      if (typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id)) void openRef.current(id);
+    };
+    window.addEventListener(OPEN_CHAT, on);
+    return () => window.removeEventListener(OPEN_CHAT, on);
+  }, []);
 
   useEffect(() => {
     if (!open || sessions.length) return;

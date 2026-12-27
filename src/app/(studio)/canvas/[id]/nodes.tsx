@@ -1248,7 +1248,7 @@ export function JoinNode({ id, data }: P) {
   );
   return (
     <Shell id={id} type="join">
-      {pick("ratio", ["16:9", "9:16", "1:1"])}
+      {pick("ratio", ["16:9", "9:16", "1:1", "4:5"])}
       {pick("resolution", ["720p", "1080p"])}
       <label className="nodrag flex items-center gap-2 text-micro text-ink-soft">
         <input type="checkbox" checked={data.clipSound !== false} onChange={(e) => update(id, { clipSound: e.target.checked })} />

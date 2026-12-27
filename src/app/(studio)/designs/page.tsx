@@ -28,7 +28,7 @@ export default async function DesignsPage() {
         icon="palette"
         eyebrow="Designs"
         title="Designs"
-        description="Build an image from layers: photos, text, shapes and lines, with borders, shadows and gradients. Export it to the library as a PNG."
+        description="Build an image from layers: photos, text, shapes and lines, with borders, shadows and gradients. Add pages for a carousel. Export each page to the library as a PNG."
         actions={<NewDesignButton />}
       />
       {designs.length === 0 ? (
@@ -36,7 +36,9 @@ export default async function DesignsPage() {
       ) : (
         <ul className="grid grid-cols-3 gap-5">
           {designs.map((d) => {
-            const meta = `${d.doc.width}×${d.doc.height} · ${d.doc.layers.length} layer${d.doc.layers.length === 1 ? "" : "s"} · edited ${new Date(d.updatedAt).toLocaleDateString()}`;
+            const pages = d.doc.pages.length;
+            const layers = d.doc.pages.reduce((sum, p) => sum + p.layers.length, 0);
+            const meta = `${d.doc.width}×${d.doc.height} · ${pages > 1 ? `${pages} pages` : `${layers} layer${layers === 1 ? "" : "s"}`} · edited ${new Date(d.updatedAt).toLocaleDateString()}`;
             return (
               <li key={d.id} className="group relative min-w-0">
                 <Link href={`/designs/${d.id}`} className="block space-y-2">

@@ -13,7 +13,7 @@ import { seenBy } from "@/lib/visible";
 import { MICROS } from "@/lib/pricing";
 import { secret } from "@/lib/secrets";
 import { SUNO_SECONDS, type SunoMusic } from "@/lib/providers/suno";
-import { emptyTimeline, IMAGE_EFFECTS, MAX_OVERLAYS, MAX_SCENE_S, MAX_SCENES, MAX_SOUNDS, MAX_TRACKS, outputSize, RATIOS, RESOLUTIONS, sceneStarts, SOUND_KINDS, soundLanes, TRANSITIONS, timelineSchema, totalLength, trackSchema, withoutTrack, type Overlay, type Scene, type Sound, type Timeline } from "@/lib/studio-timeline";
+import { emptyTimeline, IMAGE_EFFECTS, MAX_CAROUSEL_CLIPS, MIN_CAROUSEL_CLIP_S, modelRatio, sceneCuts, MAX_OVERLAYS, MAX_SCENE_S, MAX_SCENES, MAX_SOUNDS, MAX_TRACKS, outputSize, RATIOS, RESOLUTIONS, sceneStarts, SOUND_KINDS, soundLanes, TRANSITIONS, timelineSchema, totalLength, trackSchema, withoutTrack, type Overlay, type Scene, type Sound, type Timeline } from "@/lib/studio-timeline";
 import { changeOverlay, writeOverlay } from "@/lib/studio-overlay";
 
 // Studio projects: a timeline of library clips, images, color screens and title cards, saved as
@@ -325,8 +325,15 @@ async function checkMedia(t: Pick<Timeline, "scenes"> & { sounds?: Sound[] }) {
   }
 }
 
-async function startRender(user: User, projectId: string, name: string, timeline: Timeline, parentId?: string): Promise<Generation> {
+/** `carousel`: one clip per scene (in order) instead of one video, for a video carousel. */
+async function startRender(user: User, projectId: string, name: string, timeline: Timeline, parentId?: string, carousel = false): Promise<Generation> {
   if (!timeline.scenes.length) throw new InputError("Add at least one scene before rendering");
+  if (carousel && timeline.scenes.length > MAX_CAROUSEL_CLIPS)
+    throw new InputError(`A carousel takes up to ${MAX_CAROUSEL_CLIPS} clips, and this project has ${timeline.scenes.length} scenes. Join or remove some first.`);
+  if (carousel) {
+    const short = sceneCuts(timeline).findIndex((c) => c.d < MIN_CAROUSEL_CLIP_S - 0.01);
+    if (short >= 0) throw new InputError(`Scene ${short + 1}'s clip would be under ${MIN_CAROUSEL_CLIP_S} seconds, and Instagram takes videos of ${MIN_CAROUSEL_CLIP_S} seconds or more. Make it longer (a transition next to it takes half of its length).`);
+  }
   const { timeline: t, pending } = await resolveGenerated(timeline);
   if (pending.length) {
     const p = pending[0];
@@ -344,7 +351,15 @@ async function startRender(user: User, projectId: string, name: string, timeline
     userId: user.id,
     model,
     kind: "video",
-    inputs: { prompt: name, studioProjectId: projectId, timeline: t, duration: Math.round(totalLength(t)), resolution: t.resolution, ratio: t.ratio },
+    inputs: {
+      prompt: carousel ? `${name} · ${t.scenes.length} scene clips` : name,
+      studioProjectId: projectId,
+      timeline: t,
+      duration: Math.round(totalLength(t)),
+      resolution: t.resolution,
+      ratio: t.ratio,
+      ...(carousel ? { carousel: true, clips: t.scenes.length } : {}),
+    },
     estCostMicros: 0,
     parentId,
   });
@@ -352,17 +367,19 @@ async function startRender(user: User, projectId: string, name: string, timeline
   return gen;
 }
 
-/** Renders the project as last saved. */
-export async function renderStudioProject(user: User, id: string): Promise<Generation> {
+/** Renders the project as last saved: one video, or with `carousel` one clip per scene. */
+export async function renderStudioProject(user: User, id: string, opts: { carousel?: boolean } = {}): Promise<Generation> {
   const p = view(await ownProject(user, id));
-  return startRender(user, p.id, p.name, p.timeline);
+  return startRender(user, p.id, p.name, p.timeline, undefined, Boolean(opts.carousel));
 }
 
 /** Rerun from the library: the same timeline as that render, not the project as it is now. */
 export async function rerenderStudio(user: User, gen: Generation): Promise<Generation> {
   const t = timelineSchema.safeParse(gen.inputs.timeline);
   if (!t.success) throw new InputError("This render's timeline is damaged. Render it again from Studio.");
-  return startRender(user, String(gen.inputs.studioProjectId ?? ""), String(gen.inputs.prompt ?? "Studio video"), t.data, gen.id);
+  const carousel = gen.inputs.carousel === true;
+  const name = String(gen.inputs.prompt ?? "Studio video").replace(/ · \d+ scene clips$/, "");
+  return startRender(user, String(gen.inputs.studioProjectId ?? ""), name, t.data, gen.id, carousel);
 }
 
 // ---------- Generated scenes between two scenes ----------
@@ -397,7 +414,7 @@ export async function animateScene(user: User, id: string, raw: unknown): Promis
   const resolution = caps.resolutions
     ? (parsed.data.resolution && caps.resolutions.includes(parsed.data.resolution) ? parsed.data.resolution : caps.resolutions.includes(t.resolution) ? t.resolution : caps.resolutions[0])
     : null;
-  const ratio = caps.startImageForcesRatio ? null : caps.ratios?.includes(t.ratio) ? t.ratio : (caps.ratios?.[0] ?? null);
+  const ratio = caps.startImageForcesRatio ? null : modelRatio(caps.ratios, t.ratio);
 
   const generation = await createVideoGeneration(
     user,
@@ -448,7 +465,7 @@ export async function createBridgeScene(user: User, id: string, raw: unknown): P
     ? (parsed.data.resolution && caps.resolutions.includes(parsed.data.resolution) ? parsed.data.resolution : caps.resolutions.includes(t.resolution) ? t.resolution : caps.resolutions[0])
     : null;
   // The frames set the clip's shape; models that still ask for a ratio get the project's when they have it.
-  const ratio = caps.startImageForcesRatio ? null : caps.ratios?.includes(t.ratio) ? t.ratio : (caps.ratios?.[0] ?? null);
+  const ratio = caps.startImageForcesRatio ? null : modelRatio(caps.ratios, t.ratio);
 
   const frames = await reserveAndCreateGeneration({
     userId: user.id,
@@ -718,7 +735,7 @@ export async function generateProjectScene(user: User, id: string, raw: unknown)
   const resolution = caps.resolutions
     ? (parsed.data.resolution && caps.resolutions.includes(parsed.data.resolution) ? parsed.data.resolution : caps.resolutions.includes(t.resolution) ? t.resolution : caps.resolutions[0])
     : null;
-  const ratio = caps.ratios?.includes(t.ratio) ? t.ratio : (caps.ratios?.[0] ?? null);
+  const ratio = modelRatio(caps.ratios, t.ratio);
   const generation = await createVideoGeneration(user, { modelId, prompt, duration, resolution, ratio, generateAudio }, { meta: { studioBridgeOf: p.id } });
   const scene: Scene = { id: sceneId(), type: "gen", name: (name || prompt).slice(0, 80), d: duration, prompt, generationId: generation.id };
   return { project: await writeTimeline(p, insertScene(t, scene, place)), generation };

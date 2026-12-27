@@ -55,7 +55,8 @@ web app you run yourself:
 | 🗣️ **Talking clips and avatars** | A photo and a script or voice track become a talking clip; avatars keep a face, voice and style together |
 | 🎙️ **Voice and music** | Text to speech (ElevenLabs, Kokoro) and songs (Suno) |
 | ✨ **Animation** | Claude writes motion-graphics videos: title cards, explainers, the video above |
-| 🎞️ **Studio** | Put clips in order, trim them, add voice-over and music with fades, and render the result |
+| 🎞️ **Studio** | Put clips in order, trim them, add voice-over and music with fades, and render the result, or one clip per scene for a video carousel |
+| 🎨 **Designs** | Posters, covers and carousels from layers (photos, text, shapes), with pages for carousel slides; each page exports to a PNG, and the Assistant can write a whole carousel |
 | 🧩 **Canvas** | A node board: wire prompts, images, models and helpers into a pipeline. Quoted before it runs, and unchanged nodes are never paid for twice |
 | ⚡ **One-click apps** | Relight, Angles, Headshot, Outfit swap, Product packshot, Promo video, Poster, 3D figurine. Any board can be saved as a new app |
 | 💬 **Assistant** | Ask in plain words. Claude picks models, builds boards, edits images and videos, and answers what's been spent |

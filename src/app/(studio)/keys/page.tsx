@@ -9,7 +9,7 @@ import { recentSignIn } from "@/lib/session";
 import { appSettings, type AppSettings } from "@/lib/setup";
 import { appFor, listAccounts, redirectUri } from "@/lib/social/accounts";
 import { ACCOUNT_PLATFORMS } from "@/lib/social/shared";
-import { AlertsSetting } from "./alerts-setting";
+import { AlertsSetting, SoundSetting } from "./alerts-setting";
 import { ConnectorSetting } from "./connector-setting";
 import { KeyRow, SignInAgain, type Access } from "./key-row";
 import { PostingAccounts } from "./posting-accounts";
@@ -180,6 +180,7 @@ function General() {
   return (
     <div className="divide-y divide-line rounded-card border border-line bg-surface-2 shadow-card">
       <AlertsSetting />
+      <SoundSetting />
       <div className="flex items-center justify-between gap-4 p-(--space-card)">
         <div className="min-w-0">
           <h2 className="text-body font-medium text-ink">Setup wizard</h2>

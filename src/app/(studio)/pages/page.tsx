@@ -1,20 +1,24 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
-import { listWebPages } from "@/lib/webpages/pages";
+import { latestVersions, listWebPages } from "@/lib/webpages/pages";
 import { EmptyState, Icon, PageHeader, Spinner } from "@/components/ui";
 import { DeleteTileButton } from "../delete-tile-button";
 import { PrivateMark, PrivateToggle } from "../private-toggle";
 import { RefreshWhileWriting } from "../3d/refresh-while-writing";
-import { PagesCreate } from "./pages-create";
 
 // Pages: webpages Claude writes from a prompt, each shown running in a sandbox and revised with another prompt.
 export default async function PagesPage() {
   const user = await requireUser();
-  const pages = await listWebPages(user);
+  // One tile per page: its newest version, with the others folded in (they're on its page).
+  const pages = latestVersions(await listWebPages(user));
   return (
     <div className="space-y-8 pb-36">
-      <PageHeader icon="browser" eyebrow="Pages" title="Pages" description="Describe a webpage. Claude writes it, and you see it running here; revise it with another prompt." />
-      <PagesCreate />
+      <PageHeader
+        icon="browser"
+        eyebrow="Pages"
+        title="Pages"
+        description="Make a webpage from the Generate box (choose Page): Claude writes it, or a team of agents builds it while you watch. It runs here, and you revise it with another prompt."
+      />
       <RefreshWhileWriting active={pages.some((p) => p.status === "pending" || p.thumbComing)} />
       {pages.length === 0 ? (
         <EmptyState icon="browser" title="No pages yet." />
@@ -27,9 +31,9 @@ export default async function PagesPage() {
                 className="glass-2 block overflow-hidden rounded-card shadow-card transition-transform duration-(--dur-fast) group-hover:-translate-y-0.5"
               >
                 <div className="flex aspect-video items-center justify-center bg-surface-2 text-ink-faint">
-                  {p.thumbUrl ? (
+                  {p.cover ? (
                     // eslint-disable-next-line @next/next/no-img-element -- a stored WebP still
-                    <img src={p.thumbUrl} alt="" loading="lazy" className="size-full object-cover object-top" />
+                    <img src={p.cover} alt="" loading="lazy" className="size-full object-cover object-top" />
                   ) : p.status === "pending" ? (
                     <Spinner className="size-5" />
                   ) : (
@@ -43,6 +47,7 @@ export default async function PagesPage() {
                       {p.isPrivate && <PrivateMark />}
                       {p.title}
                     </span>
+                    {p.versions > 1 && <span className="shrink-0 rounded-full bg-surface-3 px-2 text-caption text-ink-muted">v{p.versions}</span>}
                   </p>
                   <p className="line-clamp-2 text-caption text-ink-muted">{p.parentId ? `Revision: ${p.prompt}` : p.prompt}</p>
                   <p className="truncate text-caption text-ink-faint">
@@ -52,7 +57,7 @@ export default async function PagesPage() {
               </Link>
               <div className="absolute top-2 right-2 flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                 <PrivateToggle kind="page" id={p.id} isPrivate={p.isPrivate} size="sm" />
-                <DeleteTileButton url={`/api/pages/${p.id}`} label="Delete this page" question={`Delete “${p.title}”? Its other versions stay.`} />
+                <DeleteTileButton url={`/api/pages/${p.id}?versions=all`} label="Delete this page" question={`Delete “${p.title}”${p.versions > 1 ? ` and all ${p.versions} of its versions` : ""}?`} />
               </div>
             </li>
           ))}

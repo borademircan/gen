@@ -1446,6 +1446,8 @@ export async function deleteGeneration(id: string): Promise<void> {
   const kept = Array.isArray(row?.inputs.sourceFiles) ? (row.inputs.sourceFiles as string[]) : [];
   await db().delete(generations).where(eq(generations.id, id)); // cascades assets, waits, folder links
   for (const key of [...files.map((f) => f.key), ...kept]) await deleteObject(key);
+  const { forgetNotifications } = await import("@/lib/notifications");
+  await forgetNotifications([`generation:${id}`]);
 }
 
 /**

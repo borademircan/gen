@@ -6,11 +6,16 @@ import { getStudioProject, studioAudio, studioAudioByIds, studioMedia, studioMed
 import { timelineAssetIds, withProjectItems } from "@/lib/studio-timeline";
 import type { ModelOption } from "../../create-image";
 import { StudioEditor } from "../studio-editor";
+import { StudioBuildView } from "../studio-build";
+import { getVideoBuild } from "@/lib/studio-agents";
 
 export default async function StudioProjectPage({ params }: PageProps<"/studio/[id]">) {
   const user = await requireUser();
   const project = await getStudioProject(user, (await params).id);
   if (!project) notFound();
+  // While a team of agents edits it, the team at work instead of the editor (which would save over them).
+  const build = getVideoBuild(project.id);
+  if (build && build.phase !== "done" && build.phase !== "failed") return <StudioBuildView id={project.id} initial={build} />;
   const genIds = [
     ...project.timeline.scenes.flatMap((s) => (s.type === "gen" ? [s.generationId] : [])),
     ...project.timeline.sounds.flatMap((s) => (!s.assetId && s.generationId ? [s.generationId] : [])),

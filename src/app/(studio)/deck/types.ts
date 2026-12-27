@@ -39,7 +39,7 @@ export type DeckWork =
   | { kind: "design"; id: string; name: string; updatedAt: string; doc: DesignDoc }
   | { kind: "studio"; id: string; name: string; updatedAt: string; scenes: number; length: string; ratio: string; cover: StudioCover | null }
   | { kind: "three"; id: string; name: string; updatedAt: string; status: "pending" | "ready" | "failed" }
-  | { kind: "page"; id: string; name: string; updatedAt: string; status: "pending" | "ready" | "failed" }
+  | { kind: "page"; id: string; name: string; updatedAt: string; status: "pending" | "ready" | "failed"; /** A still of the finished page (the last version's while a new one is written). */ thumb?: string | null; /** How many versions it has (the tile is the newest). */ versions?: number }
   | { kind: "board"; id: string; name: string; updatedAt: string; nodes: number }
   | { kind: "character" | "avatar"; id: string; name: string; updatedAt: string; picture: AssetView | null }
   | { kind: "upload"; id: string; name: string; updatedAt: string; picture: AssetView };

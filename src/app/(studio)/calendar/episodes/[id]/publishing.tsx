@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Badge, Button, Field, Input, Select } from "@/components/ui";
 import type { PublishingView } from "@/lib/social/posts";
-import { accountPlatform, ACTIVE, CANCELLABLE, localInput, POST_STATUSES, SOCIAL, suggestedTime, type SocialPlatform } from "@/lib/social/shared";
+import { PlaylistPicker } from "./playlist-picker";
+import { accountPlatform, ACTIVE, AI_LINE, CANCELLABLE, localInput, POST_STATUSES, SOCIAL, suggestedTime, type SocialPlatform } from "@/lib/social/shared";
 
 const REFRESH_MS = 10_000;
 const never = () => () => {};
@@ -26,6 +27,18 @@ export function usePostUpdates(view: PublishingView) {
   }, [next, router]);
 }
 
+/** What ticking the AI label does on this platform, plainly: where the API has no label, a line in the text stands in. */
+function aiLabelNote(platform: SocialPlatform, type: "image" | "video" | undefined): string {
+  const line = (what: string) => `Adds “${AI_LINE}” on its own line at the end of the ${SOCIAL[platform].textField}: ${what}`;
+  if (platform === "instagram") return "Instagram shows its “AI info” label on the post (and on the story, if Instagram takes it there).";
+  if (platform === "linkedin") return line("LinkedIn's API has no AI label, so LinkedIn won't show one of its own for posts sent from Gen.");
+  if (platform === "facebook")
+    return type === "video"
+      ? line("Facebook's API labels only Reels, and Gen posts videos as Page videos, so Facebook won't show its own label on this one.")
+      : "Facebook shows its “AI info” label: Gen sets it on the post right after it goes out (it's public for those few seconds without it).";
+  return "YouTube shows its “Altered or synthetic content” label on the video. YouTube asks for it when AI-made people, places or events look real.";
+}
+
 type Props = { platform: SocialPlatform; episodeId: string; publishOn: string | null; dirty: boolean; view: PublishingView };
 
 /** Posting the episode to one platform, now or at a set time, and how that went. Drawn in the browser only. */
@@ -35,9 +48,13 @@ export function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Pr
   const accounts = view.accounts.filter((a) => a.platform === accountPlatform(platform));
   const post = view.posts.find((p) => p.platform === platform);
   const problem = view.problems[platform];
+  const media = view.media[platform];
   const [accountId, setAccountId] = useState(post?.accountId ?? "");
   const [at, setAt] = useState(() => localInput(post?.status === "scheduled" ? new Date(post.scheduledAt) : suggestedTime(publishOn)));
-  const [altered, setAltered] = useState(post?.altered ?? false);
+  // Everything Gen makes is AI-made, so the label starts on; a post already set keeps its choice.
+  const [altered, setAltered] = useState(post?.altered ?? true);
+  const [playlistId, setPlaylistId] = useState(post?.playlistId ?? "");
+  const [story, setStory] = useState(post ? post.story !== null : false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const account = accounts.find((a) => a.id === accountId) ?? accounts[0];
@@ -54,10 +71,10 @@ export function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Pr
   const schedule = () => {
     const time = new Date(at);
     if (Number.isNaN(time.getTime())) return setError("Pick a day and time");
-    void send("schedule", "POST", { accountId: account?.id, at: time.toISOString(), altered });
+    void send("schedule", "POST", { accountId: account?.id, at: time.toISOString(), altered, story, playlistId: playlistId || null });
   };
   const postNow = () => {
-    if (confirm(`Post this episode to ${account?.name} on ${label} now? Everyone who can see the account will see it.`)) void send("now", "POST", { accountId: account?.id, altered });
+    if (confirm(`Post this episode to ${account?.name} on ${label} now? Everyone who can see the account will see it.`)) void send("now", "POST", { accountId: account?.id, altered, story, playlistId: playlistId || null });
   };
 
   const status = post && POST_STATUSES[post.status];
@@ -105,6 +122,11 @@ export function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Pr
 
       {post?.error && <p className="text-caption text-danger">{post.error}</p>}
       {post?.commentError && <p className="text-caption text-warning">{post.commentError}</p>}
+      {post?.story && post.status === "published" && (
+        <p className={`text-caption ${post.story.state === "failed" ? "text-warning" : "text-ink-muted"}`}>
+          {post.story.state === "done" ? "Shared to your story too." : post.story.state === "failed" ? `Story: ${post.story.error}` : "Sharing it to your story…"}
+        </p>
+      )}
       {post?.status === "check" && (
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="glass" disabled={busy !== null} onClick={() => void send("settle", "PATCH", { wentOut: true })}>
@@ -126,11 +148,21 @@ export function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Pr
           </p>
         ) : (
           <>
-            {view.media && (
+            {media && (
               <span className="flex items-center gap-3">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={`${view.media.url}?w=800`} alt="" className="size-16 shrink-0 rounded-control bg-black object-contain" />
-                <span className="text-caption text-ink-muted">The {view.media.type} that will be posted</span>
+                <img src={`${media.url}?w=800`} alt="" className="size-16 shrink-0 rounded-control bg-black object-contain" />
+                <span className="text-caption text-ink-muted">
+                  {media.count > 1
+                    ? media.type === "image"
+                      ? platform === "linkedin"
+                        ? `A PDF document of ${media.count} pages (LinkedIn's carousel), first shown`
+                        : platform === "facebook"
+                          ? `An album post of ${media.count} photos, first shown`
+                          : `A carousel of ${media.count} images, first shown`
+                      : `A video carousel of ${media.count} clips, first shown`
+                    : `The ${media.type} that will be posted`}
+                </span>
               </span>
             )}
             <div className="grid gap-3 @lg:grid-cols-2 @3xl:grid-cols-1">
@@ -147,12 +179,19 @@ export function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Pr
                 <Input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
               </Field>
             </div>
-            {accountPlatform(platform) === "youtube" && (
+            {platform === "instagram" && (
               <label className="flex items-start gap-2 text-caption text-ink-muted">
-                <input type="checkbox" checked={altered} onChange={(e) => setAltered(e.target.checked)} className="mt-0.5 accent-accent" />
-                It shows AI-made or altered people, places or events that look real (YouTube asks you to say so, and labels the video)
+                <input type="checkbox" checked={story} onChange={(e) => setStory(e.target.checked)} className="mt-0.5 accent-accent" />
+                Also share it to my story (right after the post; a carousel becomes one story frame per slide, videos up to 60 s)
               </label>
             )}
+            {accountPlatform(platform) === "youtube" && <PlaylistPicker key={account?.id} accountId={account?.id} value={playlistId} onChange={setPlaylistId} />}
+            <label className="flex items-start gap-2 text-caption text-ink-muted">
+              <input type="checkbox" checked={altered} onChange={(e) => setAltered(e.target.checked)} className="mt-0.5 accent-accent" />
+              <span>
+                <span className="text-ink">AI label</span> · {aiLabelNote(platform, media?.type)}
+              </span>
+            </label>
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" icon="clock" busy={busy === "schedule"} disabled={busy !== null || Boolean(blocked)} onClick={schedule}>
                 {post?.status === "scheduled" ? "Change" : "Schedule"}

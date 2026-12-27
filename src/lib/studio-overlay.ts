@@ -35,10 +35,10 @@ function editSystem(seconds: number) {
 }
 
 /** A new overlay page from a description. */
-export async function writeOverlay(o: { prompt: string; width: number; height: number; seconds: number }): Promise<string> {
+export async function writeOverlay(o: { prompt: string; width: number; height: number; seconds: number; /** Quicker: low effort, no thinking first (Fast only). */ quick?: boolean }): Promise<string> {
   const prompt = o.prompt.trim();
   if (!prompt) throw new InputError("Describe the overlay: the text or graphic, and how it should move.");
-  const { text } = await runClaude({ prompt, systemPrompt: system(o.width, o.height, o.seconds), maxTurns: 1, effort: "medium" });
+  const { text } = await runClaude({ prompt, systemPrompt: system(o.width, o.height, o.seconds), maxTurns: 1, effort: o.quick ? "low" : "medium", ...(o.quick ? { thinking: false as const } : {}) });
   const html = extractHtml(text);
   if (!html) throw new InputError("Claude didn't write the overlay. Try again or reword it.");
   return html;

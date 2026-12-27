@@ -26,14 +26,54 @@ export function webPageCsp(opts: { sandbox?: boolean } = { sandbox: true }): str
  */
 export function framedWebPage(html: string): string {
   const meta = `<meta http-equiv="Content-Security-Policy" content="${webPageCsp({ sandbox: false })}">`;
-  const head = html.match(/<head[^>]*>/i);
-  return head ? html.replace(head[0], `${head[0]}${meta}`) : meta + html;
+  return inHead(html, `${meta}<script>${FRAME_LINKS}</script>`);
 }
+
+/**
+ * Puts Gen's own tags first in the page's <head>. Not before </body>: a page whose markup is broken
+ * further down (a tag left open by its author) could swallow them there, and show a script as text.
+ */
+export function inHead(html: string, tags: string): string {
+  const head = html.match(/<head[^>]*>/i);
+  if (head && head.index !== undefined) return html.slice(0, head.index + head[0].length) + tags + html.slice(head.index + head[0].length);
+  const doctype = html.match(/^\s*<!doctype[^>]*>/i);
+  return doctype ? doctype[0] + tags + html.slice(doctype[0].length) : tags + html;
+}
+
+/**
+ * Links inside a page shown in Gen's frame. In an <iframe srcdoc>, the browser reads "#pricing" against
+ * Gen's own address, so following it would load Gen inside the frame (which Gen refuses). Same-page
+ * links scroll to their section instead; links that would leave the page do nothing (the page has no
+ * network, and the frame can't open other sites).
+ */
+export const FRAME_LINKS = String.raw`(() => {
+  addEventListener("click", (e) => {
+    if (e.defaultPrevented || e.button !== 0) return;
+    const a = e.target && e.target.closest && e.target.closest("a[href]");
+    if (!a) return;
+    const href = a.getAttribute("href") || "";
+    if (href.startsWith("javascript:")) return;
+    e.preventDefault();
+    if (href === "#" || href === "#top") return void scrollTo({ top: 0, behavior: "smooth" });
+    if (href.startsWith("#")) {
+      let id = href.slice(1);
+      try { id = decodeURIComponent(id); } catch {}
+      const el = document.getElementById(id) || document.getElementsByName(id)[0];
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  });
+})();`;
 
 /** The page's <title>, cleaned up, for its name in Gen. */
 export function webPageTitle(html: string): string {
   const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  return (m?.[1] ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+  // The title is HTML text: "Spoke &amp; Wrench" is called "Spoke & Wrench".
+  const text = (m?.[1] ?? "")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&(lt|gt|quot|apos|nbsp);/g, (_, e: string) => ({ lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " })[e] ?? "")
+    .replace(/&amp;/g, "&");
+  return text.replace(/\s+/g, " ").trim().slice(0, 80);
 }
 
 const RULES = [

@@ -19,6 +19,21 @@ export function speechGainDb(lufs: number): number {
   return gain <= TOLERANCE_LU || gain > MAX_GAIN_DB ? 0 : Math.round(gain * 10) / 10;
 }
 
+/** Where a finished video's sound is brought to: the level YouTube, Instagram, TikTok and Spotify play at. */
+export const RENDER_LUFS = -14;
+/** The finished video's peaks stay under this (−1 dBFS), so the gain never makes it distort. */
+export const RENDER_PEAK = 0.89;
+
+/**
+ * How many dB to move a finished video's sound measured at `lufs` to RENDER_LUFS, up or down; 0 to
+ * leave it (close enough, silent, or so quiet it's mostly noise). Raising is capped at 30 dB.
+ */
+export function renderGainDb(lufs: number): number {
+  if (!Number.isFinite(lufs) || lufs < -60) return 0;
+  const gain = Math.min(30, RENDER_LUFS - lufs);
+  return Math.abs(gain) < 0.5 ? 0 : Math.round(gain * 10) / 10;
+}
+
 /** The integrated loudness in ffmpeg's ebur128 summary (the last "I:" line); NaN when there's none. */
 export function parseLufs(log: string): number {
   return Number.parseFloat([...log.matchAll(/\bI:\s+(-?[\d.]+|-inf)\s+LUFS/g)].at(-1)?.[1] ?? "");

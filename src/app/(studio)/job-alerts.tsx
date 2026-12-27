@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { JobActivity } from "@/lib/generations";
 import { jobChanges, type SeenJobs } from "./job-changes";
+import { showBrowserNotification } from "./notifications/browser-alerts";
 
 const WHAT: Record<JobActivity["kind"], string> = {
   image: "Image",
@@ -40,18 +41,8 @@ const readOn = () => readPermission() === "granted" && window.localStorage.getIt
 /** You aren't looking at Gen: its tab is hidden, or you're in another window or app. */
 const away = () => document.hidden || !document.hasFocus();
 
-function notify(title: string, body: string, tag: string, onClick?: () => void) {
-  try {
-    const n = new Notification(title, { body, tag });
-    n.onclick = () => {
-      window.focus();
-      onClick?.();
-      n.close();
-    };
-  } catch {
-    // Android's Chrome has Notification but won't let a page make one. The note in the page still shows.
-  }
-}
+/** Whether browser notifications are on here (for the notification watcher, notifications/notification-alerts.tsx). */
+export const alertsOn = () => readOn();
 
 /** The browser's answer for desktop alerts ("unsupported" on the server and in browsers without them). */
 export function useAlertPermission(): Permission {
@@ -72,7 +63,7 @@ export async function setAlerts(on: boolean) {
   if (on) {
     window.localStorage.removeItem(OFF_KEY);
     if (Notification.permission === "default") await Notification.requestPermission();
-    if (readOn()) notify("Gen: desktop alerts are on", "You'll get one like this when a job finishes while you're away from Gen.", "gen-alerts-on");
+    if (readOn()) await showBrowserNotification("Gen: notifications are on", { body: "You'll get one like this for each new notification while you're away from Gen.", tag: "gen-alerts-on", url: "/notifications" });
   } else {
     window.localStorage.setItem(OFF_KEY, "1");
   }
@@ -124,7 +115,7 @@ export function JobAlerts() {
       unseen.current += 1;
       baseTitle.current ??= document.title;
       document.title = `(${unseen.current}) ${baseTitle.current}`;
-      if (readOn()) notify(`Gen: ${text}`, detail, j.id, () => href && window.location.assign(href));
+      // The browser notification itself comes from the notifications watcher (notifications/notification-alerts.tsx).
     }
 
     async function poll() {
@@ -176,8 +167,8 @@ export function JobAlerts() {
     <>
       {prompt && (
         <div role="dialog" aria-label="Desktop alerts" className="glass-3 fixed bottom-4 left-4 z-50 w-80 max-w-[calc(100vw-2rem)] animate-rise rounded-card p-3.5 text-body">
-          <p className="font-medium text-ink">Get an alert when a job finishes?</p>
-          <p className="mt-1 text-caption text-ink-muted">A desktop notification when an image or video is ready while you&apos;re away from Gen. You can change this later in Settings.</p>
+          <p className="font-medium text-ink">Get browser notifications?</p>
+          <p className="mt-1 text-caption text-ink-muted">One for each new notification (finished jobs, posts, replies) while you&apos;re away from Gen. You can change this later in Settings.</p>
           <div className="mt-3 flex justify-end gap-2">
             <Button size="sm" variant="ghost" onClick={setAsked}>
               Not now

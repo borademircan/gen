@@ -56,9 +56,12 @@ export function AssetStage({
   text,
   empty,
   panorama = false,
+  downloadAllUrl,
 }: {
   assets: StageAsset[];
   alt: string;
+  /** Items with several files (a carousel's slides, takes of one prompt): every file in one zip. */
+  downloadAllUrl?: string;
   text?: unknown;
   empty: ReactNode;
   /** 360° equirectangular images: shown in the 360° viewer, with a switch to the flat image. */
@@ -105,9 +108,14 @@ export function AssetStage({
         {panorama && a.type === "image" && (
           <IconButton icon={look ? "image" : "circle"} label={look ? "Show the flat image" : "Look around in 360°"} onClick={() => setLook((v) => !v)} />
         )}
-        <a href={a.url.startsWith("/media/") ? `${a.url}?download=1` : a.url} download aria-label="Download" data-tip="Download" className={iconButtonClass()}>
+        <a href={a.url.startsWith("/media/") ? `${a.url}?download=1` : a.url} download aria-label={assets.length > 1 ? `Download output ${index + 1}` : "Download"} data-tip={assets.length > 1 ? `Download output ${index + 1}` : "Download"} className={iconButtonClass()}>
           <Icon name="download" className="size-[18px]" />
         </a>
+        {downloadAllUrl && (
+          <a href={downloadAllUrl} download aria-label={`Download all (${assets.length})`} data-tip={`Download all (${assets.length})`} className={iconButtonClass()}>
+            <Icon name="downloadAll" className="size-[18px]" />
+          </a>
+        )}
         {a.canStart && <IconLink href={`/video?start=${a.id}`} icon="video" label="Use as start frame" tip="end" />}
       </div>
     </>

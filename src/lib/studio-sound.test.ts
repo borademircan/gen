@@ -61,3 +61,15 @@ describe("decibels", () => {
     expect(dbText(toDb(0))).toBe("silent");
   });
 });
+
+describe("renderGainDb", () => {
+  it("brings a finished video to -14 LUFS, up or down, and leaves near or silent ones alone", async () => {
+    const { renderGainDb } = await import("./loudness");
+    expect(renderGainDb(-36)).toBe(22);
+    expect(renderGainDb(-9)).toBe(-5);
+    expect(renderGainDb(-14.3)).toBe(0);
+    expect(renderGainDb(-50)).toBe(30);
+    expect(renderGainDb(-70)).toBe(0);
+    expect(renderGainDb(Number.NaN)).toBe(0);
+  });
+});

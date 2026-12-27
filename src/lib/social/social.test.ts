@@ -9,9 +9,10 @@ import { analyticsUploadLink, canServeMeta, mediaLink, openAnalyticsLink, openMe
 import { coveredDays } from "./stats";
 import { linkedinPostId, readLinkedInExport } from "./linkedin-export";
 import { connectLinkedIn, createPost, escapeText, LinkedInError, linkedinLogin, uploadMedia } from "./linkedin";
-import { comment, connectInstagram, fbPhoto, igPublish, loginUrl, MetaError, NoAnswer, parseMeta } from "./meta";
+import { comment, connectInstagram, fbPhoto, igContainer, igPublish, igStoryItem, loginUrl, MetaError, NoAnswer, parseMeta } from "./meta";
 import { afterPublishError, backoff } from "./runner";
-import { localInput, mediaProblem, suggestedTime, textProblem, type MediaFile } from "./shared";
+import { aiLineProblem, localInput, mediaProblem, postText, suggestedTime, textProblem, type MediaFile } from "./shared";
+import { jpegBytes } from "./media";
 import { accessToken, channelDays, channelVideos, connectYouTube, makePublic, uploadVideo, videoState, YouTubeError, youtubeLogin } from "./youtube";
 
 const files = mkdtempSync(path.join(tmpdir(), "gen-social-"));
@@ -62,6 +63,45 @@ describe("file rules", () => {
     expect(mediaProblem("instagram", video({ durationS: 901 }))).toMatch(/15 minutes/);
     expect(mediaProblem("instagram", video({ bytes: 301 * 1024 * 1024 }))).toMatch(/300 MB/);
     expect(mediaProblem("facebook", video({ contentType: "video/webm" }))).toMatch(/WEBM/);
+  });
+});
+
+describe("AI label", () => {
+  it("adds the line only where the API has no label of its own, once", () => {
+    expect(postText("linkedin", " Hi ", true, "image")).toBe("Hi\n\nMade with AI");
+    expect(postText("facebook", "Hi", true, "video")).toBe("Hi\n\nMade with AI");
+    expect(postText("facebook", "Hi", true, "image")).toBe("Hi");
+    expect(postText("instagram", "Hi", true, "video")).toBe("Hi");
+    expect(postText("linkedin", "Hi", false, "image")).toBe("Hi");
+    expect(postText("linkedin", "Hi. made with AI", true, "image")).toBe("Hi. made with AI");
+    expect(postText("youtube", "Hi", true, "video")).toBe("Hi");
+  });
+  it("says when the line would take the text over the platform's limit", () => {
+    expect(aiLineProblem("linkedin", "x".repeat(2990), true, "image")).toMatch(/over 3,000/);
+    expect(aiLineProblem("linkedin", "x".repeat(2990), false, "image")).toBeNull();
+    expect(aiLineProblem("instagram", "x".repeat(2199), true, "image")).toBeNull();
+  });
+  it("asks Instagram for its label, and makes a story frame without it when Instagram won't take it there", async () => {
+    const calls: URLSearchParams[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init: RequestInit) => {
+      const body = new URLSearchParams(String(init.body));
+      calls.push(body);
+      return body.has("is_ai_generated") && body.get("media_type") === "STORIES"
+        ? new Response(JSON.stringify({ error: { message: "(#100) Param is_ai_generated is not supported", code: 100 } }), { status: 400 })
+        : new Response(JSON.stringify({ id: "c1" }));
+    }));
+    expect(await igContainer({ token: "t" }, "ig1", { type: "image", url: "https://x/a.jpg" }, "Hi", true)).toBe("c1");
+    expect(calls[0].get("is_ai_generated")).toBe("true");
+    expect(await igStoryItem({ token: "t" }, "ig1", { type: "image", url: "https://x/a.jpg" }, true)).toBe("c1");
+    expect(calls.slice(1).map((c) => c.has("is_ai_generated"))).toEqual([true, false]);
+    await igContainer({ token: "t" }, "ig1", { type: "image", url: "https://x/a.jpg" }, "Hi");
+    expect(calls[3].has("is_ai_generated")).toBe(false);
+  });
+  it("marks the image copy as AI-made in its metadata", async () => {
+    writeFileSync(path.join(files, "ai.png"), await sharp({ create: { width: 8, height: 8, channels: 3, background: "#f00" } }).png().toBuffer());
+    const of = async (ai: boolean) => (await sharp(await jpegBytes({ storageKey: "ai.png" } as Asset, ai)).metadata()).xmp?.toString() ?? "";
+    expect(await of(true)).toContain("digitalsourcetype/trainedAlgorithmicMedia");
+    expect(await of(false)).toBe("");
   });
 });
 

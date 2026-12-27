@@ -26,12 +26,29 @@ export const TRANSITIONS = [
 export type TransitionName = (typeof TRANSITIONS)[number]["name"];
 const TRANSITION_NAMES = TRANSITIONS.map((t) => t.name) as [TransitionName, ...TransitionName[]];
 
-export const RATIOS = ["16:9", "9:16", "1:1"] as const;
+/** 4:5 is Instagram's tallest feed and carousel shape. */
+export const RATIOS = ["16:9", "9:16", "1:1", "4:5"] as const;
 export const RESOLUTIONS = ["720p", "1080p"] as const;
 const SIZES: Record<(typeof RESOLUTIONS)[number], Record<(typeof RATIOS)[number], [number, number]>> = {
-  "720p": { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [720, 720] },
-  "1080p": { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080] },
+  "720p": { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [720, 720], "4:5": [720, 900] },
+  "1080p": { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080], "4:5": [1080, 1350] },
 };
+
+/**
+ * The shape to ask a video model for: the project's own when the model makes it, else the closest
+ * one it does (a 4:5 project gets 3:4 or 1:1 clips, fitted in with thin bars); null if it takes none.
+ */
+export function modelRatio(supported: readonly string[] | null | undefined, wanted: string): string | null {
+  if (!supported?.length) return null;
+  if (supported.includes(wanted)) return wanted;
+  const value = (r: string) => {
+    const [w, h] = r.split(":").map(Number);
+    return w > 0 && h > 0 ? Math.log(w / h) : NaN;
+  };
+  const target = value(wanted);
+  const ranked = supported.filter((r) => Number.isFinite(value(r))).sort((a, b) => Math.abs(value(a) - target) - Math.abs(value(b) - target));
+  return ranked[0] ?? supported[0];
+}
 
 /** Loudness: 1 is as recorded, 0 silent. The controls go up to 2 (twice as loud); older projects can hold more. */
 const MAX_LEVEL = 4;
@@ -243,6 +260,23 @@ export function totalLength(t: Pick<Timeline, "scenes" | "transitions">): number
   if (!t.scenes.length) return 0;
   const starts = sceneStarts(t);
   return starts[starts.length - 1] + t.scenes[t.scenes.length - 1].d;
+}
+
+/** The most clips a carousel export makes (Instagram's carousel limit). */
+export const MAX_CAROUSEL_CLIPS = 20;
+/** The shortest video Instagram takes, in a carousel too. */
+export const MIN_CAROUSEL_CLIP_S = 3;
+
+/**
+ * Where the finished video is cut to give each scene its own clip (a carousel's slides): the
+ * clips run back to back and cover the whole video. A transition is split at its middle, so each
+ * clip keeps half of it. Times are on whole frames.
+ */
+export function sceneCuts(t: Pick<Timeline, "scenes" | "transitions">): { start: number; d: number }[] {
+  if (!t.scenes.length) return [];
+  const starts = sceneStarts(t);
+  const edges = [0, ...t.scenes.slice(1).map((_, i) => snapToFrame(starts[i + 1] + overlap(t, i) / 2)), snapToFrame(totalLength(t))];
+  return t.scenes.map((_, i) => ({ start: edges[i], d: Math.max(1 / FPS, edges[i + 1] - edges[i]) }));
 }
 
 /** The scene showing at a moment: during a transition, the one that is ending. */

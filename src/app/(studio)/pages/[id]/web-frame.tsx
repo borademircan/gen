@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { IconButton, SubTabs, cn } from "@/components/ui";
 
 type Width = "desktop" | "tablet" | "phone";
@@ -8,7 +8,25 @@ const WIDTHS: Record<Width, string> = { desktop: "100%", tablet: "768px", phone:
 
 // The page running in a sandboxed frame (no origin, so no session, API or navigating Gen; srcdoc
 // because nginx forbids framing any URL of the site), at desktop, tablet or phone width, or fullscreen.
-export function WebFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
+export function WebFrame({
+  srcDoc,
+  title,
+  frameRef,
+  onLoad,
+  tools,
+  overlay,
+}: {
+  srcDoc: string;
+  title: string;
+  /** The live builder view talks to its frame (lib/webpages/build-stage). */
+  frameRef?: Ref<HTMLIFrameElement>;
+  /** Called each time the frame (re)loads, e.g. after Reload. */
+  onLoad?: () => void;
+  /** More buttons for the toolbar (Comment). */
+  tools?: ReactNode;
+  /** Drawn over the frame, inside it in fullscreen too (the comment box). */
+  overlay?: ReactNode;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(false);
   const [width, setWidth] = useState<Width>("desktop");
@@ -40,10 +58,13 @@ export function WebFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
         />
         <IconButton icon="refresh" label="Reload the page" size="sm" onClick={() => setRun((r) => r + 1)} />
         <IconButton icon="expand" label="Fullscreen" size="sm" onClick={toggleFull} />
+        {tools}
       </div>
-      <div ref={box} className={cn("flex justify-center overflow-hidden", full ? "bg-black" : "rounded-card bg-surface-2 shadow-card")}>
+      <div ref={box} className={cn("relative flex justify-center overflow-hidden", full ? "bg-black" : "rounded-card bg-surface-2 shadow-card")}>
         <iframe
           key={run}
+          ref={frameRef}
+          onLoad={onLoad}
           srcDoc={srcDoc}
           title={title}
           sandbox="allow-scripts"
@@ -51,6 +72,7 @@ export function WebFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
           style={{ width: full ? "100%" : WIDTHS[width] }}
           className={cn("block max-w-full bg-white transition-[width] duration-300", full ? "h-screen" : "h-[75vh]")}
         />
+        {overlay}
       </div>
     </div>
   );

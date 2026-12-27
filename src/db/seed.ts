@@ -614,7 +614,7 @@ const FAL_VIDEO_MODELS: NewModel[] = [
     pricing: { unit: "second", usd: 0, rates: [{ audio: true, usd: 0.0015 }], perStartedMinute: { music: true, usd: 0.6 } },
     capabilities: {
       resolutions: ["720p", "1080p"],
-      ratios: ["16:9", "9:16", "1:1"],
+      ratios: ["16:9", "9:16", "1:1", "4:5"],
       durations: [5, 10, 15, 20, 30, 45, 60],
       supportsAudio: true,
       supportsVoiceScript: true,
@@ -635,7 +635,7 @@ const FAL_VIDEO_MODELS: NewModel[] = [
     pricing: { unit: "second", usd: 0, rates: [{ audio: true, usd: 0.0015 }], perStartedMinute: { music: true, usd: 0.6 } },
     capabilities: {
       resolutions: ["720p", "1080p"],
-      ratios: ["16:9", "9:16", "1:1"],
+      ratios: ["16:9", "9:16", "1:1", "4:5"],
       durations: [5, 10, 15, 20, 30],
       supportsAudio: true,
       supportsVoiceScript: true,

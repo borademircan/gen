@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { indexToPlaceAfter } from "./studio-timeline";
+import { indexToPlaceAfter, modelRatio, sceneCuts, totalLength } from "./studio-timeline";
 
 const scenes = (...ids: string[]) => ids.map((id) => ({ id }));
 
@@ -26,5 +26,25 @@ describe("indexToPlaceAfter (where an approved clip goes)", () => {
 
   it("is null when the scene was removed", () => {
     expect(indexToPlaceAfter(scenes("a"), "gone", new Set())).toBeNull();
+  });
+});
+
+describe("sceneCuts", () => {
+  const scene = (id: string, d: number) => ({ id, type: "color" as const, name: id, d, color: "#000000" });
+  it("cuts at cuts exactly, and a transition at its middle", () => {
+    const t = { scenes: [scene("a", 3), scene("b", 2), scene("c", 4)], transitions: [{ name: "Cut" as const, d: 0 }, { name: "Crossfade" as const, d: 1 }] };
+    const cuts = sceneCuts(t);
+    expect(cuts.map((c) => c.start)).toEqual([0, 3, 4.5]);
+    expect(cuts.map((c) => c.d)).toEqual([3, 1.5, 3.5]);
+    expect(cuts.reduce((s, c) => s + c.d, 0)).toBeCloseTo(totalLength(t));
+  });
+});
+
+describe("modelRatio", () => {
+  it("keeps the project's shape when the model makes it, else takes the closest", () => {
+    expect(modelRatio(["16:9", "9:16", "1:1"], "9:16")).toBe("9:16");
+    expect(modelRatio(["16:9", "9:16", "1:1", "3:4"], "4:5")).toBe("3:4");
+    expect(modelRatio(["16:9", "9:16", "1:1"], "4:5")).toBe("1:1");
+    expect(modelRatio(null, "4:5")).toBeNull();
   });
 });

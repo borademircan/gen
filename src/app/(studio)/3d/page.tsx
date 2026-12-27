@@ -6,7 +6,6 @@ import { DeleteTileButton } from "../delete-tile-button";
 import { PrivateMark, PrivateToggle } from "../private-toggle";
 import { KindBadge } from "./kind-badge";
 import { RefreshWhileWriting } from "./refresh-while-writing";
-import { ThreeCreate } from "./three-create";
 
 // 3D: interactive three.js pages Claude writes from a prompt, and 3D videos recorded from them.
 export default async function ThreeDPage() {
@@ -18,9 +17,8 @@ export default async function ThreeDPage() {
         icon="model"
         eyebrow="3D"
         title="3D"
-        description="Describe a 3D scene. Claude builds it with three.js as a page you can explore, or as a video for the library."
+        description="Make one from the Generate box (choose 3D): an interactive three.js page, a 360° panorama, a Blender model, or a 3D video for the library."
       />
-      <ThreeCreate />
       <RefreshWhileWriting active={pages.some((p) => p.status === "pending" || p.thumbComing)} />
       {pages.length === 0 ? (
         <EmptyState icon="model" title="No 3D pages yet." />

@@ -17,13 +17,13 @@ import { listStudioProjects, studioCovers, type StudioProject } from "@/lib/stud
 import { timecode, totalLength } from "@/lib/studio-timeline";
 import { listThreePages, type ThreePage } from "@/lib/three/pages";
 import { listRecentImages, listUploadedImages } from "@/lib/uploads";
-import { listWebPages } from "@/lib/webpages/pages";
+import { latestVersions, listWebPages, type WebPage } from "@/lib/webpages/pages";
 import type { ChatData, DeckData, DeckFilters, DeckWork, DeckModel, DeckView } from "./types";
 
 const PAGE = 90;
 const RANGE_DAYS: Record<string, number> = { today: 0, "7d": 7, "30d": 30 };
 /** Gallery types that are library items; the rest (characters, boards…) open their own pages. */
-export const GALLERY_TYPES = ["image", "video", "render", "lipsync", "voice", "music", "design", "studio"] as const;
+export const GALLERY_TYPES = ["image", "video", "render", "lipsync", "voice", "music", "design", "studio", "three", "page"] as const;
 
 function one(v: string | string[] | undefined) {
   return typeof v === "string" && v ? v : null;
@@ -79,7 +79,7 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
   if (view.kind === "private") f.privateTo = user.id;
   if (view.kind === "project") f.folderId = view.folderId ?? view.projectId;
 
-  const worksOnly = filters.type === "design" || filters.type === "studio" || filters.type === "three";
+  const worksOnly = filters.type === "design" || filters.type === "studio" || filters.type === "three" || filters.type === "page";
   const [page, uploads, projects, names, chat, works] = await Promise.all([
     view.kind === "uploads" || worksOnly ? Promise.resolve({ items: [], more: false }) : loadPages(f, pages),
     view.kind === "uploads" ? listUploadedImages(user) : Promise.resolve([]),
@@ -110,7 +110,7 @@ export async function loadDeck(user: User, sp: Record<string, string | string[] 
 }
 
 /**
- * Your own work for a view: designs, Studio videos and 3D pages in All work, the ones filed in a
+ * Your own work for a view: designs, Studio videos, 3D pages and webpages in All work, the ones filed in a
  * project or folder, everything you made private in Private, none in Uploads. Model, status and date filters are about library items, so
  * they hide these; search matches their names.
  */
@@ -118,26 +118,29 @@ async function loadWorks(user: User, view: DeckView, filters: DeckFilters): Prom
   const none = { works: [], designImages: {} };
   if (view.kind === "uploads") return none;
   if (filters.model || filters.status || filters.range) return none;
-  if (filters.type && filters.type !== "design" && filters.type !== "studio" && filters.type !== "three") return none;
+  if (filters.type && filters.type !== "design" && filters.type !== "studio" && filters.type !== "three" && filters.type !== "page") return none;
   let designs: Design[];
   let studio: StudioProject[];
-  // 3D pages aren't filed in projects.
+  // 3D pages and webpages aren't filed in projects.
   let three: ThreePage[] = [];
+  let webPages: WebPage[] = [];
   if (view.kind === "project") ({ designs, studio } = await filedIn(user, await folderAndChildren(view.folderId ?? view.projectId)));
   else {
     const here = <T extends { isPrivate: boolean }>(all: T[]) => all.filter((x) => x.isPrivate === (view.kind === "private"));
-    [designs, studio, three] = await Promise.all([listDesigns(user).then(here), listStudioProjects(user).then(here), listThreePages(user).then(here)]);
+    [designs, studio, three, webPages] = await Promise.all([listDesigns(user).then(here), listStudioProjects(user).then(here), listThreePages(user).then(here), listWebPages(user).then(here)]);
   }
   // Kinds the type filter doesn't have.
   let others = view.kind === "private" && !filters.type ? await otherPrivateWorks(user) : [];
   if (filters.type && filters.type !== "design") designs = [];
   if (filters.type && filters.type !== "studio") studio = [];
   if (filters.type && filters.type !== "three") three = [];
+  if (filters.type && filters.type !== "page") webPages = [];
   const q = filters.q?.toLowerCase();
   if (q) {
     designs = designs.filter((d) => d.name.toLowerCase().includes(q));
     studio = studio.filter((p) => p.name.toLowerCase().includes(q));
     three = three.filter((t) => `${t.title} ${t.prompt}`.toLowerCase().includes(q));
+    webPages = webPages.filter((p) => `${p.title} ${p.prompt}`.toLowerCase().includes(q));
     others = others.filter((w) => w.name.toLowerCase().includes(q));
   }
   const covers = await studioCovers(user, studio);
@@ -154,22 +157,22 @@ async function loadWorks(user: User, view: DeckView, filters: DeckFilters): Prom
       cover: covers[p.id] ?? null,
     })),
     ...three.map((t) => ({ kind: "three" as const, id: t.id, name: t.title || t.prompt.slice(0, 60), updatedAt: t.createdAt.toISOString(), status: t.status })),
+    // One tile per page: its newest version, with its versions folded in.
+    ...latestVersions(webPages).map((p) => ({ kind: "page" as const, id: p.id, name: p.title || p.prompt.slice(0, 60), updatedAt: p.createdAt.toISOString(), status: p.status, thumb: p.cover, versions: p.versions })),
     ...others,
   ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return { works, designImages: await designImageUrls(designs.map((d) => d.doc), true) };
 }
 
-/** What this person made private and has its own list elsewhere: webpages, boards, characters, avatars and uploaded pictures. */
+/** What this person made private and has its own list elsewhere: boards, characters, avatars and uploaded pictures. */
 async function otherPrivateWorks(user: User): Promise<DeckWork[]> {
-  const [pages, boards, characters, avatars, uploads] = await Promise.all([
-    listWebPages(user),
+  const [boards, characters, avatars, uploads] = await Promise.all([
     listCanvases(user),
     listCharacters(user),
     listAvatars(user),
     listUploadedImages(user, { privateOnly: true }),
   ]);
   return [
-    ...pages.filter((p) => p.isPrivate).map((p) => ({ kind: "page" as const, id: p.id, name: p.title || p.prompt.slice(0, 60), updatedAt: p.createdAt.toISOString(), status: p.status })),
     ...boards.filter((b) => b.privateTo).map((b) => ({ kind: "board" as const, id: b.id, name: b.name, updatedAt: b.updatedAt.toISOString(), nodes: b.graph.nodes.length })),
     ...characters.filter((c) => c.isPrivate).map((c) => ({ kind: "character" as const, id: c.id, name: c.name, updatedAt: c.createdAt.toISOString(), picture: c.cover })),
     ...avatars.filter((a) => a.isPrivate).map((a) => ({ kind: "avatar" as const, id: a.id, name: a.name, updatedAt: a.createdAt.toISOString(), picture: a.portrait })),

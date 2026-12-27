@@ -166,7 +166,7 @@ export function settingChoices(type: string | undefined, data: NodeData, key: st
     if (key === "generateAudio") return c.supportsAudio ? [{ value: "false", label: "No sound" }, { value: "true", label: "Sound" }] : [];
   }
   if (type === "join") {
-    if (key === "ratio") return opts(["16:9", "9:16", "1:1"]);
+    if (key === "ratio") return opts(["16:9", "9:16", "1:1", "4:5"]);
     if (key === "resolution") return opts(["720p", "1080p"]);
   }
   if (type === "music") {

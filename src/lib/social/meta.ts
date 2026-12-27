@@ -160,11 +160,39 @@ export async function connectFacebook(app: App, redirectUri: string, code: strin
 
 export type OutFile = { type: "image" | "video"; url: string; coverUrl?: string };
 
-/** Nothing is public yet after this: Instagram only fetches and prepares the file. */
-export async function igContainer(a: Auth, igId: string, file: OutFile, caption: string): Promise<string> {
-  const media: Record<string, string> = file.type === "video" ? { media_type: "REELS", video_url: file.url, ...(file.coverUrl ? { cover_url: file.coverUrl } : {}) } : { image_url: file.url };
-  return idOf(await post(`${igHost(a)}/${igId}/media`, { ...media, caption }, a));
+/**
+ * Makes an Instagram container. `ai`: is_ai_generated, Instagram's own "AI info" label (June 2026; any container but a
+ * carousel's files). Its docs don't say it's taken on every kind (a story), so a refusal naming it is tried once without.
+ */
+async function igMedia(a: Auth, igId: string, params: Record<string, string>, ai: boolean): Promise<string> {
+  const make = (extra: Record<string, string>) => post(`${igHost(a)}/${igId}/media`, { ...params, ...extra }, a).then((r) => idOf(r));
+  if (!ai) return make({});
+  return make({ is_ai_generated: "true" }).catch((e: unknown) => {
+    if (e instanceof MetaError && /is_ai_generated/i.test(e.message)) return make({});
+    throw e;
+  });
 }
+
+/** Nothing is public yet after this: Instagram only fetches and prepares the file. */
+export async function igContainer(a: Auth, igId: string, file: OutFile, caption: string, ai = false): Promise<string> {
+  const media: Record<string, string> = file.type === "video" ? { media_type: "REELS", video_url: file.url, ...(file.coverUrl ? { cover_url: file.coverUrl } : {}) } : { image_url: file.url };
+  return igMedia(a, igId, { ...media, caption }, ai);
+}
+
+/** One file of a carousel: prepared like any other, posted only as part of the carousel. */
+export async function igCarouselItem(a: Auth, igId: string, file: OutFile): Promise<string> {
+  const media: Record<string, string> = file.type === "video" ? { media_type: "VIDEO", video_url: file.url } : { image_url: file.url };
+  return idOf(await post(`${igHost(a)}/${igId}/media`, { ...media, is_carousel_item: "true" }, a));
+}
+
+/** One story frame: an image or a video up to 60 seconds. Shown only once published. */
+export async function igStoryItem(a: Auth, igId: string, file: OutFile, ai = false): Promise<string> {
+  const media: Record<string, string> = file.type === "video" ? { video_url: file.url } : { image_url: file.url };
+  return igMedia(a, igId, { media_type: "STORIES", ...media }, ai);
+}
+
+/** The carousel itself, from its files' containers (all ready), in order. Still nothing public. */
+export const igCarousel = (a: Auth, igId: string, children: string[], caption: string, ai = false) => igMedia(a, igId, { media_type: "CAROUSEL", children: children.join(","), caption }, ai);
 
 export type ContainerState = "IN_PROGRESS" | "FINISHED" | "ERROR" | "EXPIRED" | "PUBLISHED";
 export async function igContainerState(a: Auth, containerId: string): Promise<{ state: ContainerState; detail: string }> {
@@ -181,6 +209,21 @@ export async function fbPhoto(a: Auth, pageId: string, url: string, caption: str
   const r = await post(`${FB}/${pageId}/photos`, { url, caption }, a, 120_000);
   return str(r.post_id) || idOf(r);
 }
+/** One photo of an album post, uploaded but not shown anywhere yet. */
+export const fbUnpublishedPhoto = async (a: Auth, pageId: string, url: string) => idOf(await post(`${FB}/${pageId}/photos`, { url, published: "false" }, a, 120_000));
+
+/** Makes a post with the photos uploaded above, in order. This is the call that makes it public. */
+export async function fbAlbumPost(a: Auth, pageId: string, photoIds: string[], message: string): Promise<string> {
+  const attached = Object.fromEntries(photoIds.map((id, i) => [`attached_media[${i}]`, JSON.stringify({ media_fbid: id })]));
+  return idOf(await post(`${FB}/${pageId}/feed`, { message, ...attached }, a, 120_000));
+}
+
+/**
+ * Marks a Page post (a photo or album post: post_id form) as made with AI. Meta lists is_ai_generated among the fields a
+ * Page post can be changed in (v27.0) but no field to send it with, so it's set right after the post goes out.
+ */
+export const fbMarkAi = async (a: Auth, postId: string) => void (await post(`${FB}/${postId}`, { is_ai_generated: "true" }, a));
+
 export const fbVideo = async (a: Auth, pageId: string, url: string, description: string) => idOf(await post(`${FB}/${pageId}/videos`, { file_url: url, description }, a, 5 * 60_000));
 
 /** Facebook prepares a video after taking it: "ready" once people can see it. */

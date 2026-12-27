@@ -23,6 +23,7 @@ import {
   IMAGE_EFFECTS,
   effectView,
   laneKeyOf,
+  MAX_CAROUSEL_CLIPS,
   outputSize,
   overlap,
   overlayDoc,
@@ -55,6 +56,7 @@ import { Icon, IconButton, TransitionIcon, tipAt, type IconName } from "./studio
 import { ChatToggle } from "@/components/chat-toggle";
 import { IconLink, Select, Slider, Spinner, IconButton as UiButton, cn } from "@/components/ui";
 import { PrivateToggle } from "../private-toggle";
+import { Menu } from "../deck/menu";
 
 type Sel = { k: "s" | "t" | "a" | "o"; i: number } | null;
 type Modal = null | { step: "menu" } | { step: "pick"; type: "video" | "image"; replace?: number } | { step: "sound" } | { step: "tracks" } | { step: "overlay" };
@@ -196,6 +198,10 @@ export function StudioEditor({
   const [renderBusy, setRenderBusy] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
+  /** The Render button's menu (single video or video carousel), open while set. */
+  const [renderMenu, setRenderMenu] = useState<HTMLElement | null>(null);
+  /** What the last render started was, for the note under the toolbar. */
+  const [renderedAs, setRenderedAs] = useState<"video" | "carousel">("video");
   // Clips generated between two scenes: each waits in the timeline as a "gen" scene until it's ready.
   const { items: genItems, add: addGen } = useGenerationStreams(generating);
   const genById = useMemo(() => new Map(genItems.map((g) => [g.id, g])), [genItems]);
@@ -643,7 +649,8 @@ export function StudioEditor({
     return null;
   }
 
-  async function render() {
+  /** `carousel`: one clip per scene (a video carousel's slides) instead of one video. */
+  async function render(carousel = false) {
     setRenderError(null);
     setRenderBusy(true);
     setPlaying(false);
@@ -652,9 +659,10 @@ export function StudioEditor({
       setRenderError("Save failed, so nothing was rendered. Try again.");
       return;
     }
-    const res = await postGeneration(`/api/studio/${project.id}/render`);
+    const res = await postGeneration(`/api/studio/${project.id}/render`, carousel ? { carousel: true } : undefined);
     setRenderBusy(false);
     if (!res.ok) return setRenderError(res.error);
+    setRenderedAs(carousel ? "carousel" : "video");
     setRendering(true);
   }
 
@@ -963,12 +971,44 @@ export function StudioEditor({
         </Select>
         <PrivateToggle kind="studio" id={project.id} isPrivate={project.isPrivate} variant="ghost" />
         <UiButton icon="trash" label="Delete this project" tip="bottom" variant="danger" onClick={deleteProject} />
-        <UiButton icon="render" label={renderBusy ? "Starting the render…" : "Render video"} tip="bottom" variant="flare" busy={renderBusy} onClick={render} disabled={renderBusy || !tl.scenes.length} />
+        <UiButton
+          icon="render"
+          label={renderBusy ? "Starting the render…" : "Render"}
+          tip="bottom"
+          variant="flare"
+          busy={renderBusy}
+          aria-haspopup="listbox"
+          aria-expanded={Boolean(renderMenu)}
+          onClick={(e) => setRenderMenu(renderMenu ? null : e.currentTarget)}
+          disabled={renderBusy || !tl.scenes.length}
+        />
+        {renderMenu && (
+          <Menu
+            anchor={renderMenu}
+            dir="down"
+            title="Render"
+            onClose={() => setRenderMenu(null)}
+            items={[
+              { key: "single", label: "Render as single video", note: "one video", onSelect: () => void render() },
+              {
+                key: "carousel",
+                label: "Render as video carousel",
+                note: tl.scenes.length > MAX_CAROUSEL_CLIPS ? `up to ${MAX_CAROUSEL_CLIPS} scenes` : `${tl.scenes.length} clip${tl.scenes.length === 1 ? "" : "s"}, one per scene`,
+                onSelect: () =>
+                  tl.scenes.length > MAX_CAROUSEL_CLIPS
+                    ? setRenderError(`A video carousel takes up to ${MAX_CAROUSEL_CLIPS} clips (one per scene), and this project has ${tl.scenes.length} scenes. Join or remove some first.`)
+                    : void render(true),
+              },
+            ]}
+          />
+        )}
         <ChatToggle />
       </div>
       {rendering && (
         <p role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 rounded-control border border-line bg-surface-2/70 px-3.5 py-2.5 text-body text-ink-soft">
-          Rendering started. It shows in All work under Rendered videos when it&apos;s done.
+          {renderedAs === "carousel"
+            ? `Rendering ${tl.scenes.length} clips, one per scene, in order. They show together in All work under Rendered videos when they're done: link this project to an episode to post them as an Instagram carousel.`
+            : "Rendering started. It shows in All work under Rendered videos when it's done."}
           <Link href="/?type=render" className="font-medium text-brand-mist underline-offset-2 hover:underline">
             Rendered videos
           </Link>

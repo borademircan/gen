@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { IconButton, Select, Textarea, cn } from "@/components/ui";
-import { DESIGN_SIZES, type DesignDoc, type Fill, type Layer } from "@/lib/design-doc";
+import { DESIGN_SIZES, type Canvas, type Fill, type Layer } from "@/lib/design-doc";
 
 // The design editor's right column: the selected layer's settings, or the canvas's when none is.
 
@@ -10,7 +10,7 @@ const FIELD =
   "h-8 w-full min-w-0 rounded-control border border-line-strong bg-surface-2/80 px-2 text-caption text-ink outline-none transition-colors focus:border-line-focus [&::-webkit-inner-spin-button]:appearance-none";
 
 /** A change to the design: `key` groups quick changes to the same setting into one undo step. */
-export type Change = (update: (d: DesignDoc) => DesignDoc, key: string) => void;
+export type Change = (update: (d: Canvas) => Canvas, key: string) => void;
 
 type Border = { width: number; color: string; style: "solid" | "dashed" | "dotted" };
 type Shadow = { x: number; y: number; blur: number; spread: number; color: string };
@@ -318,7 +318,7 @@ export function LayerPanel({ layer, change, onPickImage }: { layer: Layer; chang
 }
 
 /** Settings for the canvas, shown when no layer is selected. */
-export function CanvasPanel({ doc, change }: { doc: DesignDoc; change: Change }) {
+export function CanvasPanel({ doc, change, pageLabel }: { doc: Canvas; change: Change; pageLabel?: string }) {
   const preset = Object.entries(DESIGN_SIZES).find(([, s]) => s.width === doc.width && s.height === doc.height)?.[0] ?? "custom";
   const sizes = [...Object.entries(DESIGN_SIZES).map(([k, s]) => [k, `${s.label} · ${s.width}×${s.height}`] as const), ["custom", "Custom"] as const];
   return (
@@ -338,7 +338,7 @@ export function CanvasPanel({ doc, change }: { doc: DesignDoc; change: Change })
           <Num label="Height" value={doc.height} min={16} max={4096} onChange={(height) => change((d) => ({ ...d, height: Math.round(height) }), "height")} />
         </div>
       </Group>
-      <Group title="Background">
+      <Group title={pageLabel ? `${pageLabel} background` : "Background"}>
         <FillInput label="Fill (none = see-through PNG)" value={doc.background} onChange={(background) => change((d) => ({ ...d, background }), "background")} />
       </Group>
     </div>

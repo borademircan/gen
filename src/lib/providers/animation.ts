@@ -16,8 +16,8 @@ import type { ModelProvider, ProviderResult, VideoInputs } from "./types";
 // also record a 3D page someone already made (inputs.threePageId) instead of writing a new one.
 
 const SIZES: Record<string, Record<string, [number, number]>> = {
-  "720p": { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [720, 720] },
-  "1080p": { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080] },
+  "720p": { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [720, 720], "4:5": [720, 900] },
+  "1080p": { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080], "4:5": [1080, 1350] },
 };
 
 function system(width: number, height: number, seconds: number) {

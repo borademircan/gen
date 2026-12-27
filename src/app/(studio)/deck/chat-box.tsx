@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, cn, type IconName } from "@/components/ui";
 import type { AssetView, GenerationView } from "@/lib/generations";
@@ -23,9 +23,11 @@ type Opt = { value: string; label: string; short?: string; glyph?: ReactNode; no
 type SelField = { t: "sel"; id: string; label: string; icon: IconName; opts: Opt[]; def?: string; tip?: string };
 type TogField = { t: "tog"; id: string; label: string; icon: IconName; def: boolean; tip?: string };
 type RangeField = { t: "range"; id: string; label: string; icon: IconName; min: number; max: number; step: number; def: number; fmt: (n: number) => string };
+/** A whole number picked with − and + (or typed), shown as "3 pages". */
+type NumField = { t: "num"; id: string; label: string; icon: IconName; min: number; max: number; def: number; unit: (n: number) => string; tip?: string };
 type SlotField = { t: "slot"; id: string; label: string; media: "image" | "audio"; optional?: boolean; tip?: string };
 type TextField = { t: "text"; id: string; label: string; ph: string; max: number; main?: boolean; optional?: boolean; multi?: boolean; required?: boolean };
-type Field = SelField | TogField | RangeField | SlotField | TextField;
+type Field = SelField | TogField | RangeField | NumField | SlotField | TextField;
 
 const sel = (id: string, label: string, icon: IconName, opts: Opt[], o: { def?: string; tip?: string } = {}): SelField => ({ t: "sel", id, label, icon, opts, ...o });
 const text = (id: string, label: string, ph: string, max: number, o: Omit<Partial<TextField>, "t"> = {}): TextField => ({ t: "text", id, label, ph, max, ...o });
@@ -66,7 +68,7 @@ type Ctx = { data: ChatData };
 /** `open`: a page to go to once it has started (3D opens its page there). */
 type Result = { ok: true; generation?: GenerationView; note: string; open?: string } | { ok: false; error: string };
 
-type TypeKey = "image" | "video" | "talk" | "voice" | "music" | "three";
+type TypeKey = "image" | "video" | "talk" | "voice" | "music" | "three" | "page" | "design" | "edit";
 type TypeDef = {
   key: TypeKey;
   name: string;
@@ -334,61 +336,190 @@ const TYPES: TypeDef[] = [
     key: "three",
     name: "3D",
     icon: "model",
-    sd: "Make an interactive three.js page or a 3D video",
-    action: (v) => (str(v, "make") === "video" ? "Make 3D video" : "Make 3D page"),
+    sd: "Make an interactive three.js page, a 360° panorama, a Blender model or a 3D video",
+    action: (v) => ({ video: "Make 3D video", panorama: "Make panorama", blender: "Make model" })[str(v, "make")] ?? "Make 3D page",
     // Fast or Best is Gen's saved setting (switched from the sidebar), so it isn't asked here.
     fields: (v) => {
+      const make = str(v, "make");
       const f: Field[] = [
-        sel("make", "Make", "model", [{ value: "page", label: "Interactive page", short: "Page" }, { value: "video", label: "Video", short: "Video" }], { tip: "A page you can move around in, or a video in the library" }),
+        sel(
+          "make",
+          "Make",
+          "model",
+          [
+            { value: "page", label: "Interactive page", short: "Page" },
+            { value: "panorama", label: "Panorama (360°)", short: "Panorama" },
+            { value: "blender", label: "Blender model", short: "Blender" },
+            { value: "video", label: "Video", short: "Video" },
+          ],
+          { tip: "A three.js page you can move around in, a 360° world to look around from inside, a realistic Blender render with a model to orbit, or a video in the library" },
+        ),
       ];
-      if (str(v, "make") === "video") {
+      if (make === "video") {
         f.push(sel("dur", "Length", "clock", THREE_DURATIONS.map((d) => ({ value: String(d), label: `${d} s` })), { def: "10" }));
         f.push(sel("ratio", "Aspect ratio", "grid", THREE_RATIOS.map((r) => ({ value: r, label: r, glyph: ratioGlyph(r) }))));
         f.push(sel("res", "Size", "parameters", ["720p", "1080p"].map((r) => ({ value: r, label: r }))));
       } else {
-        f.push(
-          sel("variants", "Versions", "layers", [1, 2, 3].map((n) => ({ value: String(n), label: n === 1 ? "1 version" : `Best of ${n}`, short: n === 1 ? "1 version" : `Best of ${n}` })), {
-            def: "1",
-            tip: "Several Claude writers make the page side by side; Gen runs them all and a judge keeps the best",
-          }),
-        );
+        if (make !== "blender")
+          f.push(
+            sel("variants", "Versions", "layers", [1, 2, 3].map((n) => ({ value: String(n), label: n === 1 ? "1 version" : `Best of ${n}`, short: n === 1 ? "1 version" : `Best of ${n}` })), {
+              def: "1",
+              tip: "Several Claude writers make it side by side; Gen runs them all and a judge keeps the best",
+            }),
+          );
         f.push(
           sel("rounds", "Fix rounds", "refresh", [0, 1, 2, 3, 5].map((n) => ({ value: String(n), label: n === 0 ? "No fix rounds" : `${n} fix round${n === 1 ? "" : "s"}`, short: n === 0 ? "No fixes" : `${n} fix${n === 1 ? "" : "es"}` })), {
             def: "0",
-            tip: "After writing the page, Gen runs it and Claude fixes errors and anything that looks off, this many times",
+            tip: "Afterwards, Gen runs it and Claude fixes errors and anything that looks off, this many times",
           }),
         );
+        if (make === "blender") f.push({ t: "slot", id: "photo", label: "Photo", media: "image", optional: true, tip: "A photo of the object to model (optional): Blender builds it to match" });
       }
-      f.push(text("prompt", "Description", "Describe the 3D scene…", 2000, { main: true, required: true }));
+      f.push(
+        text(
+          "prompt",
+          "Description",
+          make === "panorama" ? "Describe the place to stand in: a misty pine forest at dawn…" : make === "blender" ? "Describe the object: a vintage brass desk lamp…" : "Describe the 3D scene…",
+          2000,
+          { main: true, required: make !== "blender" },
+        ),
+      );
       return f;
     },
     price: () => "Free",
     submit: async (v) => {
       const prompt = str(v, "prompt");
-      const video = str(v, "make") === "video";
-      const res = await fetch(video ? "/api/three/video" : "/api/three", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(video ? { prompt, duration: Number(str(v, "dur")) || 10, ratio: str(v, "ratio") || "16:9", resolution: str(v, "res") || "720p" } : { prompt, rounds: Number(str(v, "rounds")) || 0, variants: Number(str(v, "variants")) || 1 }),
-      }).catch(() => null);
+      const make = str(v, "make");
+      const photo = asset(v, "photo");
+      if (make === "blender" && !prompt && !photo) return { ok: false, error: "Describe the object or add a photo of it" };
+      const rounds = Number(str(v, "rounds")) || 0;
+      const body =
+        make === "video"
+          ? { prompt, duration: Number(str(v, "dur")) || 10, ratio: str(v, "ratio") || "16:9", resolution: str(v, "res") || "720p" }
+          : make === "blender"
+            ? { engine: "blender", prompt, rounds, ...(photo ? { photoId: photo.id } : {}) }
+            : { prompt, rounds, variants: Number(str(v, "variants")) || 1, kind: make === "panorama" ? "panorama" : "scene" };
+      const res = await fetch(make === "video" ? "/api/three/video" : "/api/three", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
       const d = (await res?.json().catch(() => ({}))) as { page?: { id: string }; generation?: { id: string }; error?: string } | undefined;
-      if (d?.page) return { ok: true, note: `3D page: ${prompt.slice(0, 60)}`, open: `/3d/${d.page.id}` };
-      if (d?.generation) return { ok: true, note: `3D video: ${prompt.slice(0, 60)}`, open: `/library/${d.generation.id}` };
+      const what = ({ video: "3D video", panorama: "Panorama", blender: "Blender model" } as Record<string, string>)[make] ?? "3D page";
+      if (d?.page) return { ok: true, note: `${what}: ${(prompt || "from a photo").slice(0, 60)}`, open: `/3d/${d.page.id}` };
+      if (d?.generation) return { ok: true, note: `${what}: ${prompt.slice(0, 60)}`, open: `/library/${d.generation.id}` };
       return { ok: false, error: d?.error ?? "Couldn't start it. Try again." };
     },
   },
 ];
 
+TYPES.push({
+  key: "page",
+  name: "Page",
+  icon: "browser",
+  sd: "Have Claude, or a team of agents you watch at work, build a webpage",
+  action: (v) => (str(v, "by") === "one" ? "Make page" : "Build with agents"),
+  // Fast or Best is Gen's saved setting (switched from the sidebar), so it isn't asked here.
+  fields: () => [
+    sel(
+      "by",
+      "Built by",
+      "sparkles",
+      [
+        ...[3, 4, 5, 6, 8, 10].map((n) => ({ value: String(n), label: `A team of ${n} agents, live`, short: `${n} agents` })),
+        { value: "one", label: "One Claude (the whole page at once)", short: "One Claude" },
+      ],
+      { def: "6", tip: "A team: a planner agent designs the page and splits it into sections, then an agent builds each one, several at once, while you watch. One Claude: the whole page in one go" },
+    ),
+    sel("rounds", "Fix rounds", "refresh", [0, 1, 2, 3].map((n) => ({ value: String(n), label: n === 0 ? "No fix rounds" : `${n} fix round${n === 1 ? "" : "s"}`, short: n === 0 ? "No fixes" : `${n} fix${n === 1 ? "" : "es"}` })), {
+      def: "0",
+      tip: "After the page is written, Gen runs it and a reviewer fixes errors and anything that looks off, this many times",
+    }),
+    text("prompt", "Description", "Describe the page: a landing page for my bike repair stand, with services, prices, opening hours and contact…", 20_000, { main: true, required: true }),
+  ],
+  price: () => "Free",
+  submit: async (v) => {
+    const prompt = str(v, "prompt");
+    const by = str(v, "by");
+    const res = await fetch("/api/pages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt, rounds: Number(str(v, "rounds")) || 0, ...(by !== "one" ? { agents: Number(by) || 6 } : {}) }),
+    }).catch(() => null);
+    const d = (await res?.json().catch(() => ({}))) as { page?: { id: string }; error?: string } | undefined;
+    if (d?.page) return { ok: true, note: `${by === "one" ? "Page" : "Agents building"}: ${prompt.slice(0, 60)}`, open: `/pages/${d.page.id}` };
+    return { ok: false, error: d?.error ?? "Couldn't start it. Try again." };
+  },
+});
+
+const DESIGN_SHAPES = { portrait: ["Portrait post 4:5", 1080, 1350], square: ["Square post 1:1", 1080, 1080], story: ["Story / Reel 9:16", 1080, 1920], landscape: ["Landscape 16:9", 1920, 1080] } as const;
+
+TYPES.push({
+  key: "design",
+  name: "Design",
+  icon: "palette",
+  sd: "A team of agents draws a post, carousel or poster as layers you can edit, while you watch",
+  action: () => "Design with agents",
+  fields: () => [
+    sel("agents", "Team", "sparkles", [2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: `A team of ${n} agents, live`, short: `${n} agents` })), {
+      def: "4",
+      tip: "A planner agent outlines the design and splits each page into zones; then every agent draws one zone at once, layer by layer, while you watch",
+    }),
+    sel("size", "Size", "grid", Object.entries(DESIGN_SHAPES).map(([value, [label, w, h]]) => ({ value, label, short: label.split(" ").pop(), glyph: shapeGlyph(w, h) })), { def: "portrait" }),
+    { t: "num", id: "pages", label: "Pages", icon: "layers", min: 1, max: 10, def: 1, unit: (n) => (n === 1 ? "page" : "pages"), tip: "More than one page makes a carousel (up to 10)" },
+    text("prompt", "Description", "Describe the design: an Instagram carousel with 5 tips for better sleep, calm navy and cream, big headlines…", 20_000, { main: true, required: true }),
+  ],
+  price: () => "Free",
+  submit: async (v) => {
+    const prompt = str(v, "prompt");
+    const res = await fetch("/api/designs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt, agents: Number(str(v, "agents")) || 4, size: str(v, "size") || "portrait", pages: num(v, "pages") || 1 }),
+    }).catch(() => null);
+    const d = (await res?.json().catch(() => ({}))) as { design?: { id: string }; error?: string } | undefined;
+    if (d?.design) return { ok: true, note: `Agents designing: ${prompt.slice(0, 60)}`, open: `/designs/${d.design.id}` };
+    return { ok: false, error: d?.error ?? "Couldn't start it. Try again." };
+  },
+});
+
+TYPES.push({
+  key: "edit",
+  name: "Edit",
+  icon: "studio",
+  sd: "A team of agents edits a video from stock footage, with titles and sound effects, while you watch",
+  action: () => "Edit with agents",
+  fields: () => [
+    sel("agents", "Team", "sparkles", [3, 4, 5, 6].map((n) => ({ value: String(n), label: `A team of ${n} agents, live`, short: `${n} agents` })), {
+      def: "4",
+      tip: "A director agent plans the scenes; shot agents find the footage, a titles agent writes the words on screen and a sound agent adds sound effects, all at once, while you watch",
+    }),
+    sel("ratio", "Shape", "grid", ["9:16", "16:9", "1:1", "4:5"].map((r) => ({ value: r, label: r, glyph: ratioGlyph(r) })), { def: "9:16" }),
+    sel("seconds", "Length", "clock", [15, 30, 45, 60].map((n) => ({ value: String(n), label: `${n} seconds`, short: `${n}s` })), { def: "30" }),
+    text("prompt", "Description", "Describe the video: a 30-second reel for my coffee roastery, from green beans to the perfect pour, ending with our address…", 20_000, { main: true, required: true }),
+  ],
+  price: () => "Free",
+  submit: async (v) => {
+    const prompt = str(v, "prompt");
+    const res = await fetch("/api/studio", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt, agents: Number(str(v, "agents")) || 4, ratio: str(v, "ratio") || "9:16", seconds: Number(str(v, "seconds")) || 30 }),
+    }).catch(() => null);
+    const d = (await res?.json().catch(() => ({}))) as { project?: { id: string }; error?: string } | undefined;
+    if (d?.project) return { ok: true, note: `Agents editing: ${prompt.slice(0, 60)}`, open: `/studio/${d.project.id}` };
+    return { ok: false, error: d?.error ?? "Couldn't start it. Try again." };
+  },
+});
+
 const THREE_DURATIONS = [5, 10, 15, 20, 30];
 const THREE_RATIOS = ["16:9", "9:16", "1:1"];
 
 /** What the box can make, in the order its drop-up lists them. */
-const KINDS: TypeKey[] = ["image", "video", "talk", "voice", "music", "three"];
+const KINDS: TypeKey[] = ["image", "video", "talk", "voice", "music", "three", "page", "design", "edit"];
 
 /** Dictated words go after what's already written. */
 const withWords = (written: string, words: string) => (written ? `${written.trimEnd()} ` : "") + words;
 
 const typeOf = (k: TypeKey) => TYPES.find((t) => t.key === k)!;
+/** What the box starts on: Page on the Pages screens, 3D on the 3D screens, else Image. */
+const startType = (path: string | null): TypeKey => (path?.startsWith("/pages") ? "page" : path?.startsWith("/3d") ? "three" : path?.startsWith("/designs") ? "design" : path?.startsWith("/studio") ? "edit" : "image");
 
 /** Fills in defaults and drops values the current settings no longer offer (repeated: fields depend on each other). */
 function normalize(def: TypeDef, v0: Vals, d: ChatData): Vals {
@@ -399,6 +530,7 @@ function normalize(def: TypeDef, v0: Vals, d: ChatData): Vals {
         if (!f.opts.some((o) => o.value === v[f.id])) v[f.id] = f.def && f.opts.some((o) => o.value === f.def) ? f.def : (f.opts[0]?.value ?? "");
       } else if (f.t === "tog" && v[f.id] === undefined) v[f.id] = f.def;
       else if (f.t === "range") v[f.id] = Math.min(f.max, Math.max(f.min, v[f.id] === undefined ? f.def : num(v, f.id)));
+      else if (f.t === "num") v[f.id] = Math.round(Math.min(f.max, Math.max(f.min, v[f.id] === undefined || !Number.isFinite(num(v, f.id)) ? f.def : num(v, f.id))));
     }
   return v;
 }
@@ -418,8 +550,10 @@ export function ChatBox({
   saveTo: string | null;
 }) {
   const router = useRouter();
-  const [cmd, setCmd] = useState<TypeKey>("image");
-  const [vals, setVals] = useState<Vals>(() => normalize(typeOf("image"), {}, data));
+  // On the Pages and 3D screens the box starts on Page or 3D; everywhere else on Image.
+  const path = usePathname();
+  const [cmd, setCmd] = useState<TypeKey>(() => startType(path));
+  const [vals, setVals] = useState<Vals>(() => normalize(typeOf(startType(path)), {}, data));
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -542,7 +676,7 @@ export function ChatBox({
 
   // ---------- Rendering ----------
 
-  const settings = fields.filter((f): f is SelField | TogField | RangeField => f.t === "sel" || f.t === "tog" || f.t === "range");
+  const settings = fields.filter((f): f is SelField | TogField | RangeField | NumField => f.t === "sel" || f.t === "tog" || f.t === "range" || f.t === "num");
   const slots = fields.filter((f): f is SlotField => f.t === "slot");
   const optionalClosed = fields.filter((f): f is TextField => f.t === "text" && !f.main && Boolean(f.optional) && !opened.has(f.id) && !str(vals, f.id));
   const extras = fields.filter((f): f is TextField => f.t === "text" && !f.main && (!f.optional || opened.has(f.id) || Boolean(str(vals, f.id))));
@@ -709,6 +843,33 @@ export function ChatBox({
                 <Icon name={f.icon} className={cn("size-[15px]", on ? "text-brand-mist" : "text-ink-faint")} />
                 {!on && <span aria-hidden="true" className="absolute top-1/2 left-1/2 h-px w-4 -translate-x-1/2 -translate-y-1/2 -rotate-45 bg-ink-faint" />}
               </button>
+            );
+          }
+          if (f.t === "num") {
+            const n = num(vals, f.id);
+            const step = (by: number) => set(f.id, Math.min(f.max, Math.max(f.min, n + by)));
+            const btn = "flex size-5 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-3 hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent";
+            return (
+              <span key={f.id} role="group" aria-label={f.label} title={`${f.label}${f.tip ? ` — ${f.tip}` : ""}`} className="inline-flex shrink-0 items-center gap-0.5 rounded-chip px-1 py-[1px] text-caption text-ink">
+                <Icon name={f.icon} className="mr-0.5 size-3.5 text-ink-faint" />
+                <button type="button" aria-label={`Fewer ${f.label.toLowerCase()}`} disabled={n <= f.min} onClick={() => step(-1)} className={btn}>
+                  <Icon name="minus" className="size-3" />
+                </button>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  aria-label={f.label}
+                  min={f.min}
+                  max={f.max}
+                  value={n}
+                  onChange={(e) => e.target.value !== "" && set(f.id, Math.round(Math.min(f.max, Math.max(f.min, Number(e.target.value) || f.min))))}
+                  className="w-7 [appearance:textfield] bg-transparent text-center font-mono tabular-nums outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                />
+                <button type="button" aria-label={`More ${f.label.toLowerCase()}`} disabled={n >= f.max} onClick={() => step(1)} className={btn}>
+                  <Icon name="plus" className="size-3" />
+                </button>
+                <span className="ml-0.5 text-ink-muted">{f.unit(n)}</span>
+              </span>
             );
           }
           return (

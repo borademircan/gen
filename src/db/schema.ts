@@ -14,6 +14,7 @@ import {
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import type { DayMetrics, PostMetrics } from "../lib/social/shared";
+import { NOTIFICATION_KINDS } from "../lib/notifications-shared";
 
 // Money is stored as integer micro-dollars (1 USD = 1_000_000) to avoid float drift.
 
@@ -560,9 +561,14 @@ export const episodeItems = pgTable(
     kind: text("kind").notNull(),
     itemId: uuid("item_id").notNull(),
     role: text("role").notNull(),
+    /**
+     * The channel it's for (a caption platform key, e.g. "linkedin"); "" for every channel. Posting to
+     * a channel uses that channel's own items when it has any, the episode's general ones otherwise.
+     */
+    platform: text("platform").notNull().default(""),
     addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.episodeId, t.kind, t.itemId] }), index("episode_items_item_idx").on(t.kind, t.itemId)],
+  (t) => [primaryKey({ columns: [t.episodeId, t.kind, t.itemId, t.platform] }), index("episode_items_item_idx").on(t.kind, t.itemId)],
 );
 
 /**
@@ -620,8 +626,10 @@ export const socialPosts = pgTable(
     stepAt: timestamp("step_at", { withTimezone: true }).notNull().defaultNow(),
     /** What was uploaded before publishing: Instagram's container, LinkedIn's image or video, or YouTube's private video. */
     containerId: text("container_id"),
-    /** YouTube: the person marked it as altered or AI-made content that looks real. */
+    /** Labelled as made with AI: YouTube's own label, elsewhere a caption line (see AI_LABEL in lib/social/shared.ts). */
     altered: boolean("altered").notNull().default(false),
+    /** YouTube: the playlist the video is added to once it's public (the channel's own playlist id). */
+    playlistId: text("playlist_id"),
     /** The post's id on the platform, once it's out. */
     remoteId: text("remote_id"),
     url: text("url"),
@@ -629,6 +637,12 @@ export const socialPosts = pgTable(
     /** The first comment, posted after the post itself. */
     comment: text("comment", { enum: ["none", "pending", "done", "failed"] }).notNull().default("none"),
     commentError: text("comment_error"),
+    /**
+     * Instagram: also shared to the story once the post is out. null = not asked; "pending" = not
+     * started; "made:<ids>" = its frames are being prepared (Instagram's containers, in order); "done";
+     * "failed: <why>".
+     */
+    story: text("story"),
     publishedAt: timestamp("published_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -820,4 +834,32 @@ export const compareItems = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.assetId] })],
+);
+
+/**
+ * Something that happened, for the person's notifications (the bell in the menu): a job finished or
+ * failed, a post went out, the Assistant answered, a page was written, an account needs connecting
+ * again. `key` names the thing it's about: a newer notification with the same key replaces the older
+ * one (a post that failed, then went out, shows once), and comes back as unread.
+ */
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: NOTIFICATION_KINDS }).notNull(),
+    tone: text("tone", { enum: ["info", "success", "error"] })
+      .notNull()
+      .default("info"),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    /** A path in the app to open when it's clicked. */
+    link: text("link"),
+    key: text("key"),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("notifications_user_idx").on(t.userId, t.createdAt), uniqueIndex("notifications_user_key_idx").on(t.userId, t.key)],
 );

@@ -93,16 +93,33 @@ export async function snapshotHtml(html: string, width: number, height: number, 
   }
 }
 
+/** A whole-page screenshot stops this far down (taller pictures are too big to look at, or send to Claude). */
+export const MAX_SHOT_HEIGHT = 6000;
+
 /** What a 3D page did when it ran: its errors and warnings, and screenshots (JPEG) a moment apart. */
-export type PageCheck = { errors: string[]; shots: Buffer[] };
+export type PageCheck = { errors: string[]; shots: Buffer[]; /** With `sections`: a screenshot of each of those parts (by id) that is on the page. */ sectionShots?: Record<string, Buffer> };
 
 /**
  * Runs a three.js page (with its import map) for a few seconds in real time, the way a person would
  * see it, for Claude's fix rounds: the same no-network rules and three.js serving as recording.
  */
-export async function inspectThreePage(html: string, o: { width?: number; height?: number; at?: number[]; png?: boolean } = {}): Promise<PageCheck> {
+export async function inspectThreePage(
+  html: string,
+  o: {
+    width?: number;
+    height?: number;
+    at?: number[];
+    png?: boolean;
+    /** The whole page from the top, not just the window (up to MAX_SHOT_HEIGHT pixels tall). */
+    full?: boolean;
+    /** Only this part: the element with this id (a webpage's section). */
+    section?: string;
+    /** Also a screenshot of each of these parts (elements by id), once, at the first time in `at`. */
+    sections?: string[];
+  } = {},
+): Promise<PageCheck> {
   const { default: puppeteer } = await import("puppeteer-core");
-  const browser = await puppeteer.launch(launchOptions(true));
+  const browser = await puppeteer.launch(launchOptions(usesWebgl(html)));
   const errors: string[] = [];
   const note = (m: string) => errors.length < 12 && !errors.includes(m) && errors.push(m.slice(0, 400));
   try {
@@ -128,13 +145,181 @@ export async function inspectThreePage(html: string, o: { width?: number; height
     tab.on("console", (m) => (m.type() === "error" || m.type() === "warn") && !m.text().startsWith("Failed to load resource") && note(`console.${m.type()}: ${m.text()}`));
     await tab.goto(self, { waitUntil: "load", timeout: 30_000 });
     const shots: Buffer[] = [];
+    const sectionShots: Record<string, Buffer> = {};
     let waited = 0;
     for (const t of o.at ?? [1500, 4000]) {
       await new Promise((r) => setTimeout(r, Math.max(0, t - waited)));
       waited = t;
-      shots.push(Buffer.from(await tab.screenshot(o.png ? { type: "png" } : { type: "jpeg", quality: 70 })));
+      const kind = o.png ? ({ type: "png" } as const) : ({ type: "jpeg", quality: 70 } as const);
+      const part = o.section ? await tab.$(`#${o.section.replace(/[^\w-]/g, "")}`) : null;
+      if (o.section && !part) note(`There's no part with the id "${o.section}" on the page; this is the top of the page instead`);
+      if (part) shots.push(Buffer.from(await part.screenshot(kind)));
+      else if (o.full) {
+        const tall = (await tab.evaluate("Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)")) as number;
+        shots.push(Buffer.from(await tab.screenshot({ ...kind, captureBeyondViewport: true, clip: { x: 0, y: 0, width: o.width ?? 1280, height: Math.min(Math.max(tall, o.height ?? 720), MAX_SHOT_HEIGHT) } })));
+      } else shots.push(Buffer.from(await tab.screenshot(kind)));
+      if (o.sections && !Object.keys(sectionShots).length) {
+        for (const id of o.sections) {
+          const el = await tab.$(`#${id.replace(/[^\w-]/g, "")}`);
+          const box = el && (await el.boundingBox());
+          if (el && box && box.height > 0 && box.height <= MAX_SHOT_HEIGHT) sectionShots[id] = Buffer.from(await el.screenshot({ type: "jpeg", quality: 70 }));
+        }
+      }
     }
-    return { errors, shots };
+    return { errors, shots, ...(o.sections ? { sectionShots } : {}) };
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+/**
+ * Whether a page draws with WebGL (three.js and the like). Only those get the software GPU: setting it
+ * up makes a plain page's first screenshot take seconds instead of a fraction of one.
+ */
+export const usesWebgl = (html: string) => /webgl|experimental-webgl|\/vendor\/three\/|from\s+["']three["']|THREE\./i.test(html);
+
+/** One step when the Assistant uses a page: what to do, and where (a CSS selector, or the visible text to find). */
+export type PageAction =
+  | { do: "click" | "hover"; selector?: string; text?: string }
+  | { do: "type"; selector?: string; text?: string; value: string }
+  | { do: "select"; selector?: string; text?: string; value: string }
+  | { do: "press"; key: string }
+  | { do: "scroll"; selector?: string; text?: string; y?: number }
+  | { do: "wait"; seconds: number }
+  | { do: "read"; selector?: string; text?: string }
+  | { do: "screenshot" };
+
+/**
+ * Uses a page the way a person would (for the Assistant to test what it made): runs it like a fix
+ * round does (no network), then clicks, types, scrolls and so on in order, taking a screenshot where
+ * asked and at the end. Returns what each step did, the screenshots and anything the page reported.
+ */
+export async function interactWithPage(html: string, o: { width: number; height: number; actions: PageAction[]; mobile?: boolean }): Promise<{ log: string[]; shots: Buffer[]; errors: string[] }> {
+  const { default: puppeteer } = await import("puppeteer-core");
+  const browser = await puppeteer.launch(launchOptions(usesWebgl(html)));
+  const errors: string[] = [];
+  const note = (m: string) => errors.length < 12 && !errors.includes(m) && errors.push(m.slice(0, 400));
+  const log: string[] = [];
+  const shots: Buffer[] = [];
+  try {
+    const tab = await browser.newPage();
+    await tab.setViewport({ width: o.width, height: o.height, deviceScaleFactor: 1, isMobile: Boolean(o.mobile), hasTouch: Boolean(o.mobile) });
+    await tab.setRequestInterception(true);
+    const self = `${WEBGL_ORIGIN}/`;
+    tab.on("request", (r) => {
+      const url = r.url();
+      if (url.startsWith("data:") || url.startsWith("blob:")) return void r.continue();
+      if (url === self) return void r.respond({ status: 200, contentType: "text/html; charset=utf-8", body: html });
+      if (!url.startsWith(`${self}#`) && !url.endsWith("/favicon.ico")) note(`Blocked a request (the page has no network): ${url.slice(0, 200)}`);
+      return void r.abort();
+    });
+    tab.on("pageerror", (e) => note(`Error: ${(e as Error).message}`));
+    tab.on("console", (m) => (m.type() === "error" || m.type() === "warn") && !m.text().startsWith("Failed to load resource") && note(`console.${m.type()}: ${m.text()}`));
+    tab.on("dialog", (d) => {
+      log.push(`The page showed a ${d.type()}: "${d.message().slice(0, 200)}" (accepted)`);
+      void d.accept().catch(() => {});
+    });
+    await tab.goto(self, { waitUntil: "load", timeout: 30_000 });
+    await new Promise((r) => setTimeout(r, 400));
+    // JPEG: several times smaller and quicker than PNG, for the Assistant to look at and the chat to show.
+    const shot = async () => shots.length < 6 && shots.push(Buffer.from(await tab.screenshot({ type: "jpeg", quality: 85 })));
+    const find = async (a: { selector?: string; text?: string }) => {
+      const sel = a.selector?.trim() ? a.selector.trim() : a.text?.trim() ? `::-p-text(${a.text.trim().replace(/[()]/g, "")})` : "";
+      if (!sel) return { el: null, what: "nothing (give a selector or text)" };
+      const el = await tab.$(sel).catch(() => null);
+      return { el, what: a.selector ? `"${a.selector}"` : `the text "${a.text}"` };
+    };
+    for (const [n, a] of o.actions.entries()) {
+      const step = `${n + 1}. ${a.do}`;
+      try {
+        if (a.do === "wait") {
+          await new Promise((r) => setTimeout(r, Math.min(10, Math.max(0, a.seconds)) * 1000));
+          log.push(`${step}: waited ${a.seconds} s`);
+        } else if (a.do === "press") {
+          await tab.keyboard.press(a.key as never);
+          log.push(`${step}: pressed ${a.key}`);
+        } else if (a.do === "screenshot") {
+          await shot();
+          log.push(`${step}: screenshot ${shots.length}`);
+        } else if (a.do === "scroll" && a.y !== undefined && !a.selector && !a.text) {
+          await tab.evaluate(`window.scrollTo({ top: ${Number(a.y) || 0}, behavior: "instant" })`);
+          log.push(`${step}: scrolled to ${a.y} px`);
+        } else {
+          const { el, what } = await find(a);
+          if (!el) {
+            log.push(`${step}: couldn't find ${what}`);
+            continue;
+          }
+          if (a.do === "click") await el.click();
+          else if (a.do === "hover") await el.hover();
+          else if (a.do === "type") {
+            await el.click({ count: 3 }).catch(() => {});
+            await el.type(a.value, { delay: 5 });
+          } else if (a.do === "select") await el.select(a.value);
+          else if (a.do === "scroll") await el.scrollIntoView();
+          else if (a.do === "read") {
+            const text = String(await el.evaluate((e) => ((e as HTMLElement).innerText || (e as HTMLInputElement).value || e.textContent || "").trim()).catch(() => ""));
+            log.push(`${step} ${what}: "${text.replace(/\s+/g, " ").slice(0, 500)}"`);
+            continue;
+          }
+          await new Promise((r) => setTimeout(r, 200));
+          log.push(`${step} ${what}: done`);
+        }
+      } catch (e) {
+        log.push(`${step}: failed (${e instanceof Error ? e.message.slice(0, 160) : String(e)})`);
+      }
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    if (!o.actions.length || o.actions[o.actions.length - 1].do !== "screenshot") await shot();
+    return { log, shots, errors };
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+const DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const PHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+
+/**
+ * A screenshot of a webpage on the internet (lib/web-shot). Unlike Gen's own pages it has network,
+ * but every request (the page, its redirects, everything it loads) goes through `allow` first, which
+ * refuses anything not on the public internet. Returns the PNG, the page's height, title and final
+ * address, and how many requests were refused.
+ */
+export async function screenshotUrlPage(
+  url: string,
+  o: { width: number; height: number; full: boolean; seconds: number; mobile?: boolean; allow: (url: string) => Promise<boolean> },
+): Promise<{ png: Buffer; height: number; title: string; finalUrl: string; blocked: number }> {
+  const { default: puppeteer } = await import("puppeteer-core");
+  const browser = await puppeteer.launch(launchOptions(false));
+  let blocked = 0;
+  try {
+    const tab = await browser.newPage();
+    await tab.setViewport({ width: o.width, height: o.height, deviceScaleFactor: 1, isMobile: Boolean(o.mobile), hasTouch: Boolean(o.mobile) });
+    await tab.setUserAgent(o.mobile ? PHONE_UA : DESKTOP_UA);
+    await tab.setRequestInterception(true);
+    tab.on("request", (r) => {
+      const u = r.url();
+      if (u.startsWith("data:") || u.startsWith("blob:")) return void r.continue();
+      o.allow(u)
+        .then((ok) => {
+          if (ok) return r.continue();
+          blocked++;
+          return r.abort("accessdenied");
+        })
+        .catch(() => r.abort());
+    });
+    const res = await tab.goto(url, { waitUntil: "networkidle2", timeout: 30_000 }).catch(async (e: unknown) => {
+      // Some sites never go quiet (ads, live chat): use what has loaded.
+      if (e instanceof Error && /timeout/i.test(e.message) && tab.url() !== "about:blank") return null;
+      throw new Error(`Couldn't open ${url}: ${e instanceof Error ? e.message.replace(/ at .*$/, "") : String(e)}`);
+    });
+    if (res && res.status() >= 400) throw new Error(`${url} answered ${res.status()}`);
+    await new Promise((r) => setTimeout(r, o.seconds * 1000));
+    const tall = (await tab.evaluate("Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)")) as number;
+    const height = o.full ? Math.min(Math.max(tall, o.height), MAX_SHOT_HEIGHT) : o.height;
+    const png = Buffer.from(await tab.screenshot({ type: "png", captureBeyondViewport: o.full, clip: { x: 0, y: 0, width: o.width, height } }));
+    return { png, height: tall, title: ((await tab.title()) || "").slice(0, 200), finalUrl: tab.url(), blocked };
   } finally {
     await browser.close().catch(() => {});
   }

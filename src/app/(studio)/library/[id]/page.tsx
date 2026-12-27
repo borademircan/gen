@@ -75,6 +75,7 @@ export default async function GenerationPage({ params }: PageProps<"/library/[id
       <AssetStage
         assets={g.assets.map((a) => ({ ...a, canStart: a.type === "image" && START_IMAGE_TYPES.includes(a.contentType) }))}
         alt={g.prompt}
+        downloadAllUrl={g.assets.length > 1 ? `/api/generations/${g.id}/download` : undefined}
         text={g.inputs.outputText}
         panorama={g.inputs.imageSize === "panorama_2_1"}
         empty={g.status === "failed" ? "Failed, nothing was made" : <PendingState g={g} />}

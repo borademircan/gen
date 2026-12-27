@@ -20,6 +20,37 @@ export const SOCIAL: Record<SocialPlatform, { label: string; account: string; te
   youtube_shorts: { label: "YouTube Shorts", account: "YouTube channel", textField: "title" },
 };
 
+/**
+ * How a post marked as made with AI is labelled, by platform and file (each posting API, checked December 2026):
+ * - "native": the platform shows its own label. YouTube: status.containsSyntheticMedia. Instagram: is_ai_generated on
+ *   the container ("AI info"). Facebook photo and album posts: is_ai_generated set on the post right after it's out.
+ * - "caption": the API has no field (LinkedIn's Posts API; Facebook's /videos, whose label only comes with its Reels
+ *   API), so AI_LINE is added at the end of the text.
+ * Images also carry IPTC's "made by a trained algorithm" mark in their file (media.ts), which Meta says it reads.
+ */
+export function aiLabel(platform: SocialPlatform, type: "image" | "video"): "native" | "caption" {
+  if (platform === "linkedin") return "caption";
+  if (platform === "facebook") return type === "image" ? "native" : "caption";
+  return "native";
+}
+export const AI_LINE = "Made with AI";
+/** The most text each platform's API takes in one post, where Gen's own field could reach it. */
+const TEXT_MAX: Partial<Record<SocialPlatform, number>> = { instagram: 2200, linkedin: 3000 };
+
+/** The text a post goes out with: AI_LINE at the end, on its own line, when labelled and the API has no field for it. */
+export function postText(platform: SocialPlatform, text: string, altered: boolean, type: "image" | "video"): string {
+  const t = text.trim();
+  if (!altered || aiLabel(platform, type) !== "caption" || !t || t.toLowerCase().includes(AI_LINE.toLowerCase())) return t;
+  return `${t}\n\n${AI_LINE}`;
+}
+
+/** Why the text can't go out with the AI line added, or null. */
+export function aiLineProblem(platform: SocialPlatform, text: string, altered: boolean, type: "image" | "video"): string | null {
+  const max = TEXT_MAX[platform];
+  if (!max || postText(platform, text, altered, type).length <= max) return null;
+  return `With “${AI_LINE}” added, the ${SOCIAL[platform].label} ${SOCIAL[platform].textField} is over ${max.toLocaleString("en")} characters. Shorten it, or untick the AI label.`;
+}
+
 /** "check": the platform never answered the last call, so only the person can say if it went out. */
 export const POST_STATUSES = {
   scheduled: { label: "Scheduled", tone: "accent" },
@@ -46,14 +77,19 @@ export type PostView = {
   url: string | null;
   error: string | null;
   commentError: string | null;
-  /** YouTube: marked as altered or AI-made content that looks real. */
+  /** Labelled as made with AI: how depends on the platform (aiLabel). */
   altered: boolean;
+  /** YouTube: the playlist it's added to once it's public. */
+  playlistId: string | null;
+  /** Instagram: also shared to the story (null when not asked). */
+  story: { state: "pending" | "done" | "failed"; error?: string } | null;
   /** How it's doing, once Analytics has numbers for it. */
   stats: PostMetrics | null;
 };
 export type AccountView = { id: string; platform: AccountPlatform; name: string; needsReconnect: boolean; /** When a sign-in that can't renew itself stops working. */ endsAt: string | null };
 /** The file a post would use now, or why there is none. */
-export type MediaView = { url: string; type: "image" | "video" } | null;
+/** `count`: how many files go out (more than one is a carousel; `url` is the first). */
+export type MediaView = { url: string; type: "image" | "video"; count: number } | null;
 
 export type MediaFile = { type: "image" | "video"; contentType: string; width: number | null; height: number | null; durationS: number | null; bytes: number | null };
 

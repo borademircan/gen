@@ -8,6 +8,7 @@ import { RibbonLogo } from "@/app/landing/ribbon-logo";
 import { QUALITY_TIP, useClaudeQuality } from "@/components/claude-quality";
 import type { ProjectNode } from "@/lib/folders";
 import { CollapseButton } from "../collapse-button";
+import { NotificationBell } from "../notifications/notification-bell";
 import { firstFew } from "./menu";
 import { useCompare } from "../compare/compare-store";
 import { formatUsd } from "@/lib/pricing";
@@ -43,8 +44,6 @@ export const PLACES: { href: string; label: string; icon: IconName }[] = [
   { href: "/avatars", label: "Avatars", icon: "avatar" },
   { href: "/studio", label: "Video studio", icon: "studio" },
   { href: "/designs", label: "Designs", icon: "palette" },
-  { href: "/3d", label: "3D", icon: "model" },
-  { href: "/pages", label: "Pages", icon: "browser" },
   { href: "/calendar", label: "Calendar", icon: "calendar" },
   { href: "/analytics", label: "Analytics", icon: "chart" },
   { href: "/skills", label: "Skills", icon: "wand" },
@@ -209,12 +208,15 @@ export function DeckSidebar({
           <RibbonLogo className="size-7 shrink-0" />
           <span className="text-title leading-none font-semibold tracking-tight text-ink md:group-data-[collapsed=true]:hidden">Gen</span>
         </Link>
-        <span className="hidden md:block">
-          <CollapseButton open={!collapsed} side="left" label="menu" onClick={toggleCollapsed} />
+        <span className={cn("flex items-center gap-0.5", collapsed && "md:flex-col")}>
+          <NotificationBell />
+          <span className="hidden md:block">
+            <CollapseButton open={!collapsed} side="left" label="menu" onClick={toggleCollapsed} />
+          </span>
+          <button type="button" aria-label="Close menu" onClick={() => setPhoneOpen(false)} className="flex size-8 items-center justify-center rounded-full text-ink-muted hover:bg-white/8 md:hidden">
+            <Icon name="x" className="size-4" />
+          </button>
         </span>
-        <button type="button" aria-label="Close menu" onClick={() => setPhoneOpen(false)} className="flex size-8 items-center justify-center rounded-full text-ink-muted hover:bg-white/8 md:hidden">
-          <Icon name="x" className="size-4" />
-        </button>
       </div>
 
       <nav aria-label="Views" className="flex flex-col gap-0.5">
@@ -413,6 +415,11 @@ export function DeckSidebar({
       >
         <Icon name="list" className="size-4" />
       </button>
+      {!phoneOpen && (
+        <span className="fixed top-2.5 left-[52px] z-40 md:hidden">
+          <NotificationBell boxed />
+        </span>
+      )}
       <div className="sticky top-0 hidden h-screen shrink-0 md:block">{menu}</div>
       {phoneOpen && (
         <div className="fixed inset-0 z-50 md:hidden">

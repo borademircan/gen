@@ -188,6 +188,35 @@ export async function setThumbnail(a: Auth, id: string, image: Asset): Promise<v
   await send(`${UPLOAD}/thumbnails/set?${new URLSearchParams({ videoId: id, uploadType: "media" })}`, { method: "POST", headers: { authorization: `Bearer ${a.token}`, "content-type": "image/jpeg" }, body: new Uint8Array(jpeg) });
 }
 
+// ---------- Playlists ----------
+
+export type Playlist = { id: string; title: string; count: number; privacy: string };
+
+/** The channel's own playlists, newest first (up to 200). */
+export async function listPlaylists(a: Auth): Promise<Playlist[]> {
+  const out: Playlist[] = [];
+  let pageToken = "";
+  for (let page = 0; page < 4; page++) {
+    const body = await get(a, `${API}/playlists`, { part: "snippet,contentDetails,status", mine: "true", maxResults: "50", ...(pageToken ? { pageToken } : {}) });
+    for (const p of list(body.items)) out.push({ id: str(p.id), title: str(obj(p.snippet).title) || "Untitled playlist", count: num(obj(p.contentDetails).itemCount) ?? 0, privacy: str(obj(p.status).privacyStatus) });
+    pageToken = str(body.nextPageToken);
+    if (!pageToken) break;
+  }
+  return out.filter((p) => p.id);
+}
+
+/** Makes a new playlist on the channel and returns it. */
+export async function createPlaylist(a: Auth, title: string, privacy: "public" | "unlisted" | "private" = "public"): Promise<Playlist> {
+  const body = await write(a, "POST", `${API}/playlists?part=snippet,status`, { snippet: { title }, status: { privacyStatus: privacy } });
+  const id = str(body.id);
+  if (!id) throw new NoAnswer("no playlist id in the answer");
+  return { id, title: str(obj(body.snippet).title) || title, count: 0, privacy };
+}
+
+/** Adds a video to the end of a playlist. */
+export const addToPlaylist = (a: Auth, playlistId: string, videoId: string) =>
+  write(a, "POST", `${API}/playlistItems?part=snippet`, { snippet: { playlistId, resourceId: { kind: "youtube#video", videoId } } });
+
 export const videoUrl = (id: string, short: boolean) => (short ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`);
 
 export const commentOnVideo = (a: Auth, channelId: string, videoId: string, text: string) =>

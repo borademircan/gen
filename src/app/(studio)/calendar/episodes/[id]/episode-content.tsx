@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { Icon, IconButton } from "@/components/ui";
 import type { EpisodeContent as Content } from "@/lib/calendar";
-import { ITEM_ROLES, type EpisodeItemKind, type ItemRole } from "@/lib/calendar-shared";
+import { ITEM_ROLES, platformOf, type EpisodeItemKind, type ItemRole } from "@/lib/calendar-shared";
 import { DesignThumb } from "../../../designs/design-thumb";
 import { StudioCover } from "../../../studio/studio-cover";
 
@@ -19,21 +19,21 @@ const preview = (url: string) => (url.startsWith("/media/") ? `${url}?w=800` : u
  * What the episode is made of, the video first: each item links to where it lives, and the cross
  * takes it off the episode (the item itself stays).
  */
-export function EpisodeContent({ episodeId, content }: { episodeId: string; content: Content }) {
+export function EpisodeContent({ episodeId, content, platforms }: { episodeId: string; content: Content; /** The episode's channels, for "For". */ platforms: string[] }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
 
-  async function remove(kind: EpisodeItemKind, id: string) {
-    setBusy(`${kind}:${id}`);
-    const res = await fetch(`/api/episodes/${episodeId}/items`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ kind, id, on: false }),
-    }).catch(() => null);
+  async function put(key: string, body: Record<string, unknown>, failed: string) {
+    setBusy(key);
+    const res = await fetch(`/api/episodes/${episodeId}/items`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
     setBusy(null);
-    if (!res?.ok) return alert("Couldn't take it off. Try again.");
+    if (!res?.ok) return alert(failed);
     router.refresh();
   }
+  const remove = (kind: EpisodeItemKind, id: string, platform: string) => put(`${kind}:${id}:${platform}`, { kind, id, on: false, platform }, "Couldn't take it off. Try again.");
+  const moveTo = (kind: EpisodeItemKind, id: string, from: string, platform: string) => put(`${kind}:${id}:${from}`, { kind, id, on: true, from, platform }, "Couldn't change its channel. Try again.");
+  // The episode's channels, plus any an item is already set to (a channel taken off the episode since).
+  const channels = [...new Set([...platforms, ...content.items.map((i) => i.platform).filter(Boolean)])];
 
   function tile(kind: EpisodeItemKind, id: string): { href: string; name: string; picture: ReactNode; out: Out } | null {
     if (kind === "design") {
@@ -88,34 +88,55 @@ export function EpisodeContent({ episodeId, content }: { episodeId: string; cont
     );
   }
 
-  const items = ITEM_ROLES.flatMap((role) => content.items.filter((i) => i.role === role));
+  // General items first, then each channel's own, each by role.
+  const items = ["", ...channels].flatMap((ch) => ITEM_ROLES.flatMap((role) => content.items.filter((i) => i.role === role && i.platform === ch)));
   return (
     <ul className="grid grid-cols-1 gap-5 @md:grid-cols-2 @2xl:grid-cols-3">
       {items.map((i) => {
         const t = tile(i.kind, i.id);
         if (!t) return null;
         return (
-          <li key={`${i.kind}:${i.id}`} className="group relative min-w-0">
+          <li key={`${i.kind}:${i.id}:${i.platform}`} className="group relative min-w-0">
             <Link href={t.href} className="block space-y-2">
               <div className="relative flex aspect-[4/5] overflow-hidden rounded-card border border-line bg-black group-hover:border-line-strong">
                 {t.picture}
               </div>
               <div>
-                <p className="text-caption text-ink-muted">{ROLE_LABEL[i.role]}</p>
+                <p className="text-caption text-ink-muted">
+                  {ROLE_LABEL[i.role]}
+                  {i.platform && <span className="ml-1.5 rounded-full bg-white/[0.08] px-1.5 py-px text-micro text-ink-soft">{platformOf(i.platform)?.label ?? i.platform}</span>}
+                </p>
                 <p className="truncate text-body text-ink-soft" title={t.name}>
                   {t.name}
                 </p>
               </div>
             </Link>
             <OutLinks out={t.out} />
+            <label className="mt-1.5 flex items-center gap-1.5 text-caption text-ink-muted">
+              For
+              <select
+                value={i.platform}
+                disabled={busy === `${i.kind}:${i.id}:${i.platform}`}
+                onChange={(e) => void moveTo(i.kind, i.id, i.platform, e.target.value)}
+                aria-label={`Which channel ${t.name} is for`}
+                className="h-7 min-w-0 flex-1 rounded-control border border-line bg-surface-2 px-1.5 text-caption text-ink outline-none focus:border-line-focus"
+              >
+                <option value="">Every channel</option>
+                {channels.map((k) => (
+                  <option key={k} value={k}>
+                    {platformOf(k)?.label ?? k} only
+                  </option>
+                ))}
+              </select>
+            </label>
             <IconButton
               icon="x"
               label="Take off this episode"
               tip="bottom"
               variant="glass"
               size="sm"
-              busy={busy === `${i.kind}:${i.id}`}
-              onClick={() => void remove(i.kind, i.id)}
+              busy={busy === `${i.kind}:${i.id}:${i.platform}`}
+              onClick={() => void remove(i.kind, i.id, i.platform)}
               className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
             />
           </li>

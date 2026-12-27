@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { designBody, designCss, type DesignDoc } from "@/lib/design-doc";
+import { designBody, designCss, type Canvas } from "@/lib/design-doc";
 
 /**
- * A design drawn live, at `scale`, with the same markup the export uses. It sits in a shadow root
+ * One page of a design drawn live, at `scale`, with the same markup the export uses. It sits in a shadow root
  * so the app's own styles can't change how it looks. `onDrawn` gets the root after each redraw,
  * for measuring layers.
  */
@@ -15,7 +15,7 @@ export function DesignView({
   onDrawn,
   className,
 }: {
-  doc: DesignDoc;
+  doc: Canvas;
   /** Asset id → URL. */
   images: Record<string, string>;
   scale: number;

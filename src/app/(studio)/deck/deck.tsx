@@ -21,6 +21,7 @@ import { ChatBox } from "./chat-box";
 import { Menu, firstFew, moreItem, useMenu, type MenuItem } from "./menu";
 import { SideColumn, SideResizer, useSideWidth, useWide, type Note } from "./side-column";
 import type { DeckData, DeckWork } from "./types";
+import { useChatPresence } from "../use-chat-presence";
 
 const TYPES: { value: string | null; label: string; icon: IconName; kind: string | null }[] = [
   { value: null, label: "Everything", icon: "grid", kind: null },
@@ -33,6 +34,7 @@ const TYPES: { value: string | null; label: string; icon: IconName; kind: string
   { value: "design", label: "Designs", icon: "palette", kind: "design" },
   { value: "studio", label: "Studio projects", icon: "studio", kind: "studio" },
   { value: "three", label: "3D pages", icon: "model", kind: "three" },
+  { value: "page", label: "Pages", icon: "browser", kind: "page" },
 ];
 const STATUS = [
   { value: null, label: "Any status" },
@@ -55,6 +57,7 @@ export function Deck({ data }: { data: DeckData }) {
   const menu = useMenu();
   const a = useAssistant(true);
   const panel = useContext(ChatPanelContext)!;
+  useChatPresence(a.session?.id, panel.open);
   const sideWidth = useSideWidth(196);
   const wide = useWide();
   const [notes, setNotes] = useState<Note[]>([]);
@@ -270,7 +273,37 @@ export function Deck({ data }: { data: DeckData }) {
                   .map((it) => {
                     const key = tileKey(it);
                     const toggle = <PrivateToggle kind={"assets" in it ? "generation" : it.kind} id={it.id} isPrivate={inPrivate} variant="glass" size="sm" onMoved={onMoved(key)} />;
-                    // Only library items, designs and Studio videos can be filed or deleted from here.
+                    // Webpages and 3D pages can be deleted from here (not filed); boards, characters and avatars only from their own pages.
+                    if (!("assets" in it) && (it.kind === "page" || it.kind === "three")) {
+                      const page = it.kind === "page";
+                      const remove =
+                        it.status !== "pending" ? (
+                          <DeleteTileButton
+                            url={page ? `/api/pages/${it.id}?versions=all` : `/api/three/${it.id}`}
+                            label={page ? "Delete this webpage" : "Delete this 3D page"}
+                            question={
+                              page
+                                ? `Delete “${it.name}”${(it.versions ?? 1) > 1 ? ` and all ${it.versions} of its versions` : ""}?`
+                                : `Delete “${it.name}”? Videos and pictures made from it stay in the library.`
+                            }
+                            onDone={() => setGone((g) => new Set(g).add(key))}
+                          />
+                        ) : null;
+                      return (
+                        <WorkTile
+                          key={key}
+                          w={it}
+                          images={data.designImages}
+                          actions={
+                            <TileCorner>
+                              {toggle}
+                              {remove}
+                            </TileCorner>
+                          }
+                        />
+                      );
+                    }
+                    // Only library items, designs and Studio videos can be filed from here.
                     if (!("assets" in it) && it.kind !== "design" && it.kind !== "studio")
                       return <WorkTile key={key} w={it} images={data.designImages} actions={<TileCorner>{toggle}</TileCorner>} />;
                     const actions = (
@@ -447,6 +480,9 @@ function WorkTile({ w, images, actions }: { w: DeckWork; images: Record<string, 
           <div className="bg-dots p-2" style={{ aspectRatio: `${w.doc.width} / ${w.doc.height}` }}>
             <DesignThumb doc={w.doc} images={images} className="rounded-control" />
           </div>
+        ) : w.kind === "page" && w.thumb ? (
+          // eslint-disable-next-line @next/next/no-img-element -- a stored still of the page
+          <img src={w.thumb} alt="" loading="lazy" className="block aspect-video w-full object-cover object-top" />
         ) : w.kind === "upload" || ((w.kind === "character" || w.kind === "avatar") && w.picture) ? (
           <AssetPreview asset={w.picture!} alt={w.name} />
         ) : w.kind !== "studio" ? (
@@ -464,7 +500,11 @@ function WorkTile({ w, images, actions }: { w: DeckWork; images: Record<string, 
         <Icon name={icon} className="size-3.5" />
       </span>
       <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pt-6 pb-1.5 text-micro text-white">
-        <p className="truncate">{w.name}</p>
+        <p className="flex items-center gap-1.5">
+          <span className="truncate">{w.name}</span>
+          {w.kind === "page" && (w.versions ?? 1) > 1 && <span className="shrink-0 rounded-full bg-white/20 px-1.5 font-medium" title={`${w.versions} versions; this is the newest`}>v{w.versions}</span>}
+        </p>
+        {w.kind === "page" && w.thumb && w.status === "pending" && <p className="text-white/70">Writing version {w.versions}…</p>}
         {w.kind === "studio" && (
           <p className="text-white/70">
             {w.scenes} scene{w.scenes === 1 ? "" : "s"} · <span className="font-mono tabular-nums">{w.length}</span>

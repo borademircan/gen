@@ -270,7 +270,8 @@ export async function episodesOf(user: User, kind: EpisodeItemKind, ids: string[
     .innerJoin(series, eq(series.id, episodes.seriesId))
     .where(and(eq(episodeItems.kind, kind), inArray(episodeItems.itemId, ids), eq(series.userId, user.id)));
   const out: Record<string, string[]> = {};
-  for (const r of rows) (out[r.itemId] ??= []).push(r.episodeId);
+  // An item linked for several channels of one episode is still in that episode once.
+  for (const r of rows) if (!(out[r.itemId] ??= []).includes(r.episodeId)) out[r.itemId].push(r.episodeId);
   return out;
 }
 
@@ -278,11 +279,30 @@ export async function episodesOf(user: User, kind: EpisodeItemKind, ids: string[
  * Links an item to an episode, or unlinks it. Designs and Studio videos must be yours; a library
  * item must be one you can see. The role comes from what the item is (roleFor).
  */
+/** A channel an item can be for: a caption platform key, or "" for every channel. */
+const channel = z.union([z.literal(""), z.enum(PLATFORM_KEYS as [string, ...string[]], { message: "Unknown channel" })]);
+
+/**
+ * Links an item to an episode (for every channel, or one: `platform`), unlinks it (on: false; with a
+ * platform only that link, without one every link of the item), or moves a link to another channel
+ * (`from`: the channel it's on now, `platform`: the new one).
+ */
 export async function setEpisodeItem(user: User, episodeId: unknown, body: unknown): Promise<void> {
   const e = await ownEpisode(user, episodeId);
-  const f = check(z.object({ kind: z.enum(["generation", "design", "studio"]), id: uuid, on: z.boolean() }), body);
+  const f = check(z.object({ kind: z.enum(["generation", "design", "studio"]), id: uuid, on: z.boolean(), platform: channel.optional(), from: channel.optional() }), body);
+  const same = and(eq(episodeItems.episodeId, e.id), eq(episodeItems.kind, f.kind), eq(episodeItems.itemId, f.id));
   if (!f.on) {
-    await db().delete(episodeItems).where(and(eq(episodeItems.episodeId, e.id), eq(episodeItems.kind, f.kind), eq(episodeItems.itemId, f.id)));
+    await db()
+      .delete(episodeItems)
+      .where(f.platform !== undefined ? and(same, eq(episodeItems.platform, f.platform)) : same);
+    return;
+  }
+  if (f.from !== undefined && f.platform !== undefined) {
+    if (f.from === f.platform) return;
+    // Already linked for the new channel too: the old link just goes.
+    const [taken] = await db().select({ id: episodeItems.itemId }).from(episodeItems).where(and(same, eq(episodeItems.platform, f.platform)));
+    if (taken) await db().delete(episodeItems).where(and(same, eq(episodeItems.platform, f.from)));
+    else await db().update(episodeItems).set({ platform: f.platform }).where(and(same, eq(episodeItems.platform, f.from)));
     return;
   }
   let role: ItemRole;
@@ -295,14 +315,18 @@ export async function setEpisodeItem(user: User, episodeId: unknown, body: unkno
     if (!found.length) throw new InputError(f.kind === "design" ? "Design not found" : "Studio video not found");
     role = roleFor(f.kind);
   }
-  await db().insert(episodeItems).values({ episodeId: e.id, kind: f.kind, itemId: f.id, role }).onConflictDoNothing();
+  await db()
+    .insert(episodeItems)
+    .values({ episodeId: e.id, kind: f.kind, itemId: f.id, role, platform: f.platform ?? "" })
+    .onConflictDoNothing();
 }
 
 /** A design's latest PNG export or a Studio video's latest render: its library result and its file. */
 export type MadeFrom = { id: string; url: string | null; type: "image" | "video" | null };
 
 export type EpisodeContent = {
-  items: { kind: EpisodeItemKind; id: string; role: ItemRole }[];
+  /** `platform`: the channel it's for, "" for every channel. */
+  items: { kind: EpisodeItemKind; id: string; role: ItemRole; platform: string }[];
   generations: GenerationView[];
   designs: Design[];
   designImages: Record<string, string>;
@@ -319,12 +343,13 @@ async function latestMadeFrom(user: User, field: "designId" | "studioProjectId",
   if (!ids.length) return new Map();
   const source = sql<string>`${generations.inputs}->>${field}`;
   const rows = await db()
-    .select({ id: generations.id, source })
+    .select({ id: generations.id, source, carousel: sql<string | null>`${generations.inputs}->>'carousel'` })
     .from(generations)
     .where(and(eq(generations.userId, user.id), eq(generations.status, "succeeded"), inArray(source, ids)))
     .orderBy(desc(generations.createdAt));
   const out = new Map<string, string>();
-  for (const r of rows) if (!out.has(r.source)) out.set(r.source, r.id);
+  // A Studio video's scene clips (a video carousel) aren't its rendered video.
+  for (const r of rows) if (!out.has(r.source) && !r.carousel) out.set(r.source, r.id);
   return out;
 }
 
@@ -353,7 +378,7 @@ export async function episodeContent(user: User, episodeId: string): Promise<Epi
   }
   const present = new Set([...visible.map((g) => `generation:${g.id}`), ...designs.map((d) => `design:${d.id}`), ...studio.map((p) => `studio:${p.id}`)]);
   return {
-    items: links.filter((l) => present.has(`${l.kind}:${l.itemId}`)).map((l) => ({ kind: l.kind as EpisodeItemKind, id: l.itemId, role: l.role as ItemRole })),
+    items: links.filter((l) => present.has(`${l.kind}:${l.itemId}`)).map((l) => ({ kind: l.kind as EpisodeItemKind, id: l.itemId, role: l.role as ItemRole, platform: l.platform })),
     generations: visible,
     designs,
     designImages,

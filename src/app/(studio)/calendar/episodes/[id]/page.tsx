@@ -30,7 +30,7 @@ export default async function EpisodePage({ params }: PageProps<"/calendar/episo
       series={series.map((s) => ({ id: s.id, name: s.name, color: s.color }))}
       cover={coverOf(content)}
       has={{ video: linked("video"), thumbnail: linked("thumbnail") }}
-      content={<EpisodeContent episodeId={episode.id} content={content} />}
+      content={<EpisodeContent episodeId={episode.id} content={content} platforms={episode.platforms} />}
       publishing={publishing}
     />
   );

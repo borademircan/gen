@@ -22,6 +22,7 @@ import { deleteObject, extForContentType, putObject, readObject } from "@/lib/st
 import { startSocial } from "@/lib/social/runner";
 import { startStats } from "@/lib/social/stats";
 import { hasUnfilledWaits, pendingWaits, releaseFrom, waitersOf } from "@/lib/waits";
+import { notifyGeneration } from "@/lib/notifications";
 
 const { generations, models, assets, spendLedger, characters } = schema;
 
@@ -57,6 +58,7 @@ async function markFailed(id: string, error: string) {
     .returning({ id: generations.id });
   if (!changed.length) return;
   console.warn(`[worker] ${id} failed: ${error}`);
+  await notifyGeneration(id);
   // Jobs waiting on this one's output can't go ahead (and aren't charged); nor can theirs.
   for (const w of await waitersOf(id)) await markFailed(w.generationId, w.failMessage);
 }
@@ -251,6 +253,7 @@ async function finalizeTraining(gen: Generation, model: Model, res: ProviderResu
     if (c.loraStorageKey && c.loraStorageKey !== key) await deleteObject(c.loraStorageKey); // keep only the latest
     await db().update(generations).set({ status: "succeeded", completedAt: new Date() }).where(eq(generations.id, gen.id));
     console.info(`[worker] ${gen.id} training done for character ${t.characterId} (${data.length} bytes)`);
+    await notifyGeneration(gen.id);
   } catch (e) {
     await markFailed(gen.id, `Storing the trained weights failed: ${msg(e)}`);
   }
@@ -436,6 +439,7 @@ async function finalize(gen: Generation, model: Model) {
       .where(eq(generations.id, gen.id));
     await releaseFrom(gen.id, markFailed);
     console.info(`[worker] ${gen.id} succeeded: ${outputs.length} output(s), cost ${costMicros} micro-USD`);
+    await notifyGeneration(gen.id);
   } catch (e) {
     await markFailed(gen.id, `Storing the output failed: ${msg(e)}`);
   }

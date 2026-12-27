@@ -66,21 +66,32 @@ export type ClaudeRun = {
   effort: "low" | "medium" | "high";
   /** Fast or Best for this call; the saved setting when left out (lib/claude-quality). */
   quality?: ClaudeQuality;
+  /** False: answer straight away, without thinking first (for Fast; Best always thinks). */
+  thinking?: false;
   /** Each top-level assistant message and tool-result message, in order. */
   onMessage?: (m: SDKMessage) => Promise<void>;
   /** Text as Claude writes it (turns on partial-message streaming). */
   onTextDelta?: (text: string) => void;
+  /** Claude's thinking as it thinks, before it writes (when the model shares it). */
+  onThinkingDelta?: (text: string) => void;
   /** Claude has started a call to one of the app's tools (name without the mcp__ prefix). */
   onToolStart?: (name: string) => void;
   /** Try this sign-in token instead of the saved one (the setup wizard tests a token before saving it). */
   oauthToken?: string;
   /** Stops the run (the person pressed Stop). What was said so far is returned, with `stopped`. */
   signal?: AbortSignal;
+  /** Gets the run's token usage when it ends (also on its result as `usage`). */
+  onUsage?: (u: ClaudeUsage) => void;
 };
+
+/** Tokens a run used (input counts what wasn't read from the prompt cache), and what it would cost at API prices. */
+export type ClaudeUsage = { input: number; cacheRead: number; cacheWrite: number; output: number; costUsd: number };
+export const addUsage = (a: ClaudeUsage, b: ClaudeUsage): ClaudeUsage => ({ input: a.input + b.input, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite, output: a.output + b.output, costUsd: a.costUsd + b.costUsd });
+export const noUsage = (): ClaudeUsage => ({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: 0 });
 
 export async function runClaude(
   run: ClaudeRun,
-): Promise<{ text: string; sessionId: string | null; stoppedEarly: boolean; stopped: boolean }> {
+): Promise<{ text: string; sessionId: string | null; stoppedEarly: boolean; stopped: boolean; usage?: ClaudeUsage }> {
   const abortController = new AbortController();
   run.signal?.addEventListener("abort", () => abortController.abort(), { once: true });
   mkdirSync(WORK_DIR, { recursive: true });
@@ -90,6 +101,7 @@ export async function runClaude(
   let text = "";
   let stoppedEarly = false;
   let failure: string | null = null;
+  let usage: ClaudeUsage | undefined;
 
   try {
     for await (const m of query({
@@ -97,7 +109,10 @@ export async function runClaude(
       options: {
         model: CLAUDE_MODEL,
         systemPrompt: run.systemPrompt,
-        effort: effortFor(run.quality ?? (await claudeQuality()), run.effort),
+        ...(await (async () => {
+          const quality = run.quality ?? (await claudeQuality());
+          return { effort: effortFor(quality, run.effort), ...(run.thinking === false && quality === "fast" ? { thinking: { type: "disabled" as const } } : {}) };
+        })()),
         maxTurns: run.maxTurns,
         cwd: WORK_DIR,
         env: await cliEnv(run.oauthToken),
@@ -109,7 +124,7 @@ export async function runClaude(
         skills: [],
         plugins: [],
         mcpServers: run.server ? { [run.server.name]: run.server.config } : {},
-        includePartialMessages: Boolean(run.onTextDelta || run.onToolStart),
+        includePartialMessages: Boolean(run.onTextDelta || run.onToolStart || run.onThinkingDelta),
         ...(run.resume ? { resume: run.resume } : {}),
         abortController,
       },
@@ -119,12 +134,16 @@ export async function runClaude(
       if (m.type === "stream_event" && !m.parent_tool_use_id) {
         const ev = m.event;
         if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") run.onTextDelta?.(ev.delta.text);
+        if (ev.type === "content_block_delta" && ev.delta.type === "thinking_delta") run.onThinkingDelta?.(ev.delta.thinking);
         if (ev.type === "content_block_start" && ev.content_block.type === "tool_use") {
           run.onToolStart?.(ev.content_block.name.replace(/^mcp__[^_]+__/, ""));
         }
       }
       if ((m.type === "assistant" || m.type === "user") && !m.parent_tool_use_id) await run.onMessage?.(m);
       if (m.type === "result") {
+        const u = m.usage as { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } | undefined;
+        usage = { input: u?.input_tokens ?? 0, cacheRead: u?.cache_read_input_tokens ?? 0, cacheWrite: u?.cache_creation_input_tokens ?? 0, output: u?.output_tokens ?? 0, costUsd: m.total_cost_usd ?? 0 };
+        run.onUsage?.(usage);
         if (m.subtype === "success") text = m.result;
         else if (m.subtype === "error_max_turns") stoppedEarly = true;
         else failure ??= `Claude Code stopped: ${m.errors?.join("; ") || m.subtype}`;
@@ -141,7 +160,7 @@ export async function runClaude(
     throw e;
   }
   if (failure) throw new InputError(failure);
-  return { text: text.trim(), sessionId, stoppedEarly, stopped: abortController.signal.aborted };
+  return { text: text.trim(), sessionId, stoppedEarly, stopped: abortController.signal.aborted, usage };
 }
 
 type ImageType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";

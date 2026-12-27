@@ -3,7 +3,7 @@ import { errorResponse } from "@/lib/api-errors";
 import { getCurrentUser } from "@/lib/auth";
 import { changeWebPage, deleteWebPage, getWebPage } from "@/lib/webpages/pages";
 
-// GET: the page's status. POST { instruction, quality?, rounds? }: a new page with that change. DELETE: remove it.
+// GET: the page's status. POST { instruction, quality?, rounds? }: a new page with that change. DELETE: remove it (with ?versions=all, every version of it).
 export async function GET(_req: Request, ctx: RouteContext<"/api/pages/[id]">) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
@@ -23,11 +23,12 @@ export async function POST(req: Request, ctx: RouteContext<"/api/pages/[id]">) {
   }
 }
 
-export async function DELETE(_req: Request, ctx: RouteContext<"/api/pages/[id]">) {
+export async function DELETE(req: Request, ctx: RouteContext<"/api/pages/[id]">) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   try {
-    await deleteWebPage(user, (await ctx.params).id);
+    // ?versions=all: the page with every version in its line.
+    await deleteWebPage(user, (await ctx.params).id, { allVersions: new URL(req.url).searchParams.get("versions") === "all" });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return errorResponse(e);

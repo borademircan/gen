@@ -6,6 +6,7 @@ import { episodeContent, getEpisode } from "@/lib/calendar";
 import { episodeText, type EpisodeFileNote } from "@/lib/episode-text";
 import { filesOf, place, safeName, type DownloadFile, type Row } from "@/lib/downloads";
 import { InputError } from "@/lib/generations";
+import { platformOf } from "@/lib/calendar-shared";
 
 const { series } = schema;
 
@@ -34,7 +35,8 @@ export async function episodeDownload(user: User, episodeId: string): Promise<{ 
   const files: DownloadFile[] = [];
   const notes: EpisodeFileNote[] = [];
   for (const item of content.items) {
-    const dir = `${root}${ROLE_DIR[item.role]}/`;
+    // A channel's own items (its own format) go in a folder for that channel.
+    const dir = `${root}${item.platform ? `${platformOf(item.platform)?.label ?? item.platform}/` : ""}${ROLE_DIR[item.role]}/`;
     let source: string | undefined;
     let label: string;
     let missing: string;

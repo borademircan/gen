@@ -10,6 +10,7 @@ import { DeckSidebar } from "./deck/deck-sidebar";
 import { loadChatData } from "./deck/load";
 import { StudioChat } from "./deck/studio-chat";
 import { JobAlerts } from "./job-alerts";
+import { NotificationAlerts } from "./notifications/notification-alerts";
 
 export default async function StudioLayout({ children }: LayoutProps<"/">) {
   const user = await requireUser();
@@ -25,6 +26,7 @@ export default async function StudioLayout({ children }: LayoutProps<"/">) {
         <DeckSidebar initialCollapsed={navCollapsed} projects={projects} spendToday={formatUsd(spend.todayMicros)} email={user.email} alerts={<JobAlerts />} />
       </Suspense>
       <StudioChat data={chatData}>{children}</StudioChat>
+      <NotificationAlerts />
     </div>
   );
 }

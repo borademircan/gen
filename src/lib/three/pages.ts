@@ -12,6 +12,7 @@ import { deleteObject, putObject, publicUrl, readObject } from "@/lib/storage";
 import { BLENDER_SYSTEM, extractPython, modelViewerHtml, runBlender, scriptTitle, skyFromRender, type BlenderRun } from "@/lib/three/blender";
 import { editRules, interactiveSystem, pageTitle, withThreeImports, type PageKind } from "@/lib/three/page";
 import { createUpload } from "@/lib/uploads";
+import { forgetNotifications, notifyPage } from "@/lib/notifications";
 
 // 3D pages: Claude writes an interactive three.js page from a prompt (on your Claude plan, so free).
 // It's written here in the app, in the background: the page shows "writing" until it's done. A change
@@ -146,13 +147,15 @@ function write(id: string, job: () => Promise<string>) {
     .then(async (html) => {
       await db().update(threePages).set({ html, title: pageTitle(html), status: "ready", error: null, updatedAt: new Date() }).where(eq(threePages.id, id));
       queueThumb(id);
+      void notifyPage("three", id);
     })
-    .catch((e: unknown) =>
-      db()
+    .catch(async (e: unknown) => {
+      await db()
         .update(threePages)
         .set({ status: "failed", error: (e instanceof Error ? e.message : String(e)).slice(0, 500), updatedAt: new Date() })
-        .where(eq(threePages.id, id)),
-    )
+        .where(eq(threePages.id, id));
+      await notifyPage("three", id);
+    })
     .catch((e: unknown) => console.error("[three] couldn't save page", id, e));
 }
 
@@ -482,6 +485,7 @@ export async function deleteThreePage(user: User, id: string): Promise<void> {
   const row = await own(user, id);
   if (!row) throw new InputError("3D page not found");
   await db().delete(threePages).where(eq(threePages.id, row.id));
+  await forgetNotifications([`three:${row.id}`]);
   if (row.engine === "blender") await Promise.all([deleteObject(modelKey(row.id)), row.renderKey ? deleteObject(row.renderKey) : null]).catch(() => {});
   if (row.thumbKey) await deleteObject(row.thumbKey).catch(() => {});
 }

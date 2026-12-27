@@ -7,16 +7,17 @@ import { Icon, IconButton, IconLink, Spinner, cn, type IconName } from "@/compon
 import { Modal } from "@/components/ui/overlay";
 import { ChatToggle } from "@/components/chat-toggle";
 import type { Design, DesignImage } from "@/lib/design";
-import { layerSchema, type DesignDoc, type Layer } from "@/lib/design-doc";
+import { duplicatePage, emptyPage, freshId, layerSchema, MAX_PAGES, pageCanvas, withCanvas, type DesignDoc, type Layer } from "@/lib/design-doc";
 import { postGeneration, useGenerationStreams } from "../use-generation-streams";
 import { CanvasPanel, LayerPanel, type Change } from "./design-panel";
+import { DesignThumb } from "./design-thumb";
 import { DesignView } from "./design-view";
 import { DESIGN_CHANGED } from "./design-events";
 import { PrivateToggle } from "../private-toggle";
 
 // The design editor: the canvas in the middle (drag to move, corner handles to resize, line ends
-// to drag), the layers on the left, the selected layer's settings on the right. Saves as you edit;
-// Export draws it to a PNG in the library.
+// to drag) with the design's pages under it, the layers on the left, the selected layer's settings
+// on the right. Saves as you edit; Export draws each page to a PNG in the library (a carousel's slides).
 
 type Box = { x: number; y: number; w: number; h: number };
 type Hist = { past: DesignDoc[]; now: DesignDoc; future: DesignDoc[]; key: string | null; at: number };
@@ -55,7 +56,12 @@ function round<T extends Record<string, number>>(o: T): T {
 
 export function DesignEditor({ design, library, imageUrls }: { design: Design; library: DesignImage[]; imageUrls: Record<string, string> }) {
   const [hist, setHist] = useState<Hist>({ past: [], now: design.doc, future: [], key: null, at: 0 });
-  const doc = hist.now;
+  const full = hist.now;
+  // The page being edited; undo can take pages away, so it's clamped to the ones there are.
+  const [pageWanted, setPage] = useState(0);
+  const page = Math.min(pageWanted, full.pages.length - 1);
+  const doc = useMemo(() => pageCanvas(full, page), [full, page]);
+  const multi = full.pages.length > 1;
   const [name, setName] = useState(design.name);
   const [sel, setSel] = useState<string | null>(null);
   const [images, setImages] = useState<Record<string, string>>(() => ({ ...Object.fromEntries(library.map((i) => [i.id, i.url])), ...imageUrls }));
@@ -73,16 +79,21 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
   const exporting = starting || Boolean(lastExport && lastExport.status !== "succeeded" && lastExport.status !== "failed");
 
   const docRef = useRef(doc);
+  const fullRef = useRef(full);
+  const pageRef = useRef(page);
   useEffect(() => {
     docRef.current = doc;
-  }, [doc]);
+    fullRef.current = full;
+    pageRef.current = page;
+  }, [doc, full, page]);
   const drag = useRef<Drag | null>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState({ w: 800, h: 800 });
 
   // ---------- Changes and undo ----------
 
-  const change: Change = useCallback((update, key) => {
+  /** A change to the whole design (its pages). */
+  const changeDoc = useCallback((update: (d: DesignDoc) => DesignDoc, key: string) => {
     setHist((h) => {
       const next = update(h.now);
       if (next === h.now) return h;
@@ -91,6 +102,17 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
       return { past: [...h.past.slice(1 - MAX_STEPS), h.now], now: next, future: [], key, at: now };
     });
   }, []);
+  /** A change to the page being edited. */
+  const change: Change = useCallback(
+    (update, key) =>
+      changeDoc((d) => {
+        const p = Math.min(pageRef.current, d.pages.length - 1);
+        const cur = pageCanvas(d, p);
+        const next = update(cur);
+        return next === cur ? d : withCanvas(d, p, next);
+      }, `p${pageRef.current}:${key}`),
+    [changeDoc],
+  );
   const undo = useCallback(() => setHist((h) => (h.past.length ? { past: h.past.slice(0, -1), now: h.past.at(-1)!, future: [h.now, ...h.future], key: null, at: 0 } : h)), []);
   const redo = useCallback(() => setHist((h) => (h.future.length ? { past: [...h.past, h.now], now: h.future[0], future: h.future.slice(1), key: null, at: 0 } : h)), []);
 
@@ -181,6 +203,53 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
     placeImage(img);
   }
 
+  // ---------- Pages ----------
+
+  const goTo = (i: number) => {
+    setPage(i);
+    setSel(null);
+  };
+
+  /** A blank page after the current one, with its background. */
+  const addPage = () => {
+    const at = pageRef.current + 1;
+    changeDoc((d) => {
+      if (d.pages.length >= MAX_PAGES) return d;
+      const fresh = emptyPage(freshId("page", new Set(d.pages.map((p) => p.id))), d.pages[pageRef.current]?.background);
+      return { ...d, pages: [...d.pages.slice(0, at), fresh, ...d.pages.slice(at)] };
+    }, `page-add:${Date.now()}`);
+    goTo(at);
+  };
+
+  const duplicateThisPage = () => {
+    if (fullRef.current.pages.length >= MAX_PAGES) return;
+    const r = duplicatePage(fullRef.current, pageRef.current, (type) => newId(type));
+    changeDoc(() => r.doc, `page-dup:${Date.now()}`);
+    goTo(r.index);
+  };
+
+  /** Moves the current page one place earlier (-1) or later (1). */
+  const movePage = (by: 1 | -1) => {
+    const i = pageRef.current;
+    const j = i + by;
+    if (j < 0 || j >= fullRef.current.pages.length) return;
+    changeDoc((d) => {
+      const pages = [...d.pages];
+      [pages[i], pages[j]] = [pages[j], pages[i]];
+      return { ...d, pages };
+    }, `page-move:${Date.now()}`);
+    setPage(j);
+  };
+
+  const removePage = () => {
+    const i = pageRef.current;
+    const p = fullRef.current.pages[i];
+    if (fullRef.current.pages.length < 2 || !p) return;
+    if (p.layers.length && !window.confirm(`Delete page ${i + 1} and its ${p.layers.length} layer${p.layers.length === 1 ? "" : "s"}? (Undo brings it back.)`)) return;
+    changeDoc((d) => ({ ...d, pages: d.pages.filter((_, j) => j !== i) }), `page-remove:${Date.now()}`);
+    goTo(Math.max(0, i - 1));
+  };
+
   // ---------- Saving and export ----------
 
   const saved = useRef(JSON.stringify({ name: design.name, doc: design.doc }));
@@ -188,7 +257,7 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
   const deleted = useRef(false);
   const saveNow = useCallback(async (): Promise<boolean> => {
     if (deleted.current) return false;
-    const body = JSON.stringify({ name: name.trim() || "Untitled design", doc: docRef.current });
+    const body = JSON.stringify({ name: name.trim() || "Untitled design", doc: fullRef.current });
     if (body === saved.current) return true;
     setSave({ state: "saving" });
     const res = await fetch(`/api/designs/${design.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body }).catch(() => null);
@@ -205,7 +274,7 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
   useEffect(() => {
     const t = setTimeout(() => void saveNow(), 700);
     return () => clearTimeout(t);
-  }, [doc, name, saveNow]);
+  }, [full, name, saveNow]);
 
   // The Assistant changed this design: load it (one step you can undo), so the next save doesn't put the old copy back.
   useEffect(() => {
@@ -372,6 +441,15 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
         e.preventDefault();
         return redo();
       }
+      if (e.key === "PageDown" || e.key === "PageUp") {
+        e.preventDefault();
+        const j = pageRef.current + (e.key === "PageDown" ? 1 : -1);
+        if (j >= 0 && j < fullRef.current.pages.length) {
+          setPage(j);
+          setSel(null);
+        }
+        return;
+      }
       if (!sel) return;
       if (mod && k === "d") {
         e.preventDefault();
@@ -417,7 +495,7 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
         <IconButton icon="trash" label="Delete this design" tip="bottom" variant="danger" onClick={deleteThis} />
         <IconButton icon="undo" label="Undo (⌘Z)" tip="bottom" variant="ghost" onClick={undo} disabled={!hist.past.length} />
         <IconButton icon="redo" label="Redo (⇧⌘Z)" tip="bottom" variant="ghost" onClick={redo} disabled={!hist.future.length} />
-        <IconButton icon="export" label="Export a PNG to the library" tip="bottom" variant="primary" onClick={exportPng} busy={exporting} disabled={exporting} />
+        <IconButton icon="export" label={multi ? `Export ${full.pages.length} PNGs (one per page) to the library` : "Export a PNG to the library"} tip="bottom" variant="primary" onClick={exportPng} busy={exporting} disabled={exporting} />
         <ChatToggle />
       </div>
       {(note || lastExport || starting) && (
@@ -425,8 +503,13 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
           {note && <span className="text-danger">{note}</span>}
           {lastExport?.status === "succeeded" && (
             <Link href={`/library/${lastExport.id}`} className="inline-flex items-center gap-1.5 font-medium text-ink underline-offset-2 hover:underline">
-              <Icon name="check" className="size-3.5 text-success" /> Exported. Open it in the library
+              <Icon name="check" className="size-3.5 text-success" /> Exported{lastExport.assets && lastExport.assets.length > 1 ? ` ${lastExport.assets.length} pages` : ""}. Open it in the library
             </Link>
+          )}
+          {lastExport?.status === "succeeded" && lastExport.assets.length > 1 && (
+            <a href={`/api/designs/${design.id}/pdf`} download className="inline-flex items-center gap-1.5 font-medium text-ink underline-offset-2 hover:underline">
+              <Icon name="export" className="size-3.5" /> Download as one PDF (a LinkedIn document carousel)
+            </a>
           )}
           {lastExport?.status === "failed" && <span className="text-danger">Export failed: {lastExport.error ?? "unknown error"}</span>}
           {exporting && (
@@ -449,8 +532,9 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
           <IconButton icon="image" label="Add an image" size="sm" variant="ghost" shape="square" tip="right" onClick={() => setPicker("add")} />
         </aside>
 
-        {/* Canvas */}
-        <div ref={stage} className="relative flex min-h-[420px] items-center justify-center overflow-hidden rounded-card border border-line bg-dots" onPointerDown={() => setSel(null)}>
+        {/* Canvas, with the pages under it */}
+        <div className="flex min-h-0 min-w-0 flex-col gap-2">
+        <div ref={stage} className="relative flex min-h-[420px] flex-1 items-center justify-center overflow-hidden rounded-card border border-line bg-dots" onPointerDown={() => setSel(null)}>
           <div
             className="relative shadow-float"
             style={{ width: s(doc.width), height: s(doc.height), backgroundImage: doc.background ? undefined : "repeating-conic-gradient(#8883 0 25%, transparent 0 50%)", backgroundSize: "20px 20px" }}
@@ -479,8 +563,20 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
             </div>
           </div>
           <span className="pointer-events-none absolute bottom-2 left-3 font-mono text-micro text-ink-faint tabular-nums">
+            {multi && `Page ${page + 1} of ${full.pages.length} · `}
             {doc.width}×{doc.height} · {Math.round(scale * 100)}%
           </span>
+        </div>
+        <PageStrip
+          doc={full}
+          page={page}
+          images={images}
+          onPick={goTo}
+          onAdd={addPage}
+          onDuplicate={duplicateThisPage}
+          onMove={movePage}
+          onRemove={removePage}
+        />
         </div>
 
         {/* Layers on top, the selected layer's (or the canvas's) settings below */}
@@ -518,7 +614,7 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
             </ul>
           </aside>
           <aside className="min-h-0 flex-1 overflow-y-auto rounded-card border border-line bg-surface-1/60">
-            {selected ? <LayerPanel key={selected.id} layer={selected} change={change} onPickImage={() => setPicker("replace")} /> : <CanvasPanel doc={doc} change={change} />}
+            {selected ? <LayerPanel key={selected.id} layer={selected} change={change} onPickImage={() => setPicker("replace")} /> : <CanvasPanel doc={doc} change={change} pageLabel={multi ? `Page ${page + 1}` : undefined} />}
           </aside>
         </div>
       </div>
@@ -545,6 +641,71 @@ export function DesignEditor({ design, library, imageUrls }: { design: Design; l
           </ul>
         </div>
       </Modal>
+    </div>
+  );
+}
+
+/** The design's pages in order: pick one to edit, add, duplicate, reorder or delete pages. */
+function PageStrip({
+  doc,
+  page,
+  images,
+  onPick,
+  onAdd,
+  onDuplicate,
+  onMove,
+  onRemove,
+}: {
+  doc: DesignDoc;
+  page: number;
+  images: Record<string, string>;
+  onPick: (i: number) => void;
+  onAdd: () => void;
+  onDuplicate: () => void;
+  onMove: (by: 1 | -1) => void;
+  onRemove: () => void;
+}) {
+  const full = doc.pages.length >= MAX_PAGES;
+  const h = 64;
+  const w = Math.max(28, Math.round((h * doc.width) / doc.height));
+  return (
+    <div className="flex shrink-0 items-center gap-2 rounded-card border border-line bg-surface-1/60 p-1.5">
+      <ol className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto p-0.5" aria-label="Pages">
+        {doc.pages.map((p, i) => (
+          <li key={p.id} className="shrink-0">
+            <button
+              type="button"
+              onClick={() => onPick(i)}
+              aria-current={i === page ? "page" : undefined}
+              title={p.name ?? `Page ${i + 1}`}
+              className={cn("relative block overflow-hidden rounded-control border bg-dots", i === page ? "border-accent-strong ring-1 ring-accent-strong" : "border-line hover:border-line-focus")}
+              style={{ width: w, height: h }}
+            >
+              <DesignThumb doc={doc} page={i} images={images} />
+              <span className="absolute bottom-0.5 left-0.5 rounded-sm bg-black/60 px-1 font-mono text-micro text-white tabular-nums">{i + 1}</span>
+            </button>
+          </li>
+        ))}
+        <li className="shrink-0">
+          <button
+            type="button"
+            onClick={onAdd}
+            disabled={full}
+            data-tip={full ? `Up to ${MAX_PAGES} pages` : "Add a page after this one"}
+            aria-label="Add a page"
+            className="flex items-center justify-center rounded-control border border-dashed border-line-strong text-ink-muted hover:border-line-focus hover:text-ink disabled:opacity-40"
+            style={{ width: w, height: h }}
+          >
+            <Icon name="plus" className="size-4" />
+          </button>
+        </li>
+      </ol>
+      <span className="flex shrink-0 items-center gap-0.5 border-l border-line pl-1.5">
+        <IconButton icon="left" label="Move page earlier" size="sm" variant="ghost" tip="top" onClick={() => onMove(-1)} disabled={page === 0} />
+        <IconButton icon="right" label="Move page later" size="sm" variant="ghost" tip="top" onClick={() => onMove(1)} disabled={page === doc.pages.length - 1} />
+        <IconButton icon="copy" label="Duplicate page" size="sm" variant="ghost" tip="top" onClick={onDuplicate} disabled={full} />
+        <IconButton icon="trash" label="Delete page" size="sm" variant="ghost" tip="top" onClick={onRemove} disabled={doc.pages.length < 2} />
+      </span>
     </div>
   );
 }

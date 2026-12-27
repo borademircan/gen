@@ -3,19 +3,20 @@ import { eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { snapshotHtml } from "@/lib/animation/render";
 import { makeMusic } from "@/lib/animation/voice";
-import { designAssetIds, designDocSchema, designHtml } from "@/lib/design-doc";
+import { designAssetIds, designDocSchema, designHtml, pageCanvas } from "@/lib/design-doc";
 import { refreshSecrets } from "@/lib/secrets";
 import { readObject } from "@/lib/storage";
-import { bridgeFrames, probeSeconds, renderStudio, type StudioMedia } from "@/lib/studio-render";
+import { bridgeFrames, probeSeconds, renderStudio, splitScenes, type StudioMedia } from "@/lib/studio-render";
 import { MAX_SCENE_S, MIN_SCENE_S, RATIOS, RESOLUTIONS, sceneSchema, timelineSchema, type Scene, type Sound, type Timeline } from "@/lib/studio-timeline";
 import type { ModelProvider, ProviderResult } from "./types";
 
 // Studio jobs run inside the worker (like Animation, so a restart loses one in progress), free:
-// - studio-render joins the timeline's scenes with ffmpeg (lib/studio-render);
+// - studio-render joins the timeline's scenes with ffmpeg (lib/studio-render), or with `carousel`
+//   then cuts the result into one clip per scene;
 // - studio-music makes instrumental music for a sound lane (ElevenLabs Music through fal);
 // - studio-frames draws the last frame of one scene and the first of the next, which a video
 //   model then uses as the start and end of a scene generated to go between them;
-// - design-render draws a design's layers to a PNG (lib/design-doc).
+// - design-render draws each page of a design to a PNG (lib/design-doc).
 
 type Made = ProviderResult["outputs"];
 const jobs = new Map<string, { done: false } | { done: true; outputs: Made } | { done: true; error: string }>();
@@ -62,10 +63,15 @@ async function make(inputs: Record<string, unknown>, signal: AbortSignal): Promi
   if (!parsed.success) throw new Error("This render's timeline is damaged. Render it again from Studio.");
   const t = parsed.data;
   const r = await renderStudio(t, await loadMedia(t.scenes, t.sounds), signal);
+  if (inputs.carousel) {
+    // One clip per scene, in order: a video carousel's slides.
+    const clips = await splitScenes(r.video, t, signal);
+    return clips.map((c) => ({ data: c.video, contentType: "video/mp4", width: r.width, height: r.height, durationS: Math.max(1, Math.round(c.seconds)) }));
+  }
   return [{ data: r.video, contentType: "video/mp4", width: r.width, height: r.height, durationS: Math.max(1, Math.round(r.seconds)) }];
 }
 
-/** A design (lib/design-doc): its layers drawn by the browser to one PNG, its images inlined. */
+/** A design (lib/design-doc): each page drawn by the browser to a PNG, in page order, its images inlined. */
 async function drawDesign(raw: unknown): Promise<Made> {
   const parsed = designDocSchema.safeParse(raw);
   if (!parsed.success) throw new Error("This design is damaged. Export it again from the design.");
@@ -74,8 +80,13 @@ async function drawDesign(raw: unknown): Promise<Made> {
   const rows = ids.length ? await db().select().from(schema.assets).where(inArray(schema.assets.id, ids)) : [];
   const src = new Map<string, string>();
   for (const r of rows) src.set(r.id, `data:${r.contentType};base64,${(await readObject(r.storageKey)).toString("base64")}`);
-  const png = await snapshotHtml(designHtml(d, (id) => src.get(id)), d.width, d.height, { transparent: !d.background });
-  return [{ data: png, contentType: "image/png", width: d.width, height: d.height }];
+  const out: Made = [];
+  for (const i of d.pages.keys()) {
+    const page = pageCanvas(d, i);
+    const png = await snapshotHtml(designHtml(page, (id) => src.get(id)), d.width, d.height, { transparent: !page.background });
+    out.push({ data: png, contentType: "image/png", width: d.width, height: d.height });
+  }
+  return out;
 }
 
 /**

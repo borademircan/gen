@@ -1,8 +1,10 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChatPanelContext } from "@/components/chat-toggle";
+import { OPEN_CHAT } from "@/lib/notifications-shared";
+import { useChatPresence } from "../use-chat-presence";
 import { Button, Icon, IconButton, cn, type IconName } from "@/components/ui";
 import { useAssistant } from "../assistant";
 import { ChatBox } from "./chat-box";
@@ -44,10 +46,30 @@ export function StudioChat({ data, children }: { data: ChatData; children: React
   }, []);
   const toggle = useCallback(() => (pinned ? setBeside : setOver)((o) => !o), [pinned]);
   const panel = useMemo(() => ({ open: chatOpen, busy: a.busy, toggle, inHeader }), [chatOpen, a.busy, toggle, inHeader]);
+  // Home shows its own chat (deck.tsx says when it's on screen there).
+  useChatPresence(a.session?.id, chatOpen && path !== "/");
   const [expanded, setExpanded] = useState(false);
   const [notes, setNotes] = useState<Note[]>([]);
   const noteId = useRef(0);
   const sideWidth = useSideWidth(docked ? 300 : 320);
+
+  // A link with ?chat=<id> (a chat notification): open the chat column on that chat, then drop it from the address.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get("chat");
+    if (!id) return;
+    url.searchParams.delete("chat");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    // After this render's listeners (below, and the chat's own) are in place.
+    const t = setTimeout(() => window.dispatchEvent(new CustomEvent(OPEN_CHAT, { detail: id })), 0);
+    return () => clearTimeout(t);
+  }, [path]);
+  // Opening a chat from a notification also opens the chat column.
+  useEffect(() => {
+    const open = () => (pinned ? setBeside : setOver)(true);
+    window.addEventListener(OPEN_CHAT, open);
+    return () => window.removeEventListener(OPEN_CHAT, open);
+  }, [pinned]);
 
   const onNote = useCallback((text: string, icon: IconName) => {
     noteId.current += 1;

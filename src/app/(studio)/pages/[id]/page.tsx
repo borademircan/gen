@@ -6,8 +6,8 @@ import { getWebPage, listWebPages, webPageHtml, type WebPage } from "@/lib/webpa
 import { Icon, IconLink, Notice, PageHeader, Spinner, cn } from "@/components/ui";
 import { RefreshWhileWriting } from "../../3d/refresh-while-writing";
 import { PageActions } from "./page-actions";
-import { WebFrame } from "./web-frame";
 import { PrivateToggle } from "../../private-toggle";
+import { AgentBuildView } from "./agent-build";
 
 const span = (seconds: number) => {
   const s = Math.max(0, seconds);
@@ -74,25 +74,29 @@ export default async function WebPageView({ params }: PageProps<"/pages/[id]">) 
       </div>
       <PageHeader title={page.title} description={<span className="line-clamp-2">{page.parentId ? `Revision: ${page.prompt}` : page.prompt}</span>} />
       <RefreshWhileWriting active={page.status === "pending"} />
-      {page.status === "pending" && (
-        <div className="flex h-[60vh] flex-col items-center justify-center gap-3 rounded-card border border-dashed border-line-strong text-ink-muted">
-          <Spinner className="size-6" />
-          <p className="text-body text-ink">{page.progress?.step ?? "Starting…"}</p>
-          {page.progress && <ProgressLine p={page.progress} />}
-          <p className="text-caption text-ink-faint">Usually a minute or two, plus a minute or two for each fix round.</p>
-        </div>
-      )}
       {page.status === "failed" && (
         <Notice tone="danger" title="The page wasn't made">
           {page.error ?? "Something went wrong."}
         </Notice>
       )}
-      {html && (
-        <>
-          <WebFrame srcDoc={framedWebPage(html)} title={page.title} />
-          <PageActions id={page.id} title={page.title} />
-        </>
+      {/* One frame for the agents building it live and for the finished page, so fullscreen carries on from one to the other. */}
+      {(page.status === "pending" || html) && (
+        <AgentBuildView
+          id={page.id}
+          title={page.title}
+          pending={page.status === "pending"}
+          finalDoc={html ? framedWebPage(html) : null}
+          fallback={
+            <div className="flex h-[60vh] flex-col items-center justify-center gap-3 rounded-card border border-dashed border-line-strong text-ink-muted">
+              <Spinner className="size-6" />
+              <p className="text-body text-ink">{page.progress?.step ?? "Starting…"}</p>
+              {page.progress && <ProgressLine p={page.progress} />}
+              <p className="text-caption text-ink-faint">Usually a minute or two, plus a minute or two for each fix round.</p>
+            </div>
+          }
+        />
       )}
+      {html && <PageActions id={page.id} title={page.title} />}
     </div>
   );
 }

@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { renderTransparentFrames, snapshotHtml } from "@/lib/animation/render";
-import { effectCorners, FPS, outputSize, overlap, titleCardHtml, totalLength, xfadeName, type Scene, type Timeline } from "@/lib/studio-timeline";
+import { effectCorners, FPS, outputSize, overlap, sceneCuts, titleCardHtml, totalLength, xfadeName, type Scene, type Timeline } from "@/lib/studio-timeline";
 import { laneLevels, laneVolumeFilter } from "@/lib/studio-sound";
+import { parseLufs, RENDER_PEAK, renderGainDb } from "@/lib/loudness";
 
 // Renders a Studio timeline to MP4 with ffmpeg: every scene is scaled to the output size (fitted,
 // with black bars where the shape differs), given a sound track (its own, or silence), then joined
@@ -259,7 +260,76 @@ export async function renderStudio(
       "-t", n(len), "-movflags", "+faststart", out,
     );
     await run("ffmpeg", args, signal);
-    return { video: await readFile(out), seconds: totalLength(t), width: W, height: H };
+    return { video: await readFile(await atRenderLoudness(out, work, signal)), seconds: totalLength(t), width: W, height: H };
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The finished video with its sound at the level platforms play (RENDER_LUFS), up or down as one
+ * gain, so the mix keeps its balance; a limiter keeps the peaks under RENDER_PEAK. Quiet sources
+ * (cloned voices, uploads, talking clips) otherwise leave a whole video far too quiet. The picture
+ * is copied as it is. Returns the file to use (the same one when it's already at the level).
+ */
+async function atRenderLoudness(file: string, work: string, signal?: AbortSignal): Promise<string> {
+  let gain = 0;
+  try {
+    // ebur128 writes its summary to stderr, which `run` only returns on failure: measure through a null output and read the log.
+    const log = await new Promise<string>((resolve, reject) => {
+      const p = spawn("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-map", "0:a:0", "-af", "ebur128", "-f", "null", "-"], { stdio: ["ignore", "ignore", "pipe"] });
+      let err = "";
+      p.stderr.on("data", (d) => (err += d));
+      const stop = () => p.kill("SIGKILL");
+      signal?.addEventListener("abort", stop);
+      p.on("error", reject);
+      p.on("close", (code) => {
+        signal?.removeEventListener("abort", stop);
+        if (signal?.aborted) reject(new Error("Cancelled"));
+        else if (code === 0) resolve(err);
+        else reject(new Error("couldn't measure the sound"));
+      });
+    });
+    gain = renderGainDb(parseLufs(log));
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    console.warn(`[studio] kept the sound as mixed: ${e instanceof Error ? e.message : e}`);
+    return file;
+  }
+  if (!gain) return file;
+  const out = path.join(work, "out-level.mp4");
+  // prettier-ignore
+  await run("ffmpeg", [
+    "-y", "-v", "error", "-i", file, "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy",
+    "-af", `volume=${gain}dB,alimiter=limit=${RENDER_PEAK}:level=0:latency=1`,
+    "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out,
+  ], signal);
+  return out;
+}
+
+/**
+ * A rendered video cut into one clip per scene (lib/studio-timeline sceneCuts), in order: the
+ * slides of a video carousel. Voice-overs, music and overlays stay exactly where they were in
+ * the whole video. Each clip is encoded again, so the cuts land on the frame.
+ */
+export async function splitScenes(video: Buffer, t: Timeline, signal?: AbortSignal): Promise<{ video: Buffer; seconds: number }[]> {
+  const work = await mkdtemp(path.join(tmpdir(), "gen-split-"));
+  try {
+    const whole = path.join(work, "whole.mp4");
+    await writeFile(whole, video);
+    const out: { video: Buffer; seconds: number }[] = [];
+    for (const [i, c] of sceneCuts(t).entries()) {
+      if (signal?.aborted) throw new Error("Cancelled");
+      const file = path.join(work, `scene-${i}.mp4`);
+      // prettier-ignore
+      await run("ffmpeg", [
+        "-y", "-v", "error", "-ss", n(c.start), "-i", whole, "-t", n(c.d),
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", String(FPS),
+        "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", file,
+      ], signal);
+      out.push({ video: await readFile(file), seconds: c.d });
+    }
+    return out;
   } finally {
     await rm(work, { recursive: true, force: true });
   }
