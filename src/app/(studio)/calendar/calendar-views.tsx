@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useSyncExternalStore, type DragEvent } from "react";
+import { createContext, useContext, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
 import { Badge, Button, Field, Icon, IconButton, Input, Textarea, cn } from "@/components/ui";
 import { Modal } from "@/components/ui/overlay";
+import { abBadge } from "@/lib/ab-tests-shared";
 import type { EpisodeThumb, EpisodeView, SeriesView } from "@/lib/calendar";
 import { CAPTION_PLATFORMS, SERIES_COLORS, captionsDone, dayLabel, missingParts, monthGrid, statusOf, today } from "@/lib/calendar-shared";
 import { DesignThumb } from "../designs/design-thumb";
@@ -38,6 +39,28 @@ function useAddEpisode() {
 const epLabel = (e: EpisodeView) => `Ep ${e.number}${e.title ? ` · ${e.title}` : ""}`;
 
 type Thumbs = { thumbs: Record<string, EpisodeThumb>; designImages: Record<string, string> };
+
+/** Episodes in A/B tests, by id: "Test 1 · A" badges (lib/ab-tests testBadges). */
+export type TestBadgeMap = Record<string, { test: number; side: "A" | "B"; testId: string }[]>;
+const TestBadgeContext = createContext<TestBadgeMap>({});
+export function TestBadgesProvider({ value, children }: { value: TestBadgeMap; children: ReactNode }) {
+  return <TestBadgeContext.Provider value={value}>{children}</TestBadgeContext.Provider>;
+}
+
+/** "Test 1 · A" for each test an episode is in. */
+function TestBadges({ id, className }: { id: string; className?: string }) {
+  const list = useContext(TestBadgeContext)[id];
+  if (!list?.length) return null;
+  return (
+    <span className={cn("flex flex-wrap gap-1", className)}>
+      {list.map((b) => (
+        <span key={`${b.test}-${b.side}`} title={`In A/B test ${b.test}, as version ${b.side}`} className="rounded-full bg-accent/20 px-1.5 text-micro font-medium whitespace-nowrap text-accent-strong">
+          {abBadge(b.test, b.side)}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 const SHORT: Record<string, string> = { instagram: "IG", facebook: "FB", threads: "TH", pinterest: "PI", tiktok: "TT", linkedin: "IN", youtube: "YT", youtube_shorts: "YS", snapchat: "SC" };
 
@@ -140,6 +163,7 @@ function EpisodeChip({ e, s, onDragStart, thumbs, designImages }: { e: EpisodeVi
         <span className="min-w-0 flex-1 truncate">{epLabel(e)}</span>
         <MissingDot e={e} />
       </span>
+      <TestBadges id={e.id} className="px-0.5" />
     </Link>
   );
 }
@@ -316,7 +340,10 @@ export function SeriesBoard({ series, thumbs, designImages, missingOnly }: { ser
                       </span>
                       {thumbs[e.id] ? <Thumb thumb={thumbs[e.id]} designImages={designImages} /> : <span className="aspect-video rounded-[4px] border border-dashed border-line" />}
                       <span className="min-w-0">
-                        <span className="block truncate text-body text-ink">{e.title || "Untitled episode"}</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-body text-ink">{e.title || "Untitled episode"}</span>
+                          <TestBadges id={e.id} className="shrink-0" />
+                        </span>
                         {e.mainIdea && <span className="block truncate text-caption text-ink-faint">{e.mainIdea}</span>}
                       </span>
                       <span className="flex gap-1.5" aria-label="What it has">
@@ -401,6 +428,7 @@ function GridTile({ e, s, thumb, designImages }: { e: EpisodeView; s: SeriesView
         </span>
       )}
       <span className="absolute top-1.5 left-1.5 size-2 rounded-full ring-1 ring-black/40" style={{ background: s.color }} />
+      <TestBadges id={e.id} className="absolute bottom-1.5 left-1.5" />
       {e.has.video && (
         <span className="absolute top-1 right-1 rounded-full bg-black/50 p-1 text-white">
           <Icon name="video" className="size-3 sm:size-3.5" />

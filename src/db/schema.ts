@@ -7,6 +7,7 @@ import {
   jsonb,
   pgTable,
   primaryKey,
+  real,
   text,
   timestamp,
   uniqueIndex,
@@ -687,6 +688,89 @@ export const socialPostStats = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.platform, t.account, t.remoteId] })],
+);
+
+/**
+ * A/B tests (lib/ab-tests.ts): two versions of a post on one platform, each side read at the same age.
+ * "trial": one episode with versions A and B (Instagram trial reels); "pairs": matched pairs of episodes,
+ * one gets A and the other B. The deciding metric can't change once the first post is out (lockedAt).
+ */
+export const abTests = pgTable(
+  "ab_tests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** Shown as "Test 1" on the calendar: one more than the person's last test. */
+    number: integer("number").notNull(),
+    name: text("name").notNull(),
+    question: text("question").notNull().default(""),
+    platform: text("platform", { enum: ["instagram", "linkedin"] }).notNull(),
+    kind: text("kind", { enum: ["trial", "pairs"] }).notNull(),
+    aLabel: text("a_label").notNull(),
+    bLabel: text("b_label").notNull(),
+    /** A key of lib/ab-tests-shared.ts AB_METRICS, and which way wins. */
+    metric: text("metric").notNull(),
+    better: text("better", { enum: ["higher", "lower"] }).notNull(),
+    /** Each side is read this long after it went out (72 for trials, 168 for day 7). */
+    readAfterHours: integer("read_after_hours").notNull(),
+    /** When the first post of the test went out; the metric is fixed from then on. */
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("ab_tests_user_number_idx").on(t.userId, t.number)],
+);
+
+/** One pair of a test: the episode that gets A and the one that gets B (the same episode in a trial). */
+export const abPairs = pgTable(
+  "ab_pairs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    testId: uuid("test_id")
+      .notNull()
+      .references(() => abTests.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    episodeA: uuid("episode_a").references(() => episodes.id, { onDelete: "set null" }),
+    episodeB: uuid("episode_b").references(() => episodes.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("ab_pairs_test_position_idx").on(t.testId, t.position), index("ab_pairs_a_idx").on(t.episodeA), index("ab_pairs_b_idx").on(t.episodeB)],
+);
+
+/**
+ * One side of a pair once its post is out: when it's due to be read, and the snapshot of its numbers at
+ * that age. The snapshot is written once and never overwritten by later totals; a number that couldn't
+ * be fetched is null, and the person may type it in (listed in `manual`).
+ */
+export const abResults = pgTable(
+  "ab_results",
+  {
+    pairId: uuid("pair_id")
+      .notNull()
+      .references(() => abPairs.id, { onDelete: "cascade" }),
+    side: text("side", { enum: ["A", "B"] }).notNull(),
+    /** The post this side is read from (kept when the post row goes), and its id on the platform. */
+    postId: uuid("post_id").references(() => socialPosts.id, { onDelete: "set null" }),
+    remoteId: text("remote_id"),
+    url: text("url"),
+    postedAt: timestamp("posted_at", { withTimezone: true }),
+    dueAt: timestamp("due_at", { withTimezone: true }),
+    /** The numbers at the read age, by metric key (lib/ab-tests-shared.ts); null = couldn't be had. */
+    metrics: jsonb("metrics").$type<Record<string, number | null>>(),
+    /** Metric keys the person typed in. */
+    manual: jsonb("manual").$type<string[]>().notNull().default([]),
+    /** When the snapshot was taken, and how old the post was then (hours). */
+    takenAt: timestamp("taken_at", { withTimezone: true }),
+    ageHours: real("age_hours"),
+    /** Why fetching failed, how often it was tried, and when to try next. */
+    error: text("error"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAt: timestamp("next_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.pairId, t.side] }), index("ab_results_next_idx").on(t.nextAt)],
 );
 
 // Shared team folders in the library.

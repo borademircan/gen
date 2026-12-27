@@ -3,7 +3,8 @@ import { EmptyState, PageHeader, cn } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { episodeThumbs, listSeries } from "@/lib/calendar";
 import { MONTH, missingParts, monthLabel, shiftMonth, today } from "@/lib/calendar-shared";
-import { GridView, MonthView, SeriesBoard, SeriesButton } from "./calendar-views";
+import { GridView, MonthView, SeriesBoard, SeriesButton, TestBadgesProvider } from "./calendar-views";
+import { testBadges } from "@/lib/ab-tests";
 
 // Calendar: your series and their episodes, on a month grid (by publish day), as a board (by series),
 // or as a three-across grid of thumbnails like an Instagram profile.
@@ -14,7 +15,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
   const view: View = sp.view === "series" || sp.view === "grid" ? sp.view : "month";
   const month = typeof sp.month === "string" && MONTH.test(sp.month) ? sp.month : today().slice(0, 7);
   const missing = sp.missing === "1";
-  const all = await listSeries(user);
+  const [all, badges] = await Promise.all([listSeries(user), testBadges(user)]);
   const { thumbs, designImages } = await episodeThumbs(user, all.flatMap((s) => s.episodes.map((e) => e.id)));
   const missingCount = all.reduce((n, s) => n + s.episodes.filter((e) => missingParts(e).length).length, 0);
   // With "Missing content" on: only episodes that still lack something (and, on the board, only their series).
@@ -35,6 +36,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
   );
 
   return (
+    <TestBadgesProvider value={badges}>
     <div className="space-y-5">
       <PageHeader
         icon="calendar"
@@ -95,5 +97,6 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
         </>
       )}
     </div>
+    </TestBadgesProvider>
   );
 }

@@ -21,6 +21,7 @@ import type { ImageInputs, StartImage, TalkInputs, TrainingInputs, TtsInputs, Vi
 import { deleteObject, extForContentType, putObject, readObject } from "@/lib/storage";
 import { startSocial } from "@/lib/social/runner";
 import { startStats } from "@/lib/social/stats";
+import { startAbTests } from "@/lib/ab-tests";
 import { hasUnfilledWaits, pendingWaits, releaseFrom, waitersOf } from "@/lib/waits";
 import { notifyGeneration } from "@/lib/notifications";
 
@@ -494,10 +495,11 @@ worker.on("failed", async (job, err) => {
 recover().catch((e) => console.error("[worker] recovery failed", e));
 const stopSocial = startSocial();
 const stopStats = startStats();
+const stopAbTests = startAbTests();
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, async () => {
-    await Promise.all([worker.close(), stopSocial(), stopStats()]);
+    await Promise.all([worker.close(), stopSocial(), stopStats(), stopAbTests()]);
     process.exit(0);
   });
 }
