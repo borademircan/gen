@@ -12,6 +12,7 @@ import { connectLinkedIn, createPost, escapeText, LinkedInError, linkedinLogin, 
 import { comment, connectInstagram, fbPhoto, igPublish, loginUrl, MetaError, NoAnswer, parseMeta } from "./meta";
 import { afterPublishError, backoff } from "./runner";
 import { localInput, mediaProblem, suggestedTime, textProblem, type MediaFile } from "./shared";
+import { accountVideos, connectTikTok, covers, publishOutcome, publishVideo, renewTikTok, stale, TikTokError, tiktokLogin, verifyAddress } from "./tiktok";
 import { accessToken, channelDays, channelVideos, connectYouTube, makePublic, uploadVideo, videoState, YouTubeError, youtubeLogin } from "./youtube";
 
 const files = mkdtempSync(path.join(tmpdir(), "gen-social-"));
@@ -348,6 +349,93 @@ describe("YouTube", () => {
     expect(mediaProblem("youtube_shorts", { ...f, width: 1920, height: 1080 })).toMatch(/wide/);
     expect(textProblem("youtube", { title: "a > b" })).toMatch(/</);
     expect(textProblem("linkedin", { text: "a > b" })).toBeNull();
+  });
+});
+
+describe("TikTok", () => {
+  const app = { id: "77", secret: "s" };
+  const ok = (data: unknown) => () => new Response(JSON.stringify({ code: 0, message: "OK", data }));
+  const no = (code: number) => () => new Response(JSON.stringify({ code, message: "no" }));
+  const inTurn = (...steps: (() => Response)[]) => {
+    const calls: { url: string; body: Record<string, unknown>; headers: Record<string, string> }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, body: init.body ? JSON.parse(String(init.body)) : {}, headers: init.headers as Record<string, string> });
+      return steps[calls.length - 1]();
+    }));
+    return calls;
+  };
+  const signIn = { access_token: "a", refresh_token: "r", expires_in: 86400, refresh_token_expires_in: 31536000, open_id: "o1" };
+  const scope = new URL(tiktokLogin(app, "https://x/cb/", "st")).searchParams.get("scope")!;
+
+  it("connects an account, and refuses one without every permission", async () => {
+    const calls = inTurn(ok({ ...signIn, scope }), ok({ username: "bora" }));
+    const [c] = await connectTikTok(app, "https://x/cb/", "code");
+    expect(c).toMatchObject({ remoteId: "o1", name: "@bora" });
+    expect(stale(JSON.parse(c.token))).toBe(false);
+    expect(calls[0].body).toMatchObject({ client_id: "77", auth_code: "code", redirect_uri: "https://x/cb/" });
+    expect(calls[1].headers["access-token"]).toBe("a");
+    inTurn(ok({ ...signIn, scope: "user.info.basic" }));
+    await expect(connectTikTok(app, "https://x/cb/", "code")).rejects.toThrow(/permission/);
+  });
+  it("keeps the new refresh token, and sees one that ended", async () => {
+    inTurn(ok({ ...signIn, refresh_token: "r2" }));
+    expect((await renewTikTok(app, "r")).tokens.refresh).toBe("r2");
+    inTurn(no(40105));
+    await expect(renewTikTok(app, "r")).rejects.toMatchObject({ badToken: true });
+  });
+  it("has its address checked once, and says when TikTok can't", async () => {
+    const prefix = "https://gen.example.com/api/social/media/";
+    let calls = inTurn(ok({ url_property_info_list: [{ property_type: 2, url: prefix, property_status: 1 }] }));
+    await verifyAddress(app);
+    expect(calls).toHaveLength(1);
+    calls = inTurn(ok({}), ok({}), ok({ url_property_info: { property_type: 2, url: prefix, property_status: 2 } }));
+    await expect(verifyAddress(app)).rejects.toThrow(/Verify your domain/);
+    expect(calls[1].body.url_property_meta).toEqual({ property_type: 2, url: prefix });
+  });
+  it("counts a checked domain for its subdomains only", () => {
+    const p = { type: 1, url: "example.com", verified: true };
+    expect(covers(p, "https://gen.example.com/a/")).toBe(true);
+    expect(covers(p, "https://badexample.com/a/")).toBe(false);
+    expect(covers({ ...p, verified: false }, "https://example.com/a/")).toBe(false);
+  });
+  it("posts with what the account has turned off, and never twice on a guess", async () => {
+    const off = { disable_comment: false, disable_duet: true, disable_stitch: false };
+    const post = () => publishVideo({ token: "t" }, "o1", { url: "https://x/v.mp4", caption: "Hi", altered: true, off });
+    const calls = inTurn(ok({ share_id: "s1" }));
+    expect(await post()).toBe("s1");
+    expect(calls[0].body.post_info).toEqual({ caption: "Hi", is_ai_generated: true, ...off });
+    const failed = async (step: () => Response) => {
+      inTurn(step);
+      return afterPublishError("tiktok", await post().catch((e: unknown) => e));
+    };
+    expect(await failed(no(40002))).toBe("failed");
+    expect(await failed(no(40100))).toBe("retry");
+    expect(await failed(no(50000))).toBe("check");
+    expect(await failed(ok({}))).toBe("check");
+    expect(new TikTokError("x", 40002, 200).passing).toBe(false);
+  });
+  it("tells a post that is out from one on its way", async () => {
+    inTurn(ok({ status: "PUBLISH_COMPLETE" }), ok({ status: "PUBLISH_COMPLETE", post_ids: ["9"] }), ok({ status: "FAILED", reason: "spam_risk" }), ok({ status: "PROCESSING_DOWNLOAD" }));
+    const ask = () => publishOutcome({ token: "t" }, "o1", "s1");
+    expect(await ask()).toMatchObject({ state: "out", postId: null });
+    expect(await ask()).toMatchObject({ state: "out", postId: "9" });
+    expect(await ask()).toMatchObject({ state: "error", detail: "it sees the post as spam" });
+    expect(await ask()).toMatchObject({ state: "working" });
+  });
+  it("reads videos page by page", async () => {
+    const v = (id: string) => ({ item_id: id, create_time: 1798000000, caption: "One\nTwo", video_views: 5, average_time_watched: 3.862 });
+    const calls = inTurn(ok({ videos: [v("1")], has_more: true, cursor: 123 }), ok({ videos: [v("2")], has_more: false }));
+    const videos = await accountVideos({ token: "t" }, "o1", 50);
+    expect(videos.map((x) => x.id)).toEqual(["1", "2"]);
+    expect(videos[0]).toMatchObject({ title: "One", metrics: { views: 5, avgWatchS: 3.9 } });
+    expect(new URL(calls[1].url).searchParams.get("cursor")).toBe("123");
+  });
+  it("takes videos of 3 seconds to 10 minutes and captions up to 2,200 characters", () => {
+    const f: MediaFile = { type: "video", contentType: "video/mp4", width: 1080, height: 1920, durationS: 60, bytes: 1000 };
+    expect(mediaProblem("tiktok", f)).toBeNull();
+    expect(mediaProblem("tiktok", { ...f, type: "image" })).toMatch(/videos/);
+    expect(mediaProblem("tiktok", { ...f, durationS: 601 })).toMatch(/10 minutes/);
+    expect(textProblem("tiktok", { caption: "a".repeat(2201) })).toMatch(/2,200/);
   });
 });
 

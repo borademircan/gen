@@ -59,26 +59,26 @@ export async function postableMedia(userId: string, episodeId: string, platform:
 const copyKeys = (postId: string) => ({ image: `social/${postId}.jpg`, cover: `social/${postId}-cover.jpg` });
 
 /** Instagram only takes JPEG (up to 8 MB and 1440 wide), so images go out as a copy in that form. */
-export const jpegBytes = async (from: Asset): Promise<Buffer> =>
+export const jpegBytes = async (from: Asset, width = 1440, height = 2560): Promise<Buffer> =>
   sharp(await readObject(from.storageKey))
     .rotate()
-    .resize({ width: 1440, height: 2560, fit: "inside", withoutEnlargement: true })
+    .resize({ width, height, fit: "inside", withoutEnlargement: true })
     .flatten({ background: "#ffffff" })
     .toColourspace("srgb")
     .jpeg({ quality: 92 })
     .toBuffer();
 
-async function jpegCopy(from: Asset, key: string): Promise<string> {
-  await putObject(key, await jpegBytes(from), "image/jpeg");
+async function jpegCopy(from: Asset, key: string, ...size: [number, number] | []): Promise<string> {
+  await putObject(key, await jpegBytes(from, ...size), "image/jpeg");
   return mediaLink(key);
 }
 
-/** Links Meta can fetch the post's files from. A tall thumbnail becomes the Reel's cover. */
+/** Links Meta and TikTok can fetch the post's files from. A tall thumbnail becomes the cover of a Reel or a TikTok. */
 export async function outFile(postId: string, platform: SocialPlatform, m: { main: Asset; cover: Asset | null }): Promise<OutFile> {
   const keys = copyKeys(postId);
   if (m.main.type === "image") return { type: "image", url: await jpegCopy(m.main, keys.image) };
-  const tall = platform === "instagram" && m.cover?.width && m.cover.height && m.cover.height > m.cover.width;
-  return { type: "video", url: mediaLink(m.main.storageKey), coverUrl: tall ? await jpegCopy(m.cover!, keys.cover) : undefined };
+  const tall = (platform === "instagram" || platform === "tiktok") && m.cover?.width && m.cover.height && m.cover.height > m.cover.width;
+  return { type: "video", url: mediaLink(m.main.storageKey), coverUrl: tall ? await jpegCopy(m.cover!, keys.cover, ...(platform === "tiktok" ? ([1080, 1920] as const) : [])) : undefined };
 }
 
 export async function dropCopies(postId: string): Promise<void> {

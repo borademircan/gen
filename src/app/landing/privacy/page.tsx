@@ -19,9 +19,9 @@ const SECTIONS: { title: string; items: React.ReactNode[] }[] = [
   {
     title: "What it reads",
     items: [
-      "Only accounts you connect yourself: YouTube, Instagram, a Facebook Page or LinkedIn.",
+      "Only accounts you connect yourself: YouTube, Instagram, a Facebook Page, LinkedIn or TikTok.",
       "The account's name and ID, so you can choose where to post.",
-      "From YouTube and Instagram: views, watch time, likes, comments, shares, follower counts and how many people followed or left, for the account and for its posts, with each post's title and link.",
+      "From YouTube, Instagram and TikTok: views, watch time, likes, comments, shares, follower counts and how many people followed or left, for the account and for its posts, with each post's title and link.",
       "LinkedIn's numbers come only from an export file you import.",
     ],
   },

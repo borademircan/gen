@@ -10,7 +10,7 @@ import { accountState, APP_KEYS } from "./settings";
 export type PostingApp = { platform: AccountPlatform; ready: boolean; redirect: string };
 const TEXT = { success: "text-ink-muted", warning: "text-warning", danger: "text-danger", neutral: "text-ink-muted" };
 
-/** The Instagram accounts, Facebook Pages, LinkedIn profiles and YouTube channels episodes are posted to: a card per platform, with its app. */
+/** The Instagram accounts, Facebook Pages, LinkedIn profiles, YouTube channels and TikTok accounts episodes are posted to: a card per platform, with its app. */
 export function PostingAccounts({
   accounts,
   apps,

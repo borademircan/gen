@@ -123,6 +123,9 @@ export async function checkKey(name: SecretName, value: string): Promise<CheckRe
     case "YOUTUBE_APP":
       if (!YOUTUBE_APP.test(v)) return { ok: false, message: "Paste the client ID (it ends in .apps.googleusercontent.com) and the client secret with a colon between them: id:secret." };
       return { ok: null, message: "Saved. Google has no way to test it on its own: connecting your channel will." };
+    case "TIKTOK_APP":
+      if (!/^\w+:\w+$/.test(v)) return { ok: false, message: "Paste the App ID and the Secret with a colon between them: id:secret." };
+      return { ok: null, message: "Saved. TikTok has no way to test it on its own: connecting your account will." };
     case "INSTAGRAM_APP":
       if (!/^\d+:\w+(:\d+)?$/.test(v)) return { ok: false, message: "Paste the app ID, secret and configuration ID with colons between them: id:secret:configuration." };
       return { ok: null, message: "Saved. Instagram has no way to test it on its own: connecting your account will." };

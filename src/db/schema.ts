@@ -576,8 +576,8 @@ export const socialAccounts = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    platform: text("platform", { enum: ["instagram", "facebook", "linkedin", "youtube"] }).notNull(),
-    /** The platform's own id: the Instagram professional account, the Page, the LinkedIn member, or the YouTube channel. */
+    platform: text("platform", { enum: ["instagram", "facebook", "linkedin", "youtube", "tiktok"] }).notNull(),
+    /** The platform's own id: the Instagram professional account, the Page, the LinkedIn member, the YouTube channel, or the TikTok account. */
     remoteId: text("remote_id").notNull(),
     name: text("name").notNull(),
     tokenCipher: text("token_cipher").notNull(),
@@ -586,7 +586,7 @@ export const socialAccounts = pgTable(
     tokenExpiresAt: timestamp("token_expires_at", { withTimezone: true }),
     /** Meta refused the token: posting waits until the person connects again. */
     needsReconnect: boolean("needs_reconnect").notNull().default(false),
-    /** Analytics (Instagram and YouTube, fetched by the worker): last fetched, why the last try failed, and when to try next. */
+    /** Analytics (Instagram, YouTube and TikTok, fetched by the worker): last fetched, why the last try failed, and when to try next. */
     statsAt: timestamp("stats_at", { withTimezone: true }),
     statsError: text("stats_error"),
     statsNextAt: timestamp("stats_next_at", { withTimezone: true }).notNull().defaultNow(),
@@ -607,7 +607,7 @@ export const socialPosts = pgTable(
     episodeId: uuid("episode_id")
       .notNull()
       .references(() => episodes.id, { onDelete: "cascade" }),
-    platform: text("platform", { enum: ["instagram", "facebook", "linkedin", "youtube", "youtube_shorts"] }).notNull(),
+    platform: text("platform", { enum: ["instagram", "facebook", "linkedin", "youtube", "youtube_shorts", "tiktok"] }).notNull(),
     // Kept without its account when that is disconnected, so what went out stays on record.
     accountId: uuid("account_id").references(() => socialAccounts.id, { onDelete: "set null" }),
     scheduledAt: timestamp("scheduled_at", { withTimezone: true }).notNull(),
@@ -618,9 +618,9 @@ export const socialPosts = pgTable(
     attempts: integer("attempts").notNull().default(0),
     /** When the current step began, to give up on one that never ends. */
     stepAt: timestamp("step_at", { withTimezone: true }).notNull().defaultNow(),
-    /** What was uploaded before publishing: Instagram's container, LinkedIn's image or video, or YouTube's private video. */
+    /** What was uploaded before publishing: Instagram's container, LinkedIn's image or video, or YouTube's private video. TikTok's id for the post on its way. */
     containerId: text("container_id"),
-    /** YouTube: the person marked it as altered or AI-made content that looks real. */
+    /** YouTube and TikTok: the person marked it as altered or AI-made content that looks real. */
     altered: boolean("altered").notNull().default(false),
     /** The post's id on the platform, once it's out. */
     remoteId: text("remote_id"),
@@ -646,7 +646,7 @@ export const socialDays = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    platform: text("platform", { enum: ["instagram", "facebook", "linkedin", "youtube"] }).notNull(),
+    platform: text("platform", { enum: ["instagram", "facebook", "linkedin", "youtube", "tiktok"] }).notNull(),
     account: text("account").notNull(),
     /** YYYY-MM-DD, in UTC. */
     day: text("day").notNull(),
@@ -662,7 +662,7 @@ export const socialPostStats = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    platform: text("platform", { enum: ["instagram", "facebook", "linkedin", "youtube"] }).notNull(),
+    platform: text("platform", { enum: ["instagram", "facebook", "linkedin", "youtube", "tiktok"] }).notNull(),
     account: text("account").notNull(),
     remoteId: text("remote_id").notNull(),
     url: text("url"),

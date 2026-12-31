@@ -8,7 +8,7 @@ import { DayChart, LineChart, shortDay, Spark, type Point } from "./chart";
 import { ImportLinkedIn } from "./import-linkedin";
 
 const RANGES = [7, 28, 90];
-const PLATFORMS = ["instagram", "youtube", "linkedin"] as const;
+const PLATFORMS = ["instagram", "youtube", "tiktok", "linkedin"] as const;
 type Platform = (typeof PLATFORMS)[number];
 type Days = AccountStats["days"];
 type Metric = { key: keyof DayMetrics; label: string; icon: IconName; show?: (v: number) => string };
@@ -31,6 +31,12 @@ const METRICS: Record<Platform, Metric[]> = {
     { key: "interactions", label: "Interactions", icon: "heart" },
     { key: "newFollowers", label: "New subscribers", icon: "plus" },
   ],
+  tiktok: [
+    { key: "views", label: "Views", icon: "eye" },
+    { key: "interactions", label: "Interactions", icon: "heart" },
+    { key: "profileViews", label: "Profile visits", icon: "user" },
+    { key: "newFollowers", label: "New followers", icon: "plus" },
+  ],
   linkedin: [
     { key: "views", label: "Impressions", icon: "eye" },
     { key: "interactions", label: "Engagements", icon: "heart" },
@@ -41,6 +47,7 @@ const METRICS: Record<Platform, Metric[]> = {
 const FRESH: Record<Platform, string> = {
   instagram: "Fetched once a day. A day can be up to two days behind.",
   youtube: "Fetched once a day. YouTube splits views by day a few days late, so the newest ones come from the videos' own counters. Watch time, interactions and new subscribers wait for YouTube.",
+  tiktok: "Fetched once a day. TikTok gives each day one or two days late, and profile visits only for registered business accounts.",
   linkedin: "As fresh as the last file imported.",
 };
 
@@ -78,7 +85,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
   const mine = accounts.filter((a) => a.platform === tab);
   return (
     <div>
-      <PageHeader icon="chart" eyebrow="Manage" title="Analytics" description="How your posts do on Instagram, YouTube and LinkedIn. Days are in UTC." actions={<></>} className="mb-5" />
+      <PageHeader icon="chart" eyebrow="Manage" title="Analytics" description="How your posts do on Instagram, YouTube, TikTok and LinkedIn. Days are in UTC." actions={<></>} className="mb-5" />
       <div className="mb-(--space-section) flex flex-wrap items-center justify-between gap-3">
         <Tabs label="Platform" className="max-sm:[&>a]:px-2" value={tab} items={[{ value: "overview", label: "Overview", href: link("overview", range) }, ...PLATFORMS.map((p) => ({ value: p, label: SOCIAL[p].label, href: link(p, range) }))]} />
         <SubTabs label="Period" value={String(range)} items={RANGES.map((r) => ({ value: String(r), label: `${r} days`, href: link(tab, r, metric) }))} />
@@ -114,7 +121,7 @@ function Overview({ accounts, range }: { accounts: AccountStats[]; range: number
   const posts = accounts.flatMap((a) => a.posts);
   return (
     <div className="@container space-y-4">
-      <div className="grid gap-4 @2xl:grid-cols-3">
+      <div className="grid gap-4 @2xl:grid-cols-2 @5xl:grid-cols-4">
         {cards.map(({ p, a }) => (
           <Summary key={`${p}:${a?.account}`} platform={p} stats={a} range={range} />
         ))}

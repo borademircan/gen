@@ -5,9 +5,10 @@ import { linkedinPostId, readLinkedInExport } from "./linkedin-export";
 import { igFollowers, igFollows, igPosts, igPostStats, igTotals, MetaError, NoAnswer, type Auth, type IgPost } from "./meta";
 import { addDays, followerLine, latest, total } from "./numbers";
 import { accountPlatform, SOCIAL, type AccountPlatform, type DayMetrics, type PostMetrics, type SocialPlatform } from "./shared";
+import { accountDays, accountVideos } from "./tiktok";
 import { channelDays, channelVideos, videoUrl } from "./youtube";
 
-// Analytics: Instagram's and YouTube's numbers, fetched daily by the worker, and LinkedIn's, from the file it exports.
+// Analytics: Instagram's, YouTube's and TikTok's numbers, fetched daily by the worker, and LinkedIn's, from the file it exports.
 // Both are kept here, because Instagram drops most of its own after 90 days.
 
 const { socialAccounts, socialDays, socialPostStats, socialPosts, episodes } = schema;
@@ -157,26 +158,43 @@ export async function fetchYouTube(a: SocialAccount, now = new Date()): Promise<
   );
 }
 
+/** TikTok's days come up to two days late, and it keeps 60: all of them are asked for each time, in one call. */
+export async function fetchTikTok(a: SocialAccount, now = new Date()): Promise<void> {
+  const auth = await authOf(a);
+  const today = dayOf(now);
+  const { followers, days } = await accountDays(auth, a.remoteId, addDays(today, -59), addDays(today, -1));
+  const videos = await accountVideos(auth, a.remoteId, POSTS);
+  await save(
+    { userId: a.userId, platform: "tiktok", account: a.remoteId },
+    [...days.filter((d) => d.day !== today), { day: today, metrics: { followers } }],
+    videos.map(({ id, url, title, at, metrics }) => ({ remoteId: id, url, title, kind: "Video", postedAt: at, metrics })),
+  );
+}
+
+const FETCH = { instagram: fetchInstagram, youtube: fetchYouTube, tiktok: fetchTikTok };
+type Fetched = keyof typeof FETCH;
+const isFetched = (p: AccountPlatform): p is Fetched => p in FETCH;
+
 /** Fetches the next account that is due. False when none is. */
 export async function fetchNext(): Promise<boolean> {
   const due = db()
     .select({ id: socialAccounts.id })
     .from(socialAccounts)
-    .where(and(inArray(socialAccounts.platform, ["instagram", "youtube"]), eq(socialAccounts.needsReconnect, false), lte(socialAccounts.statsNextAt, sql`now()`)))
+    .where(and(inArray(socialAccounts.platform, Object.keys(FETCH) as Fetched[]), eq(socialAccounts.needsReconnect, false), lte(socialAccounts.statsNextAt, sql`now()`)))
     .orderBy(socialAccounts.statsNextAt)
     .limit(1)
     .for("update", { skipLocked: true });
   // Taken for an hour, which is also when it's tried again if it fails.
   const [a] = await db().update(socialAccounts).set({ statsNextAt: new Date(Date.now() + HOUR) }).where(inArray(socialAccounts.id, due)).returning();
-  if (!a) return false;
+  if (!a || !isFetched(a.platform)) return false;
   // Only while it's the same sign-in: one made meanwhile has already asked for a new fetch. (Postgres keeps finer times than JavaScript.)
   const set = (v: Partial<typeof socialAccounts.$inferInsert>) => db().update(socialAccounts).set(v).where(and(eq(socialAccounts.id, a.id), sql`date_trunc('milliseconds', ${socialAccounts.tokenAt}) = ${a.tokenAt.toISOString()}::timestamptz`));
   try {
-    await (a.platform === "youtube" ? fetchYouTube : fetchInstagram)(a);
+    await FETCH[a.platform](a);
     await set({ statsAt: new Date(), statsError: null, statsNextAt: new Date(Date.now() + DAY) });
   } catch (e) {
     const meta = e instanceof MetaError ? e : null;
-    const refused = meta && noPermission(meta);
+    const refused = a.platform === "instagram" && meta && noPermission(meta);
     const error = refused ? "Instagram hasn't allowed Gen to read insights" : e instanceof NoAnswer ? `${SOCIAL[a.platform].label} didn't answer` : meta ? meta.message.slice(0, 300) : "That failed on the server";
     await set({ statsError: error, ...(meta?.badToken ? { needsReconnect: true } : {}), ...(refused ? { statsNextAt: new Date(Date.now() + DAY) } : {}) });
     console.error(`[social] analytics of account ${a.id} failed: ${e instanceof Error ? e.message : String(e)}`);
@@ -234,7 +252,7 @@ export async function analytics(userId: string, range: number): Promise<AccountS
   ]);
   const episodeOf = new Map(sent.map((x) => [`${accountPlatform(x.platform)}:${statsId(x.platform, x.remoteId)}`, { id: x.id, title: x.title }]));
   const keys = new Map<string, { platform: AccountPlatform; account: string }>();
-  for (const a of accounts) if (a.platform === "instagram" || a.platform === "youtube") keys.set(`${a.platform}:${a.remoteId}`, { platform: a.platform, account: a.remoteId });
+  for (const a of accounts) if (isFetched(a.platform)) keys.set(`${a.platform}:${a.remoteId}`, { platform: a.platform, account: a.remoteId });
   for (const r of [...days, ...posts]) keys.set(`${r.platform}:${r.account}`, { platform: r.platform, account: r.account });
   keys.delete(`linkedin:${LINKEDIN_ACCOUNT}`);
   keys.set("linkedin", { platform: "linkedin", account: LINKEDIN_ACCOUNT });
@@ -257,7 +275,7 @@ export async function analytics(userId: string, range: number): Promise<AccountS
         title: r.title,
         kind: r.kind,
         postedAt: r.postedAt,
-        // LinkedIn's file and YouTube have no total, only its parts.
+        // LinkedIn's file, YouTube and TikTok have no total, only its parts.
         metrics: { ...r.metrics, interactions: r.metrics.interactions ?? sum(r.metrics.likes, r.metrics.comments, r.metrics.shares, r.metrics.saves) },
         episode: episodeOf.get(`${platform}:${r.remoteId}`) ?? null,
       })),
@@ -300,6 +318,7 @@ export async function analyticsForAgent(userId: string, range: number, platform?
       "posts are the latest ones kept (up to 50 fetched at a time), with their numbers since they went out, not for the period.",
       "Instagram: a day can still change for two days. Posts from before the account became professional have only likes and comments.",
       "YouTube: days come a few days late. viewsNotSplitByDayYet are the newest views, already in totals.views; the other numbers lack those days.",
+      "TikTok: days come one or two days late. Profile visits are given only for registered business accounts.",
       "LinkedIn: views are impressions, only as fresh as the last file imported, and it doesn't say who stopped following.",
       "A view isn't counted the same way on each platform, so don't add them up or rank platforms by them alone.",
     ],

@@ -6,10 +6,11 @@ import { InputError } from "@/lib/generations";
 import { refreshSecrets, seal, secret, unseal } from "@/lib/secrets";
 import { connectLinkedIn } from "./linkedin";
 import { accessToken, connectYouTube } from "./youtube";
+import { connectTikTok, readTokens, renewTikTok, stale, verifyAddress } from "./tiktok";
 import { connectFacebook, connectInstagram, MetaError, renewInstagram, type App, type Auth, type Connected } from "./meta";
 import { CANCELLABLE, SOCIAL, type AccountPlatform, type AccountView } from "./shared";
 
-// The Instagram accounts, Facebook Pages and LinkedIn profiles and YouTube channels each person connected (used by the app and the worker).
+// The Instagram accounts, Facebook Pages, LinkedIn profiles, YouTube channels and TikTok accounts each person connected (used by the app and the worker).
 
 const { socialAccounts, socialPosts } = schema;
 export type SocialAccount = typeof socialAccounts.$inferSelect;
@@ -17,12 +18,13 @@ export type SocialAccount = typeof socialAccounts.$inferSelect;
 /** The Meta app saved on the Keys page as id:secret, or id:secret:configuration for an app with Facebook Login for Business. */
 export async function appFor(platform: AccountPlatform): Promise<App | null> {
   await refreshSecrets();
-  const v = secret(({ instagram: "INSTAGRAM_APP", facebook: "FACEBOOK_APP", linkedin: "LINKEDIN_APP", youtube: "YOUTUBE_APP" } as const)[platform]);
+  const v = secret(({ instagram: "INSTAGRAM_APP", facebook: "FACEBOOK_APP", linkedin: "LINKEDIN_APP", youtube: "YOUTUBE_APP", tiktok: "TIKTOK_APP" } as const)[platform]);
   const [id, appSecret, configId] = v?.split(":") ?? [];
   return id && appSecret ? { id, secret: appSecret, configId } : null;
 }
 
-export const redirectUri = (platform: AccountPlatform) => `${env().APP_URL.replace(/\/$/, "")}/api/social/${platform}/callback`;
+/** TikTok only takes one that ends in a slash; Next.js sends that on to the same page without it. */
+export const redirectUri = (platform: AccountPlatform) => `${env().APP_URL.replace(/\/$/, "")}/api/social/${platform}/callback${platform === "tiktok" ? "/" : ""}`;
 
 /** Binds a token to its owner and account, so it can't be moved to another row. */
 const sealName = (a: { userId: string; platform: string; remoteId: string }) => `social:${a.userId}:${a.platform}:${a.remoteId}`;
@@ -38,12 +40,37 @@ export async function authOf(a: SocialAccount): Promise<Auth> {
       throw e;
     }
   }
+  if (a.platform === "tiktok") {
+    if (!app) throw new InputError("Save your TikTok app in Settings first");
+    return { token: await tiktokToken(app, a) };
+  }
   // Only graph.facebook.com is signed: not LinkedIn, nor Instagram's own login (no configuration).
   const signed = a.platform === "facebook" || (a.platform === "instagram" && app?.configId);
   return { token: unseal(sealName(a), a.tokenCipher), appSecret: signed ? app?.secret : undefined };
 }
 
-const CONNECT = { instagram: connectInstagram, facebook: connectFacebook, linkedin: connectLinkedIn, youtube: connectYouTube };
+/** TikTok's token for calls, renewed when its day is over. One at a time: the app and the worker share it, and renewing can end the old one. */
+async function tiktokToken(app: App, a: SocialAccount): Promise<string> {
+  const kept = readTokens(unseal(sealName(a), a.tokenCipher));
+  if (!stale(kept)) return kept.access;
+  try {
+    return await db().transaction(async (tx) => {
+      const [row] = await tx.select().from(socialAccounts).where(eq(socialAccounts.id, a.id)).for("update");
+      if (!row) throw new InputError("The account was disconnected");
+      const now = readTokens(unseal(sealName(row), row.tokenCipher));
+      if (!stale(now)) return now.access;
+      const { tokens, endsAt } = await renewTikTok(app, now.refresh);
+      // tokenAt stays: it marks when the person signed in.
+      await tx.update(socialAccounts).set({ tokenCipher: seal(sealName(row), JSON.stringify(tokens)), ...(endsAt ? { tokenExpiresAt: endsAt } : {}) }).where(eq(socialAccounts.id, a.id));
+      return tokens.access;
+    });
+  } catch (e) {
+    if (e instanceof MetaError && e.badToken) await db().update(socialAccounts).set({ needsReconnect: true }).where(eq(socialAccounts.id, a.id));
+    throw e;
+  }
+}
+
+const CONNECT = { instagram: connectInstagram, facebook: connectFacebook, linkedin: connectLinkedIn, youtube: connectYouTube, tiktok: connectTikTok };
 
 /** Finishes a sign-in at the platform. Returns the names of what was connected. */
 export async function connect(user: User, platform: AccountPlatform, code: string): Promise<string[]> {
@@ -59,12 +86,18 @@ export async function connect(user: User, platform: AccountPlatform, code: strin
       .values({ userId: user.id, platform, remoteId: c.remoteId, ...row })
       .onConflictDoUpdate({ target: [socialAccounts.userId, socialAccounts.platform, socialAccounts.remoteId], set: row });
   }
+  if (platform === "tiktok") {
+    // Done now rather than at the first post, while the person is here to fix it.
+    await verifyAddress(app).catch((e: unknown) => {
+      throw new InputError(`${found[0].name} is connected, but it can't post yet. ${e instanceof InputError ? e.message : `TikTok didn't check Gen's address: ${e instanceof Error ? e.message : String(e)}. Press Connect again to retry.`}`);
+    });
+  }
   return found.map((c) => c.name);
 }
 
 export async function listAccounts(user: User): Promise<AccountView[]> {
   const rows = await db().select().from(socialAccounts).where(eq(socialAccounts.userId, user.id)).orderBy(socialAccounts.platform, socialAccounts.createdAt);
-  return rows.map((a) => ({ id: a.id, platform: a.platform, name: a.name, needsReconnect: a.needsReconnect || (a.tokenExpiresAt !== null && a.tokenExpiresAt < new Date()), endsAt: a.platform === "linkedin" || a.platform === "youtube" ? (a.tokenExpiresAt?.toISOString() ?? null) : null }));
+  return rows.map((a) => ({ id: a.id, platform: a.platform, name: a.name, needsReconnect: a.needsReconnect || (a.tokenExpiresAt !== null && a.tokenExpiresAt < new Date()), endsAt: a.platform === "linkedin" || a.platform === "youtube" || a.platform === "tiktok" ? (a.tokenExpiresAt?.toISOString() ?? null) : null }));
 }
 
 /** Forgets an account and its token. Posts still waiting on it are cancelled with it. */

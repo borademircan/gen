@@ -147,10 +147,10 @@ export function PlatformPost({ platform, episodeId, publishOn, dirty, view }: Pr
                 <Input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
               </Field>
             </div>
-            {accountPlatform(platform) === "youtube" && (
+            {(accountPlatform(platform) === "youtube" || platform === "tiktok") && (
               <label className="flex items-start gap-2 text-caption text-ink-muted">
                 <input type="checkbox" checked={altered} onChange={(e) => setAltered(e.target.checked)} className="mt-0.5 accent-accent" />
-                It shows AI-made or altered people, places or events that look real (YouTube asks you to say so, and labels the video)
+                It shows AI-made or altered people, places or events that look real ({platform === "tiktok" ? "TikTok" : "YouTube"} asks you to say so, and labels the video)
               </label>
             )}
             <div className="flex flex-wrap gap-2">

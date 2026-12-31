@@ -39,9 +39,9 @@ Provider keys, the Claude sign-in token and the SMTP URL can be saved in the set
 - A key saved there replaces the same variable in `.env`. The app and worker pick changes up within about 15 seconds.
 - Each key is tested with a free call to its provider before it's saved; a key the provider refuses isn't stored. The last result shows when you open the key in Settings.
 
-## Posting to Instagram, Facebook, LinkedIn and YouTube
+## Posting to Instagram, Facebook, LinkedIn, YouTube and TikTok
 
-An episode's **Posts** tab posts it to your own Instagram account, Facebook Page, LinkedIn profile and YouTube channel, now or at a set time. Instagram and Facebook need your own Meta app, made once. The steps below follow Meta's docs of December 2026; its menus change often.
+An episode's **Posts** tab posts it to your own Instagram account, Facebook Page, LinkedIn profile, YouTube channel and TikTok account, now or at a set time. Instagram and Facebook need your own Meta app, made once. The steps below follow Meta's docs of December 2026; its menus change often.
 
 What you need: Gen on a public `https` address (Meta downloads each file from it, through a signed link that ends after two hours), an Instagram **professional** account (business or creator, public), and a Facebook **Page** (Meta has no way to post to a personal profile).
 
@@ -79,12 +79,24 @@ What you need: Gen on a public `https` address (Meta downloads each file from it
 - A channel has to be verified by phone for videos over 15 minutes. Gen sends files up to 1 GB.
 - Google allows a project 100 uploads a day by default, more than one person needs.
 
+**TikTok** needs your own app on TikTok's API for Business, not on TikTok for Developers: the rules there refuse tools that only post to your own accounts. TikTok's docs can't be read without a browser, so these steps come from other open-source projects (December 2026) and may differ in places:
+
+1. On [business-api.tiktok.com](https://business-api.tiktok.com/portal), register as a developer (with a company email and website), and send the *Accounts API Access Application Form* that its Accounts API docs link to.
+2. Create an app with the redirect address `https://<your address>/api/social/tiktok/callback/`, **with the slash at the end**. Under *Scope of permission → TikTok accounts*, tick *Account user*, *Get account media* and *Account post content*. Add a logo (up to 512 × 512): without one, connecting shows an error. TikTok reviews the app in a few days.
+3. In Gen, in the *Accounts* tab of Settings, save *TikTok app* as `id:secret`, then press **Connect** next to TikTok and leave every permission on.
+
+- TikTok downloads the video from Gen, and only from an address it knows is yours. Gen has it checked when you connect. If that doesn't work, verify your domain for the app on TikTok's site. With files on S3, verify the bucket's public address there yourself.
+- Gen posts videos (3 seconds to 10 minutes, up to 1 GB, 23 to 60 frames a second), with captions up to 2,200 characters, from a public account. TikTok takes up to 15 such posts a day. A tall thumbnail becomes the cover.
+- The first comment isn't posted: Gen says so, and you add it in the TikTok app.
+- A sign-in lasts a year. Settings shows the date; connect again before it.
+
 ### Analytics
 
 The Analytics page shows how your posts do, and each episode shows the numbers of its own posts.
 
 - **Instagram** is fetched once a day by the worker and kept, so the history outlives Instagram's own 90 days. It needs one more permission: add `instagram_manage_insights` to the Meta app's configuration (for an older app with Instagram login, `instagram_business_manage_insights`), then press **Connect again** in Settings.
 - **YouTube** is fetched once a day too, with nothing more to set up. YouTube splits its numbers by day a few days late; until then the newest views come from the videos' own counters.
+- **TikTok** is fetched once a day too, with nothing more to set up. Its days come one or two days late.
 - **LinkedIn** gives analytics by API only to registered companies, so a personal profile's numbers come from its export file: on LinkedIn's [Content analytics](https://www.linkedin.com/analytics/creator/content/) press *Export*, then *Import* on Gen's Analytics page. LinkedIn has to be in English (US).
 - An agent with a browser and a shell can do the LinkedIn part: connected to Gen (Settings → Connector), it exports the file and sends it to the link the `linkedin_analytics_upload` tool gives, which works for 15 minutes. LinkedIn's user agreement restricts automated access to its site, so whether an agent may press Export for you is your call.
 - Gen's assistant, and any agent connected to Gen, can read the same numbers with the `get_analytics` tool. They then go to the AI service behind that agent.

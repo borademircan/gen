@@ -1,8 +1,8 @@
-// Posting to Instagram, Facebook, LinkedIn and YouTube: the platforms, statuses and file rules. Plain functions, safe in
+// Posting to Instagram, Facebook, LinkedIn, YouTube and TikTok: the platforms, statuses and file rules. Plain functions, safe in
 // the browser, on the server and in the worker.
 
 /** What an account can be connected on. */
-export const ACCOUNT_PLATFORMS = ["instagram", "facebook", "linkedin", "youtube"] as const;
+export const ACCOUNT_PLATFORMS = ["instagram", "facebook", "linkedin", "youtube", "tiktok"] as const;
 export type AccountPlatform = (typeof ACCOUNT_PLATFORMS)[number];
 export const isAccountPlatform = (v: unknown): v is AccountPlatform => ACCOUNT_PLATFORMS.includes(v as AccountPlatform);
 
@@ -18,6 +18,7 @@ export const SOCIAL: Record<SocialPlatform, { label: string; account: string; te
   linkedin: { label: "LinkedIn", account: "LinkedIn profile", textField: "text" },
   youtube: { label: "YouTube", account: "YouTube channel", textField: "title" },
   youtube_shorts: { label: "YouTube Shorts", account: "YouTube channel", textField: "title" },
+  tiktok: { label: "TikTok", account: "TikTok account", textField: "caption" },
 };
 
 /** "check": the platform never answered the last call, so only the person can say if it went out. */
@@ -46,7 +47,7 @@ export type PostView = {
   url: string | null;
   error: string | null;
   commentError: string | null;
-  /** YouTube: marked as altered or AI-made content that looks real. */
+  /** YouTube and TikTok: marked as altered or AI-made content that looks real. */
   altered: boolean;
   /** How it's doing, once Analytics has numbers for it. */
   stats: PostMetrics | null;
@@ -72,6 +73,15 @@ export function mediaProblem(platform: SocialPlatform, f: MediaFile): string | n
     }
     return null;
   }
+  if (platform === "tiktok") {
+    if (f.type !== "video") return "Gen posts videos to TikTok, and this episode has an image";
+    if (!["video/mp4", "video/quicktime", "video/webm"].includes(f.contentType)) return "TikTok takes MP4, MOV and WebM videos";
+    if (f.durationS !== null && f.durationS < 3) return "TikTok takes videos of 3 seconds or more";
+    if (f.durationS !== null && f.durationS > 600) return "TikTok takes videos up to 10 minutes from other apps";
+    if (f.bytes !== null && f.bytes > 1024 * MB) return "TikTok takes videos up to 1 GB";
+    if (f.width && f.height && Math.min(f.width, f.height) < 360) return "TikTok takes videos of at least 360 pixels on each side";
+    return null;
+  }
   if (f.type === "video") {
     if (f.contentType !== "video/mp4") return `${label} takes MP4 videos; this one is ${f.contentType.replace("video/", "").toUpperCase()}`;
     if (platform === "instagram") {
@@ -94,8 +104,9 @@ export function mediaProblem(platform: SocialPlatform, f: MediaFile): string | n
   return null;
 }
 
-/** Why this platform won't take the text, or null. Only YouTube has rules the caption fields don't already keep. */
+/** Why this platform won't take the text, or null: rules the caption fields don't already keep. */
 export function textProblem(platform: SocialPlatform, fields: Record<string, string>): string | null {
+  if (platform === "tiktok" && (fields.caption ?? "").trim().length > 2200) return "TikTok takes captions up to 2,200 characters from other apps";
   if (accountPlatform(platform) !== "youtube") return null;
   if (/[<>]/.test(`${fields.title ?? ""}${fields.description ?? ""}`)) return "YouTube doesn't take < or > in the title or description";
   return null;

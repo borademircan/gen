@@ -1,17 +1,18 @@
 import { and, eq, inArray, lte, ne, or, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { InputError } from "@/lib/generations";
-import { authOf, renewTokens, type SocialAccount } from "./accounts";
+import { appFor, authOf, renewTokens, type SocialAccount } from "./accounts";
 import { commentOn, createPost, mediaState, postUrl, uploadMedia } from "./linkedin";
 import { dropCopies, outFile, postableMedia } from "./media";
 import { comment, fbPhoto, fbVideo, fbVideoState, igContainer, igContainerState, igLink, igPublish, MetaError, NoAnswer, type Auth } from "./meta";
 import { accountPlatform, ACTIVE, LATE_MS, SOCIAL, type PostStatus, type SocialPlatform } from "./shared";
+import { postSettings, publishOutcome, publishVideo, tiktokUrl, verifyAddress } from "./tiktok";
 import { commentOnVideo, makePublic, setThumbnail, uploadVideo, videoState, videoUrl } from "./youtube";
 
 // Sends due posts, one step at a time (worker only). Two rules keep a post from going out twice:
 // a row is claimed before it's worked on, and it's marked "publishing" before the call that makes it
 // public. If that call's outcome is unknown, the post is looked up (Instagram, YouTube) or left for the person
-// to check (Facebook, LinkedIn), never sent again on a guess.
+// to check (Facebook, LinkedIn, TikTok), never sent again on a guess.
 
 const { socialPosts, socialAccounts, episodes, series } = schema;
 type Post = typeof socialPosts.$inferSelect;
@@ -106,7 +107,7 @@ async function contextOf(p: Post): Promise<Context> {
   return { userId: row.userId, fields, text: fields[SOCIAL[p.platform].textField]?.trim() ?? "", firstComment: fields.firstComment?.trim() ?? "", account: row.account, auth: await authOf(row.account) };
 }
 
-/** Before anything is public: makes Instagram's container, uploads LinkedIn's or YouTube's file, or sends the post to the Page. */
+/** Before anything is public: makes Instagram's container, uploads LinkedIn's or YouTube's file, or sends the post to the Page or TikTok. */
 async function begin(p: Post, c: Context) {
   if (!c.text) throw new InputError(`The ${SOCIAL[p.platform].label} text is empty`);
   const media = await postableMedia(c.userId, p.episodeId, p.platform);
@@ -133,6 +134,7 @@ async function begin(p: Post, c: Context) {
     await move(p, { containerId, attempts: 0, stepAt: new Date(), nextAt: later(20_000) });
     return;
   }
+  if (p.platform === "tiktok") return beginTikTok(p, c, media);
   const file = await outFile(p.id, p.platform, media);
   if (!(await move(p, { status: "publishing", comment: comments, nextAt: later(LEASE_MS) }))) return dropCopies(p.id);
   let id: string;
@@ -143,6 +145,27 @@ async function begin(p: Post, c: Context) {
   }
   if (file.type === "video") await move(p, { status: "confirming", remoteId: id, attempts: 0, nextAt: later(15_000) });
   else await published(p, id, `https://www.facebook.com/${id}`);
+}
+
+async function beginTikTok(p: Post, c: Context, media: Awaited<ReturnType<typeof postableMedia>>) {
+  const app = await appFor("tiktok");
+  if (!app) throw new InputError("Save your TikTok app in Settings first");
+  await verifyAddress(app);
+  const { maxS, isPrivate, off } = await postSettings(c.auth, c.account.remoteId);
+  if (isPrivate) throw new InputError(`${c.account.name} is a private account: make it public in the TikTok app first`);
+  if (maxS && media.main.durationS && media.main.durationS > maxS) throw new InputError(`${c.account.name} can post videos up to ${maxS} seconds; this one is ${Math.ceil(media.main.durationS)}`);
+  const file = await outFile(p.id, p.platform, media);
+  if (file.type !== "video") throw new InputError("Gen posts videos to TikTok, and this episode has an image");
+  // Commenting needs a permission Gen doesn't ask TikTok for.
+  const comments = c.firstComment ? ({ comment: "failed", commentError: "Post the first comment yourself: Gen can't comment on TikTok" } as const) : ({ comment: "none", commentError: null } as const);
+  if (!(await move(p, { status: "publishing", ...comments, nextAt: later(LEASE_MS) }))) return dropCopies(p.id);
+  let containerId: string;
+  try {
+    containerId = await publishVideo(c.auth, c.account.remoteId, { url: file.url, coverUrl: file.coverUrl, caption: c.text, altered: p.altered, off });
+  } catch (e) {
+    return publishFailed(p, c, e);
+  }
+  await move(p, { status: "confirming", containerId, attempts: 0, nextAt: later(20_000) });
 }
 
 /** Said when a YouTube video was uploaded but not published. */
@@ -232,6 +255,17 @@ async function confirmFacebook(p: Post, c: Context) {
   await move(p, { nextAt: later(20_000) });
 }
 
+async function confirmTikTok(p: Post, c: Context) {
+  const { state, detail, postId } = await publishOutcome(c.auth, c.account.remoteId, p.containerId!);
+  if (state === "error") return finish(p, "failed", `TikTok didn't publish the video${detail ? `: ${detail}` : ""}`);
+  const waited = Date.now() - p.stepAt.getTime();
+  if (state === "out" && postId) return published(p, postId, tiktokUrl(c.account.name, postId));
+  // The post's id can come some minutes later.
+  if (state === "out" && waited > 15 * MIN) return published(p, null, null, "It's out, but TikTok didn't give a link to it");
+  if (waited > 90 * MIN) return finish(p, "check", "TikTok took the video but was still processing it after 90 minutes. Look at your TikTok account.");
+  await move(p, { nextAt: later(30_000) });
+}
+
 async function firstComment(p: Post) {
   // Marked before the call: if the worker stops in between, it isn't posted a second time.
   if (!(await move(p, { comment: "failed", commentError: "It isn't clear whether the first comment went out" }))) return;
@@ -259,8 +293,8 @@ async function step(p: Post) {
   let c: Context | undefined;
   try {
     c = await contextOf(p);
-    if (p.status === "confirming") await confirmFacebook(p, c);
-    else if (p.containerId && p.platform !== "facebook") await PUBLISH[p.platform](p, c);
+    if (p.status === "confirming") await (p.platform === "tiktok" ? confirmTikTok : confirmFacebook)(p, c);
+    else if (p.containerId && p.platform !== "facebook" && p.platform !== "tiktok") await PUBLISH[p.platform](p, c);
     else await begin(p, c);
   } catch (e) {
     // Only steps before (or after) the publishing call land here, so trying again is safe.

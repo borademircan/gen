@@ -27,6 +27,7 @@ export const APP_KEYS: Record<AccountPlatform, SecretName> = {
   facebook: "FACEBOOK_APP",
   linkedin: "LINKEDIN_APP",
   youtube: "YOUTUBE_APP",
+  tiktok: "TIKTOK_APP",
 };
 
 /** Where a key is on the page. */

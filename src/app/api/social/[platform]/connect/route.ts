@@ -6,10 +6,11 @@ import { appFor, redirectUri } from "@/lib/social/accounts";
 import { linkedinLogin } from "@/lib/social/linkedin";
 import { loginUrl } from "@/lib/social/meta";
 import { isAccountPlatform, SOCIAL } from "@/lib/social/shared";
+import { tiktokLogin } from "@/lib/social/tiktok";
 import { youtubeLogin } from "@/lib/social/youtube";
 import { backToKeys } from "@/lib/social/back";
 
-// Sends the person to Instagram, Facebook, LinkedIn or Google to allow posting. They come back to ../callback.
+// Sends the person to Instagram, Facebook, LinkedIn, Google or TikTok to allow posting. They come back to ../callback.
 export async function GET(_req: Request, ctx: RouteContext<"/api/social/[platform]/connect">) {
   const { platform } = await ctx.params;
   if (!isAccountPlatform(platform)) return new Response("Not found", { status: 404 });
@@ -21,5 +22,5 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/social/[platfor
   session.social = { state, platform, at: Date.now() };
   await session.save();
   const back = redirectUri(platform);
-  return NextResponse.redirect(platform === "linkedin" ? linkedinLogin(app, back, state) : platform === "youtube" ? youtubeLogin(app, back, state) : loginUrl(platform, app, back, state));
+  return NextResponse.redirect(platform === "linkedin" ? linkedinLogin(app, back, state) : platform === "youtube" ? youtubeLogin(app, back, state) : platform === "tiktok" ? tiktokLogin(app, back, state) : loginUrl(platform, app, back, state));
 }

@@ -33,7 +33,7 @@ export type PublishingView = {
 };
 
 async function problemOf(user: User, e: typeof episodes.$inferSelect, platform: SocialPlatform): Promise<string | null> {
-  if ((platform === "instagram" || platform === "facebook") && !canServeMeta()) return "Posting needs Gen on a public https address: Meta downloads the file from here";
+  if ((platform === "instagram" || platform === "facebook" || platform === "tiktok") && !canServeMeta()) return `Posting needs Gen on a public https address: ${platform === "tiktok" ? "TikTok" : "Meta"} downloads the file from here`;
   if (!e.platforms?.includes(platform)) return `${SOCIAL[platform].label} isn't on this episode`;
   if (!e.captions?.[platform]?.[SOCIAL[platform].textField]?.trim()) return `Write the ${SOCIAL[platform].label} ${SOCIAL[platform].textField} first`;
   const text = textProblem(platform, e.captions[platform]);
